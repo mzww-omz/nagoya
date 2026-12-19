@@ -27,6 +27,7 @@
 mod chat;
 mod clients;
 mod me;
+mod misc;
 mod oauth;
 pub mod scores;
 
@@ -53,6 +54,12 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         .route("/oauth/token", post(oauth::token_endpoint))
         .route("/api/v2/me", get(me::me_endpoint))
         .route("/api/v2/me/{*ruleset}", get(me::me_endpoint))
+        // Requested by the actual lazer client before login; contract per
+        // ppy/osu @ 88a1332 GetSeasonalBackgroundsRequest/APISeasonalBackgrounds.
+        .route(
+            "/api/v2/seasonal-backgrounds",
+            get(misc::seasonal_backgrounds),
+        )
         .route(
             "/api/v2/beatmaps/{beatmap_id}/solo/scores",
             post(scores::create_token_endpoint),
