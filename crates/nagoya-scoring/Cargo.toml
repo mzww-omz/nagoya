@@ -1,0 +1,11 @@
+[package]
+name = "nagoya-scoring"
+description = "Score submission domain: typed submissions, validation and accuracy recomputation for Nagoya"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-domain = { path = "../nagoya-domain" }
+thiserror.workspace = true

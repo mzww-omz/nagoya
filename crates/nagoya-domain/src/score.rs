@@ -73,3 +73,92 @@ pub struct Score {
     pub performance: Option<PerformanceAttributes>,
     pub submitted_at: Timestamp,
 }
+
+/// A score grade (rank), mirroring the official grade enumeration
+/// (bancho.py `app/objects/score.py` `Grade`; osu-web score ranks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Grade {
+    /// No grade (stable "N").
+    N,
+    F,
+    D,
+    C,
+    B,
+    A,
+    S,
+    /// Silver S (hidden/flashlight).
+    SH,
+    /// SS.
+    X,
+    /// Silver SS.
+    XH,
+}
+
+impl Grade {
+    /// Parse the stable submission grade string (case-insensitive:
+    /// "xh", "x", "sh", "s", "a", "b", "c", "d", "f", "n").
+    pub fn parse_stable(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "xh" => Some(Self::XH),
+            "x" => Some(Self::X),
+            "sh" => Some(Self::SH),
+            "s" => Some(Self::S),
+            "a" => Some(Self::A),
+            "b" => Some(Self::B),
+            "c" => Some(Self::C),
+            "d" => Some(Self::D),
+            "f" => Some(Self::F),
+            "n" => Some(Self::N),
+            _ => None,
+        }
+    }
+
+    /// Parse the lazer JSON rank string ("XH", "X", "SH", "S", "A",
+    /// "B", "C", "D", "F"; osu-web `Score` ranks).
+    pub fn parse_lazer(s: &str) -> Option<Self> {
+        match s {
+            "XH" => Some(Self::XH),
+            "X" => Some(Self::X),
+            "SH" => Some(Self::SH),
+            "S" => Some(Self::S),
+            "A" => Some(Self::A),
+            "B" => Some(Self::B),
+            "C" => Some(Self::C),
+            "D" => Some(Self::D),
+            "F" => Some(Self::F),
+            _ => None,
+        }
+    }
+
+    /// The stable wire representation (lowercase).
+    pub fn as_stable_str(self) -> &'static str {
+        match self {
+            Self::N => "n",
+            Self::F => "f",
+            Self::D => "d",
+            Self::C => "c",
+            Self::B => "b",
+            Self::A => "a",
+            Self::S => "s",
+            Self::SH => "sh",
+            Self::X => "x",
+            Self::XH => "xh",
+        }
+    }
+
+    /// The lazer JSON representation (uppercase).
+    pub fn as_lazer_str(self) -> &'static str {
+        match self {
+            Self::N => "F",
+            Self::F => "F",
+            Self::D => "D",
+            Self::C => "C",
+            Self::B => "B",
+            Self::A => "A",
+            Self::S => "S",
+            Self::SH => "SH",
+            Self::X => "X",
+            Self::XH => "XH",
+        }
+    }
+}

@@ -32,7 +32,7 @@ pub use mods::{legacy_bits, ModConfiguration};
 pub use multiplayer::{MultiplayerRoom, RoomState};
 pub use ranking::RankingCategory;
 pub use ruleset::{GameMode, Ruleset};
-pub use score::{PerformanceAttributes, ReplayFormat, ReplayReference, Score};
+pub use score::{Grade, PerformanceAttributes, ReplayFormat, ReplayReference, Score};
 pub use session::{PlayerSession, SessionState};
 pub use time::Timestamp;
 pub use user::{ClientPrivileges, Presence, User, UserAction, UserStats};

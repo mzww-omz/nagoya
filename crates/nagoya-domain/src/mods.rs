@@ -26,7 +26,20 @@ pub mod legacy_bits {
     pub const SPUNOUT: u32 = 1 << 12;
     pub const AUTOPILOT: u32 = 1 << 13;
     pub const PERFECT: u32 = 1 << 14;
+    pub const KEY4: u32 = 1 << 15;
+    pub const KEY5: u32 = 1 << 16;
+    pub const KEY6: u32 = 1 << 17;
+    pub const KEY7: u32 = 1 << 18;
+    pub const KEY8: u32 = 1 << 19;
+    pub const FADEIN: u32 = 1 << 20;
+    pub const RANDOM: u32 = 1 << 21;
     pub const CINEMA: u32 = 1 << 22;
+    pub const TARGET: u32 = 1 << 23;
+    pub const KEY9: u32 = 1 << 24;
+    pub const KEYCOOP: u32 = 1 << 25;
+    pub const KEY1: u32 = 1 << 26;
+    pub const KEY3: u32 = 1 << 27;
+    pub const KEY2: u32 = 1 << 28;
     pub const SCOREV2: u32 = 1 << 29;
     pub const MIRROR: u32 = 1 << 30;
 }
