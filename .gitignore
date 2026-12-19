@@ -1,0 +1,21 @@
+# Build artifacts
+/target
+**/*.rs.bk
+*.pdb
+
+# References are never committed (see docs/references.md)
+/references/*
+!/references/clone-references.sh
+!/references/README.md
+
+# Local config / secrets
+.env
+*.local.toml
+config/local*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
