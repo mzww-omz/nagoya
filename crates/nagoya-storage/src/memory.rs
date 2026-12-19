@@ -1,0 +1,214 @@
+//! In-memory storage adapter.
+//!
+//! Deterministic and dependency-free: used by unit/integration tests and
+//! for local development without a database. User IDs start at 3,
+//! reserving 1 (server bot) and 2, mirroring the community convention
+//! (bancho.py `FIRST_USER_ID = 3`).
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+use nagoya_auth::TokenDigest;
+use nagoya_core::ports::{
+    NewSession, NewUser, SessionRepository, StorageError, StoredUser, UserRepository,
+};
+use nagoya_domain::{
+    ClientPrivileges, PlayerSession, SessionId, SessionState, Timestamp, User, UserId, Username,
+};
+
+/// The first user ID handed out by adapters.
+pub const FIRST_USER_ID: i32 = 3;
+
+#[derive(Debug, Clone)]
+struct UserRow {
+    user: User,
+    credential_hash: String,
+}
+
+#[derive(Debug, Clone)]
+struct SessionRow {
+    session: PlayerSession,
+    token_digest: TokenDigest,
+}
+
+#[derive(Debug, Default)]
+struct Inner {
+    users_by_id: HashMap<i32, UserRow>,
+    user_id_by_name_lower: HashMap<String, i32>,
+    next_user_id: i32,
+    sessions_by_id: HashMap<u64, SessionRow>,
+    session_id_by_digest: HashMap<TokenDigest, u64>,
+    next_session_id: u64,
+}
+
+/// An in-memory adapter implementing both core ports.
+#[derive(Debug, Default)]
+pub struct MemoryStorage {
+    inner: Mutex<Inner>,
+}
+
+impl MemoryStorage {
+    /// Create an empty in-memory store.
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(Inner {
+                next_user_id: FIRST_USER_ID,
+                next_session_id: 1,
+                ..Inner::default()
+            }),
+        }
+    }
+
+    /// Number of stored users (diagnostics/tests).
+    pub fn user_count(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .users_by_id
+            .len()
+    }
+
+    /// Number of stored sessions (diagnostics/tests).
+    pub fn session_count(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions_by_id
+            .len()
+    }
+}
+
+fn row_to_stored(row: &UserRow) -> StoredUser {
+    StoredUser {
+        user: row.user.clone(),
+        credential_hash: row.credential_hash.clone(),
+    }
+}
+
+#[async_trait]
+impl UserRepository for MemoryStorage {
+    async fn create_user(&self, new: &NewUser) -> Result<StoredUser, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let key = new.username.to_lowercase();
+        if inner.user_id_by_name_lower.contains_key(&key) {
+            return Err(StorageError::DuplicateUsername);
+        }
+        let id = inner.next_user_id;
+        inner.next_user_id = inner
+            .next_user_id
+            .checked_add(1)
+            .ok_or_else(|| StorageError::Other("user ID space exhausted".to_owned()))?;
+
+        let user = User {
+            id: UserId::new_trusted(id),
+            username: Username::new_trusted(new.username.clone()),
+            credential_kind: new.credential_kind,
+            privileges: ClientPrivileges::player(),
+            restricted: false,
+            created_at: new.created_at,
+        };
+        let row = UserRow {
+            user: user.clone(),
+            credential_hash: new.credential_hash.clone(),
+        };
+        inner.users_by_id.insert(id, row.clone());
+        inner.user_id_by_name_lower.insert(key, id);
+        Ok(row_to_stored(&row))
+    }
+
+    async fn find_user_by_name(&self, username: &str) -> Result<Option<StoredUser>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let key = username.to_lowercase();
+        Ok(inner
+            .user_id_by_name_lower
+            .get(&key)
+            .and_then(|id| inner.users_by_id.get(id))
+            .map(row_to_stored))
+    }
+
+    async fn find_user_by_id(&self, id: UserId) -> Result<Option<StoredUser>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner.users_by_id.get(&id.get()).map(row_to_stored))
+    }
+}
+
+#[async_trait]
+impl SessionRepository for MemoryStorage {
+    async fn create_session(&self, new: &NewSession) -> Result<PlayerSession, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let id = inner.next_session_id;
+        inner.next_session_id = inner
+            .next_session_id
+            .checked_add(1)
+            .ok_or_else(|| StorageError::Other("session ID space exhausted".to_owned()))?;
+
+        let session = PlayerSession {
+            id: SessionId(id),
+            user_id: new.user_id,
+            client_kind: new.client_kind.clone(),
+            state: SessionState::Active,
+            created_at: new.created_at,
+            last_seen_at: new.created_at,
+            expires_at: new.expires_at,
+        };
+        inner.sessions_by_id.insert(
+            id,
+            SessionRow {
+                session: session.clone(),
+                token_digest: new.token_digest,
+            },
+        );
+        inner.session_id_by_digest.insert(new.token_digest, id);
+        Ok(session)
+    }
+
+    async fn find_session_by_digest(
+        &self,
+        digest: &TokenDigest,
+    ) -> Result<Option<PlayerSession>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner
+            .session_id_by_digest
+            .get(digest)
+            .and_then(|id| inner.sessions_by_id.get(id))
+            .map(|row| row.session.clone()))
+    }
+
+    async fn touch_session(&self, id: SessionId, at: Timestamp) -> Result<(), StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(row) = inner.sessions_by_id.get_mut(&id.0) {
+            row.session.last_seen_at = at;
+        }
+        Ok(())
+    }
+
+    async fn set_session_state(
+        &self,
+        id: SessionId,
+        state: SessionState,
+    ) -> Result<(), StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(row) = inner.sessions_by_id.get_mut(&id.0) {
+            row.session.state = state;
+        }
+        Ok(())
+    }
+
+    async fn delete_expired_sessions(&self, now: Timestamp) -> Result<u64, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let expired: Vec<u64> = inner
+            .sessions_by_id
+            .values()
+            .filter(|row| row.session.expires_at <= now)
+            .map(|row| row.session.id.0)
+            .collect();
+        let count = expired.len() as u64;
+        for id in expired {
+            if let Some(row) = inner.sessions_by_id.remove(&id) {
+                inner.session_id_by_digest.remove(&row.token_digest);
+            }
+        }
+        Ok(count)
+    }
+}

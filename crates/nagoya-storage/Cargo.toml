@@ -1,0 +1,32 @@
+[package]
+name = "nagoya-storage"
+description = "Storage adapters (in-memory, PostgreSQL) for Nagoya core ports"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-domain = { path = "../nagoya-domain" }
+nagoya-core = { path = "../nagoya-core" }
+nagoya-auth = { path = "../nagoya-auth" }
+async-trait = "0.1"
+thiserror.workspace = true
+tracing = "0.1"
+
+# PostgreSQL adapter (optional: the in-memory adapter has no external
+# requirements).
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "postgres",
+    "migrate",
+    "macros",
+], optional = true }
+tokio = { version = "1", features = ["sync"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
+
+[features]
+default = []
+postgres = ["dep:sqlx", "dep:tokio"]

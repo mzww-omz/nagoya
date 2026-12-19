@@ -1,0 +1,18 @@
+//! # nagoya-storage
+//!
+//! Storage adapters implementing the `nagoya-core` ports (ADR-0003):
+//!
+//! - [`MemoryStorage`]: deterministic in-memory adapter used by tests and
+//!   by local development without a database. No external requirements.
+//! - [`PostgresStorage`] (feature `postgres`): SQLx/PostgreSQL adapter with
+//!   versioned migrations from the workspace `migrations/` directory.
+//!   Uses runtime-checked queries so the workspace builds without a
+//!   compile-time `DATABASE_URL`.
+
+mod memory;
+#[cfg(feature = "postgres")]
+mod postgres;
+
+pub use memory::MemoryStorage;
+#[cfg(feature = "postgres")]
+pub use postgres::{PostgresStorage, PostgresStorageError};
