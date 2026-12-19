@@ -14,6 +14,7 @@ members = [
     "crates/nagoya-scoring",
     "crates/nagoya-social",
     "crates/nagoya-server",
+    "tools/osu-stable-opener",
 ]
 exclude = ["fuzz"]
 
