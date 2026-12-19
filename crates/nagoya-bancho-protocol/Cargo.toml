@@ -1,0 +1,13 @@
+[package]
+name = "nagoya-bancho-protocol"
+description = "Reusable, transport-independent codec for the osu!stable Bancho packet protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest = "1"
