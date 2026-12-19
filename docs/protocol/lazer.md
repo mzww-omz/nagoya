@@ -106,17 +106,56 @@ Nagoya notes:
 ppy/osu-server-spectator @ `69129dd` `Startup.cs` maps four hubs with
 stateful reconnects enabled:
 
-| Hub path | Purpose | v0.1.0 |
+| Hub path | Purpose | Status (v0.3.1) |
 |---|---|---|
 | `/spectator` | Spectator sessions, score processing, replay upload | Not implemented |
 | `/multiplayer` | Lazer multiplayer rooms (playlist-based) | Not implemented |
-| `/metadata` | Beatmap metadata updates | Not implemented |
+| `/metadata` | Beatmap metadata updates **and user presence** (`UserPresenceUpdated`/`FriendPresenceUpdated`) | Not implemented — blocks lazer presence display |
 | `/referee` | Tournament referee tooling | Not implemented |
 
-Implementing these requires a SignalR-compatible stack (protocol:
-JSON handshake + binary MessagePack invocation messages over
-WebSockets/long-polling) — planned for a later milestone, reusing the
-shared presence/multiplayer domain services.
+**Actual-client evidence (2026-12-19)**: the pinned client negotiates
+`POST /signalr/{hub}/negotiate?negotiateVersion=1` for spectator,
+multiplayer and metadata at startup (observed via the lab TLS proxy).
+The client registers **MessagePack protocol only**
+(`ppy/osu` @ `88a1332` `HubClientConnector.cs`:
+`builder.AddMessagePackProtocol(options => options.SerializerOptions =
+SignalRUnionWorkaroundResolver.OPTIONS)` — no JSON protocol), with a
+union-workaround resolver that serializes derived types (e.g.
+`UserActivity.ChoosingBeatmap`) through their base type's formatter
+(`[unionKey, object]` arrays; `SignalRWorkaroundTypes.BASE_TYPE_MAPPING`).
+
+The metadata hub server contract is fully mapped from pinned
+osu-server-spectator @ `69129dd` `Hubs/Metadata/MetadataHub.cs` +
+`MetadataClientState.cs`:
+
+- Client → server methods (all `InvokeAsync`, i.e. completions
+  required): `GetChangesSince(queueId)` → `BeatmapUpdates`,
+  `UpdateActivity(activity)`, `UpdateStatus(status)`,
+  `BeginWatchingUserPresence()`, `EndWatchingUserPresence()`,
+  `RefreshFriends()`, `BeginWatchingMultiplayerRoom(id)` → stats
+  array, `EndWatchingMultiplayerRoom(id)`.
+- Server → client events: `UserPresenceUpdated(userId, presence?)`,
+  `FriendPresenceUpdated(userId, presence?)`,
+  `DailyChallengeUpdated(info?)`, `BeatmapSetsUpdated(updates)`,
+  `MultiplayerRoomScoreSet(event)`, `DisconnectRequested`,
+  `ServerShuttingDown`.
+- Semantics: on connect the server sends `DailyChallengeUpdated` and
+  friend presences; `BeginWatchingUserPresence` replays all online
+  users' presences to the caller then adds them to the watchers
+  group; `UpdateStatus` always broadcasts (including offline, so
+  others learn the user went offline); disconnect broadcasts
+  `UserPresenceUpdated(userId, null)` for visible users.
+- `UserPresence` = `{ activity: UserActivity?, status: UserStatus? }`
+  (`Offline`/`DoNotDisturb`/`Online`); `ToUserPresence()` returns
+  null for offline/null status (user appears offline).
+
+Implementing these requires a SignalR-compatible stack speaking the
+MessagePack hub protocol (JSON handshake, VarInt-framed MessagePack
+invocation messages, LongPolling or WebSocket transport) plus the
+union-key serialization above — precisely scoped future work; not
+started in v0.3.1. Until then, lazer user-presence display is
+unavailable (the client retries the negotiate in the background
+harmlessly).
 
 ## 5. Score submission
 
@@ -128,10 +167,24 @@ storage and pp calculation (`nagoya-performance` with rosu-pp) are later
 milestones. Client-provided pp values will never be trusted
 (project requirements §12).
 
-## Chat, friends and blocks (v0.3.0)
+## Chat, friends and blocks (v0.3.0, realtime corrected v0.3.1)
 
 The verified lazer social contracts (chat channels, messages, updates,
 private conversations, friends, blocks) are specified in
 [chat.md](chat.md) — evidenced against ppy/osu @ `88a1332` request
-classes and ppy/osu-web @ `110e9d0` routes/transformers. Lazer chat
-uses REST polling (`GET /api/v2/chat/updates`), **not** SignalR.
+classes and ppy/osu-web @ `110e9d0` routes/transformers.
+
+**Realtime transport (corrected 2026-12-19 with actual-client
+evidence)**: lazer chat realtime does **not** use SignalR and is not
+pure REST polling either. The client connects a single
+**notifications WebSocket** to the `notification_endpoint` URL from
+`GET /api/v2/notifications` (`WebSocketNotificationsClientConnector`,
+Bearer token in the upgrade request), sends `chat.start`/`chat.end`
+`SocketMessage` events, and receives `chat.message.new`
+(`NewChatMessageData`: `messages` plus a mandatory `users` array the
+client uses to resolve every sender), `chat.channel.join` and
+`chat.channel.part`. REST endpoints remain the catch-up/history path
+(`GET /api/v2/chat/updates`, channel message history). Nagoya
+implements this socket at `/api/v2/notifications/ws` (v0.3.1,
+commit `b8ff8af`), translating the shared `nagoya-social` event
+stream; REST joins push `chat.channel.join` (commit `bd19fb7`).

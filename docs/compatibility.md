@@ -82,9 +82,12 @@ ppy/osu-server-spectator @ `69129dd`).
 | Chat updates (`GET /api/v2/chat/updates`) | primary | Integration-tested | v0.3.0: GetUpdatesRequest; **returns immediately (no long-poll hold)**; history-since merged with the shared realtime outbox, deduped by message ID; presence lists the user's channels |
 | Friends (`GET/POST /api/v2/friends`, `DELETE …/{id}`) | primary | Integration-tested | v0.3.0: GetFriendsRequest/AddFriendRequest (`target` query param)/DeleteFriendRequest; APIRelation + AddFriendResponse shapes |
 | Blocks (`GET/POST /api/v2/blocks`, `DELETE …/{id}`) | primary | Integration-tested | v0.3.0: GetBlocksRequest/BlockUserRequest/UnblockUserRequest; enforced across both gateways |
-| Chat realtime transport | primary | Verified (design) | v0.3.0: lazer chat uses REST polling (request classes verified), **not** SignalR; no SignalR chat hub implemented or needed for the verified subset |
+| Chat realtime transport | primary | **Actual-client verified** | v0.3.1: notifications WebSocket at `/api/v2/notifications/ws` (URL advertised via `GET /api/v2/notifications` → `notification_endpoint`); client sends `chat.start`/`chat.end`, receives `chat.message.new` (with mandatory `users` sender array), `chat.channel.join`/`chat.channel.part`; verified bidirectionally with the actual lazer client 2026-12-19 (docs/verification/actual-client-report.md). REST remains the history/catch-up path |
+| Channel show (`GET …/channels/{id}`) | primary | **Actual-client verified** | v0.3.1 fix: response is `GetChannelResponse` `{"channel":…,"users":[…]}`, 404 for non-members (osu-web `ChannelsController@show`); bare-object shape crashed the actual client (NRE) before the fix |
+| Chat ack heartbeat (`POST /api/v2/chat/ack`) | primary | **Actual-client verified** | v0.3.1: `ChatAckRequest`/`ChatAckResponse` (`{silences:[]}`); re-affirms shared presence; multipart params accepted; silences not implemented (client default: none) |
+| Mark-as-read (`PUT …/channels/{id}/mark-as-read/{msg}`) | primary | Known gap | Observed actual-client request 2026-12-19 → 404; osu-web contract is 204 + persisted read state; not implemented (client treats as fire-and-forget) |
 | Remaining API v2 surface | primary | Investigated | Not implemented |
-| SignalR hubs (/spectator, /multiplayer, /metadata, /referee) | primary | Investigated | Documented in docs/protocol/lazer.md; not implemented |
+| SignalR hubs (/spectator, /multiplayer, /metadata, /referee) | primary | Investigated | Client is **MessagePack-protocol-only** (actual-client evidence 2026-12-19); contract mapped in docs/protocol/lazer.md §4; not implemented — blocks lazer presence display |
 | Replay upload (SignalR spectator) | primary | Investigated | Not implemented; `has_replay` always false |
 | Client version checks | primary | Investigated | osu-server-spectator `CLIENT_CHECK_VERSION`; not implemented |
 

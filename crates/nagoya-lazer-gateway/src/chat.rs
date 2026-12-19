@@ -21,12 +21,16 @@
 //! - `GET /api/v2/chat/updates` returns immediately (no long-poll
 //!   hold); messages come from persistent history (`since`) merged with
 //!   the session's realtime outbox events, deduplicated by message ID.
-//! - Parameter reading accepts query string, form body and JSON body
-//!   (the client sends some parameters as query parameters, e.g.
-//!   `POST /api/v2/friends?target=…`).
-//! - Chat uses REST polling, **not** SignalR — verified against the
-//!   pinned client's request classes; no undocumented endpoints are
-//!   invented.
+//! - Parameter reading accepts query string, form body, JSON body and
+//!   multipart/form-data (the actual client sends POST parameters as
+//!   multipart via osu.Framework `WebRequest.AddParameter`; observed
+//!   2026-12-19, fixed in `6003af4`).
+//! - Realtime delivery to lazer clients runs over the notifications
+//!   WebSocket (`notifications_ws.rs`, v0.3.1, actual-client verified);
+//!   this module's REST endpoints are the history/catch-up path. The
+//!   v0.3.0 note "chat uses REST polling, not SignalR" was corrected
+//!   with actual-client evidence: realtime chat uses the
+//!   notifications WebSocket, not SignalR and not pure polling.
 
 use std::sync::Arc;
 
