@@ -1,0 +1,22 @@
+[package]
+name = "nagoya-bancho-gateway"
+description = "osu!stable Bancho HTTP transport gateway for Nagoya"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-domain = { path = "../nagoya-domain" }
+nagoya-core = { path = "../nagoya-core" }
+nagoya-auth = { path = "../nagoya-auth" }
+nagoya-bancho-protocol = { path = "../nagoya-bancho-protocol" }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "original-uri", "macros"] }
+bytes = "1"
+tokio = { version = "1", features = ["sync", "net", "rt"] }
+tracing = "0.1"
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
+nagoya-storage = { path = "../nagoya-storage" }
