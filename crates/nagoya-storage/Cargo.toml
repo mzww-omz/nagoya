@@ -12,6 +12,7 @@ nagoya-core = { path = "../nagoya-core" }
 nagoya-auth = { path = "../nagoya-auth" }
 nagoya-beatmaps = { path = "../nagoya-beatmaps" }
 nagoya-ranking = { path = "../nagoya-ranking" }
+nagoya-social = { path = "../nagoya-social" }
 async-trait = "0.1"
 thiserror.workspace = true
 tracing = "0.1"

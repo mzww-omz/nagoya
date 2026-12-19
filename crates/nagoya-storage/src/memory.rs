@@ -21,31 +21,55 @@ use nagoya_domain::{
 pub const FIRST_USER_ID: i32 = 3;
 
 #[derive(Debug, Clone)]
-struct UserRow {
-    user: User,
-    credential_hash: String,
+pub(crate) struct UserRow {
+    pub(crate) user: User,
+    pub(crate) credential_hash: String,
 }
 
 #[derive(Debug, Clone)]
-struct SessionRow {
-    session: PlayerSession,
-    token_digest: TokenDigest,
-    refresh_token_digest: Option<TokenDigest>,
+pub(crate) struct SessionRow {
+    pub(crate) session: PlayerSession,
+    pub(crate) token_digest: TokenDigest,
+    pub(crate) refresh_token_digest: Option<TokenDigest>,
 }
 
 #[derive(Debug, Default)]
-struct Inner {
-    users_by_id: HashMap<i32, UserRow>,
-    user_id_by_name_lower: HashMap<String, i32>,
-    next_user_id: i32,
-    sessions_by_id: HashMap<u64, SessionRow>,
-    session_id_by_digest: HashMap<TokenDigest, u64>,
-    session_id_by_refresh_digest: HashMap<TokenDigest, u64>,
-    next_session_id: u64,
-    scores_by_id: HashMap<u64, nagoya_domain::Score>,
-    score_id_by_key: HashMap<(i32, String), u64>,
-    next_score_id: u64,
-    statistics: HashMap<StatsKey, nagoya_domain::PlayerStatistics>,
+pub(crate) struct Inner {
+    pub(crate) users_by_id: HashMap<i32, UserRow>,
+    pub(crate) user_id_by_name_lower: HashMap<String, i32>,
+    pub(crate) next_user_id: i32,
+    pub(crate) sessions_by_id: HashMap<u64, SessionRow>,
+    pub(crate) session_id_by_digest: HashMap<TokenDigest, u64>,
+    pub(crate) session_id_by_refresh_digest: HashMap<TokenDigest, u64>,
+    pub(crate) next_session_id: u64,
+    pub(crate) scores_by_id: HashMap<u64, nagoya_domain::Score>,
+    pub(crate) score_id_by_key: HashMap<(i32, String), u64>,
+    pub(crate) next_score_id: u64,
+    pub(crate) statistics: HashMap<StatsKey, nagoya_domain::PlayerStatistics>,
+    pub(crate) social: SocialInner,
+}
+
+/// In-memory social state (v0.3.0). Kept separate from the account /
+/// score state for readability; all of it lives behind the same mutex.
+#[derive(Debug, Default)]
+pub(crate) struct SocialInner {
+    pub(crate) friendships: std::collections::HashSet<(i32, i32)>,
+    pub(crate) blocks: std::collections::HashSet<(i32, i32)>,
+    pub(crate) mutes: std::collections::HashSet<(i32, i32)>,
+    pub(crate) channels_by_id: HashMap<u64, nagoya_social::SocialChannel>,
+    pub(crate) channel_id_by_name: HashMap<String, u64>,
+    pub(crate) next_channel_id: u64,
+    pub(crate) members: HashMap<(u64, i32), nagoya_social::ChannelMembership>,
+    pub(crate) messages_by_id: HashMap<u64, nagoya_social::ChatMessage>,
+    /// Ordered message IDs per channel (ascending).
+    pub(crate) message_ids_by_channel: HashMap<u64, Vec<u64>>,
+    pub(crate) message_id_by_uuid: HashMap<(u64, i32, String), u64>,
+    pub(crate) next_message_id: u64,
+    pub(crate) reports_by_id: HashMap<u64, nagoya_social::Report>,
+    pub(crate) next_report_id: u64,
+    pub(crate) actions_by_id: HashMap<u64, nagoya_social::ModerationAction>,
+    pub(crate) next_action_id: u64,
+    pub(crate) silences: HashMap<i32, nagoya_social::Silence>,
 }
 
 /// The statistics bucket key: (user, ruleset, category, partition).
@@ -56,10 +80,16 @@ type StatsKey = (
     nagoya_domain::RankingPartition,
 );
 
-/// An in-memory adapter implementing both core ports.
-#[derive(Debug, Default)]
+/// An in-memory adapter implementing the core and social ports.
+#[derive(Debug)]
 pub struct MemoryStorage {
-    inner: Mutex<Inner>,
+    pub(crate) inner: Mutex<Inner>,
+}
+
+impl Default for MemoryStorage {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MemoryStorage {
@@ -70,6 +100,13 @@ impl MemoryStorage {
                 next_user_id: FIRST_USER_ID,
                 next_session_id: 1,
                 next_score_id: 1,
+                social: SocialInner {
+                    next_channel_id: 1,
+                    next_message_id: 1,
+                    next_report_id: 1,
+                    next_action_id: 1,
+                    ..SocialInner::default()
+                },
                 ..Inner::default()
             }),
         }

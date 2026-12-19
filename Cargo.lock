@@ -1466,6 +1466,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nagoya-social"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "nagoya-core",
+ "nagoya-domain",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "nagoya-storage"
 version = "0.2.0"
 dependencies = [
@@ -1478,6 +1490,7 @@ dependencies = [
  "nagoya-performance",
  "nagoya-ranking",
  "nagoya-scoring",
+ "nagoya-social",
  "sqlx",
  "thiserror",
  "tokio",

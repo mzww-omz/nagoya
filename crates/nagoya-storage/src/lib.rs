@@ -1,6 +1,7 @@
 //! # nagoya-storage
 //!
-//! Storage adapters implementing the `nagoya-core` ports (ADR-0003):
+//! Storage adapters implementing the `nagoya-core` and `nagoya-social`
+//! ports (ADR-0003):
 //!
 //! - [`MemoryStorage`]: deterministic in-memory adapter used by tests and
 //!   by local development without a database. No external requirements.
@@ -15,7 +16,10 @@ mod memory;
 #[cfg(feature = "postgres")]
 mod postgres;
 #[cfg(feature = "postgres")]
+mod postgres_social;
+#[cfg(feature = "postgres")]
 mod scores;
+mod social;
 
 pub use memory::MemoryStorage;
 #[cfg(feature = "postgres")]
