@@ -55,7 +55,7 @@ macro_rules! social_or_404 {
 
 /// Resolve the bearer token to a session, registering it with the
 /// social router so realtime events queue for the next updates poll.
-async fn authenticate(
+pub(crate) async fn authenticate(
     state: &LazerGatewayState,
     headers: &HeaderMap,
 ) -> Result<PlayerSession, Response> {

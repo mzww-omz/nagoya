@@ -4,9 +4,16 @@
 //! (pinned reference; see `docs/protocol/lazer.md`), observed failing
 //! against Nagoya in `docs/verification/actual-client-report.md`.
 
-use axum::http::StatusCode;
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use nagoya_domain::ClientKind;
 use serde::Serialize;
+use serde_json::json;
+
+use crate::oauth::LazerGatewayState;
 
 /// `GET /api/v2/seasonal-backgrounds`.
 ///
@@ -35,6 +42,98 @@ pub async fn seasonal_backgrounds() -> Response {
         }),
     )
         .into_response()
+}
+
+/// `GET /api/v2/notifications` — the notifications bundle.
+///
+/// Contract (primary evidence):
+/// - ppy/osu @ `88a1332` `GetNotificationsRequest` (`Target =>
+///   "notifications"`) + `APINotificationsBundle` (`has_more`,
+///   `notifications`, `notification_endpoint`).
+/// - ppy/osu-web @ `110e9d0` `NotificationsController@index` (JSON
+///   request): additionally emits `unread_count` and sets
+///   `Cache-Control: no-store`; requires authentication.
+/// - Observed 2026-12-19: the actual lazer client issues
+///   `GET /api/v2/notifications` repeatedly after login (404 before
+///   this endpoint existed; see
+///   `docs/verification/actual-client-report.md`).
+///
+/// The client uses `notification_endpoint` as the URL of its
+/// notifications WebSocket (`WebSocketNotificationsClientConnector`),
+/// which carries realtime chat events (`chat.start`,
+/// `chat.message.new`). Nagoya has no persistent notification store
+/// yet, so the list is empty; the endpoint URL is operator-configured
+/// ([`LazerGatewayState::notifications_ws_url`]).
+pub async fn notifications(
+    State(state): State<Arc<LazerGatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = crate::chat::authenticate(&state, &headers).await {
+        return response;
+    }
+
+    #[derive(Serialize)]
+    struct Bundle {
+        has_more: bool,
+        notifications: [(); 0],
+        unread_count: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notification_endpoint: Option<String>,
+    }
+
+    let mut response = (
+        StatusCode::OK,
+        axum::Json(Bundle {
+            has_more: false,
+            notifications: [],
+            unread_count: 0,
+            notification_endpoint: state.notifications_ws_url.clone(),
+        }),
+    )
+        .into_response();
+    // osu-web sets Cache-Control: no-store on this response.
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+/// `POST /api/v2/chat/ack` — the chat/presence heartbeat.
+///
+/// Contract (ppy/osu @ `88a1332` `ChatAckRequest` + `ChatAckResponse`,
+/// driven by `ChannelManager.SendAck` every 60 s while online):
+/// marks the user online (osu-web keeps the user visible for 10 minutes
+/// after the last ack) and returns any silences since the given IDs.
+///
+/// Observed 2026-12-19: the actual lazer client issues
+/// `POST /api/v2/chat/ack` after login (404 before this endpoint
+/// existed). Nagoya presence is session-based (sign-in at token issue,
+/// sign-out at session end), so the ack re-affirms the session's
+/// presence record — the same shared `PresenceService` the stable
+/// gateway consumes. Silences are not implemented; the response is
+/// always an empty list (the client defaults to no silences).
+/// Parameters (`since`, `history_since`) are accepted and ignored;
+/// the client sends them as multipart form fields when present.
+pub async fn chat_ack(State(state): State<Arc<LazerGatewayState>>, headers: HeaderMap) -> Response {
+    let session = match crate::chat::authenticate(&state, &headers).await {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+
+    // Re-affirm presence liveness for this session (idempotent: no
+    // duplicate join broadcast for an already-online session).
+    if let Ok(Some(user)) = state.accounts.find_user(session.user_id).await {
+        state.presence.sign_in(
+            session.id,
+            &user,
+            &ClientKind::Lazer {
+                version: state.client_version.clone(),
+            },
+        );
+    }
+
+    (StatusCode::OK, axum::Json(json!({ "silences": [] }))).into_response()
 }
 
 #[cfg(test)]

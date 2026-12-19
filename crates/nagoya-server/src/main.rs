@@ -18,6 +18,7 @@
 //! | `NAGOYA_BEATMAP_PROVIDER` | `mock` | `mock` (development) or `official` (requires the `official-api` feature + `NAGOYA_OSU_CLIENT_ID`/`NAGOYA_OSU_CLIENT_SECRET`) |
 //! | `NAGOYA_BEATMAP_CACHE_TTL_SECS` | `3600` | beatmap metadata cache TTL |
 //! | `NAGOYA_BEATMAP_FILE_BASE_URL` | unset | base URL for .osu file downloads (`{base}/osu/{id}`); unset = no file source (pp calculation unavailable) |
+//! | `NAGOYA_NOTIFICATIONS_WS_URL` | unset | public WebSocket URL advertised to lazer clients as `notification_endpoint` (realtime chat socket) |
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -905,13 +906,20 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
                 state
             }
         };
-        state
+        let state = state
             .with_score_services(ScoreServices {
                 scores: score_service,
                 beatmaps: beatmap_provider,
                 tokens: ScoreTokenStore::default(),
             })
-            .with_social(social)
+            .with_social(social);
+        // Public URL of the notifications WebSocket advertised to lazer
+        // clients as `notification_endpoint` (their realtime chat
+        // socket). Unset = field omitted from the bundle.
+        match std::env::var("NAGOYA_NOTIFICATIONS_WS_URL") {
+            Ok(url) => state.with_notifications_ws_url(url),
+            Err(_) => state,
+        }
     };
 
     let app = axum::Router::new()

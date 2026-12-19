@@ -559,3 +559,152 @@ async fn concurrent_refresh_token_use_never_mints_two_pairs() {
     let reuse = post_form(server.addr, "/oauth/token", &body).await;
     assert_eq!(reuse.status, 400);
 }
+
+/// Log in with the password grant and return the access token.
+async fn login_access_token(server: &TestServer, username: &str, password: &str) -> String {
+    let response = post_form(
+        server.addr,
+        "/oauth/token",
+        &format!(
+            "grant_type=password&client_id=5&client_secret=nagoya&scope=*&username={username}&password={password}"
+        ),
+    )
+    .await;
+    assert_eq!(response.status, 200, "login failed: {:?}", response.json());
+    response.json()["access_token"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn notifications_require_auth_and_return_the_client_bundle() {
+    // Contract per ppy/osu @ 88a1332 GetNotificationsRequest /
+    // APINotificationsBundle and ppy/osu-web @ 110e9d0
+    // NotificationsController@index; observed against the actual lazer
+    // client 2026-12-19 (docs/verification/actual-client-report.md).
+    let server = TestServer::start().await;
+    server.register_raw_password_user("alice", "hunter2").await;
+
+    // Authentication is required (osu-web auth middleware).
+    let anonymous = request(server.addr, "GET", "/api/v2/notifications", &[], &[], None).await;
+    assert_eq!(anonymous.status, 401);
+
+    // Without a configured socket URL the endpoint field is omitted.
+    let access = login_access_token(&server, "alice", "hunter2").await;
+    let response = request(
+        server.addr,
+        "GET",
+        "/api/v2/notifications",
+        &[("Authorization", &format!("Bearer {access}"))],
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(response.status, 200);
+    let json = response.json();
+    assert_eq!(json["has_more"].as_bool(), Some(false));
+    assert_eq!(json["notifications"].as_array().map(Vec::len), Some(0));
+    assert_eq!(json["unread_count"].as_u64(), Some(0));
+    assert!(json["notification_endpoint"].is_null());
+
+    // With a configured URL the client can connect its realtime socket.
+    let storage = Arc::new(MemoryStorage::new());
+    let accounts = Arc::new(AccountService::new(
+        storage.clone(),
+        AuthRateLimit {
+            capacity: 100,
+            refill_per_sec: 10.0,
+        },
+    ));
+    let sessions = Arc::new(SessionService::new(
+        storage.clone(),
+        Duration::from_secs(3600),
+    ));
+    let state = LazerGatewayState::new(
+        accounts,
+        sessions,
+        Arc::new(PresenceService::new()),
+        Duration::from_secs(3600),
+    )
+    .with_notifications_ws_url("wss://osu.localhost/api/v2/notifications/ws".to_owned());
+    let configured = TestServer::start_with_state(state).await;
+    configured
+        .register_raw_password_user("alice", "hunter2")
+        .await;
+    let access = login_access_token(&configured, "alice", "hunter2").await;
+    let response = request(
+        configured.addr,
+        "GET",
+        "/api/v2/notifications",
+        &[("Authorization", &format!("Bearer {access}"))],
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        response.json()["notification_endpoint"].as_str(),
+        Some("wss://osu.localhost/api/v2/notifications/ws")
+    );
+}
+
+#[tokio::test]
+async fn chat_ack_returns_silences_and_keeps_presence_online() {
+    // Contract per ppy/osu @ 88a1332 ChatAckRequest/ChatAckResponse
+    // (ChannelManager.SendAck heartbeat); observed against the actual
+    // lazer client 2026-12-19.
+    let server = TestServer::start().await;
+    server.register_raw_password_user("alice", "hunter2").await;
+
+    let anonymous = request(server.addr, "POST", "/api/v2/chat/ack", &[], &[], None).await;
+    assert_eq!(anonymous.status, 401);
+
+    let access = login_access_token(&server, "alice", "hunter2").await;
+    let auth_header = format!("Bearer {access}");
+    let auth = [("Authorization", auth_header.as_str())];
+
+    // The client sends the ack with no parameters on first invocation,
+    // then with multipart `since`/`history_since` fields; both must be
+    // accepted (parameters are ignored: silences are not implemented).
+    let first = request(server.addr, "POST", "/api/v2/chat/ack", &auth, &[], None).await;
+    assert_eq!(first.status, 200);
+    assert_eq!(first.json()["silences"].as_array().map(Vec::len), Some(0));
+
+    let boundary = "-----------------------------28947758029299";
+    let multipart = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"since\"\r\n\r\n7\r\n--{boundary}--\r\n"
+    );
+    let with_params = request(
+        server.addr,
+        "POST",
+        "/api/v2/chat/ack",
+        &auth,
+        multipart.as_bytes(),
+        Some(&format!("multipart/form-data; boundary={boundary}")),
+    )
+    .await;
+    assert_eq!(with_params.status, 200);
+    assert_eq!(
+        with_params.json()["silences"].as_array().map(Vec::len),
+        Some(0)
+    );
+
+    // The ack re-affirms the shared presence record (the same
+    // PresenceService the stable gateway consumes): sign the session
+    // out, verify the user is offline, then ack and verify the user is
+    // online again.
+    let token = nagoya_auth::SessionToken::parse(&access).expect("parseable token");
+    let session = server
+        .state
+        .sessions
+        .resolve(&token)
+        .await
+        .expect("resolve")
+        .expect("session exists");
+    let user_id = session.user_id;
+    assert!(server.state.presence.get(user_id).is_some());
+    server.state.presence.sign_out(session.id, user_id);
+    assert!(server.state.presence.get(user_id).is_none());
+
+    let reaffirmed = request(server.addr, "POST", "/api/v2/chat/ack", &auth, &[], None).await;
+    assert_eq!(reaffirmed.status, 200);
+    assert!(server.state.presence.get(user_id).is_some());
+}

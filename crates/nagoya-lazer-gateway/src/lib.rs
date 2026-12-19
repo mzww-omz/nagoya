@@ -65,6 +65,14 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/seasonal-backgrounds",
             get(misc::seasonal_backgrounds),
         )
+        // Requested by the actual lazer client after login (observed
+        // 2026-12-19): the notifications bundle advertising the
+        // realtime socket URL, and the chat/presence heartbeat.
+        // Contracts per ppy/osu @ 88a1332 GetNotificationsRequest /
+        // ChatAckRequest and ppy/osu-web @ 110e9d0
+        // NotificationsController.
+        .route("/api/v2/notifications", get(misc::notifications))
+        .route("/api/v2/chat/ack", post(misc::chat_ack))
         .route(
             "/api/v2/beatmaps/{beatmap_id}/solo/scores",
             post(scores::create_token_endpoint),

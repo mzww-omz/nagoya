@@ -55,6 +55,20 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0) or 0)
         body = self.rfile.read(length) if length else None
 
+        if self.command == "POST":
+            # Log content type and body shape only — never body content
+            # (credentials must not end up in logs).
+            ctype = self.headers.get("Content-Type", "-")
+            shape = "empty"
+            if body:
+                first = body[:1]
+                shape = "json" if first in (b"{", b"[") else "form-or-other"
+            sys.stderr.write(
+                "[proxy %s] POST %s content-type=%s body=%s len=%d\n"
+                % (time.strftime("%H:%M:%S", time.gmtime()), self.path, ctype, shape, length)
+            )
+            sys.stderr.flush()
+
         headers = {
             k: v for k, v in self.headers.items() if k.lower() not in HOP_BY_HOP
         }

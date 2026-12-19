@@ -57,6 +57,11 @@ pub struct LazerGatewayState {
     /// endpoints (they respond 404). All social rules live in
     /// `nagoya-social` — this gateway only translates HTTP.
     pub social: Option<Arc<SocialService>>,
+    /// Public WebSocket URL advertised as `notification_endpoint` in
+    /// `GET /api/v2/notifications` (the actual lazer client connects its
+    /// notifications/chat socket here; ppy/osu @ `88a1332`
+    /// `WebSocketNotificationsClientConnector`). `None` omits the field.
+    pub notifications_ws_url: Option<String>,
 }
 
 impl LazerGatewayState {
@@ -80,6 +85,7 @@ impl LazerGatewayState {
             clients: ClientRegistry::OpenDevelopment,
             score_services: None,
             social: None,
+            notifications_ws_url: None,
         }
     }
 
@@ -87,6 +93,13 @@ impl LazerGatewayState {
     /// blocks endpoints).
     pub fn with_social(mut self, social: Arc<SocialService>) -> Self {
         self.social = Some(social);
+        self
+    }
+
+    /// Set the public WebSocket URL advertised as `notification_endpoint`
+    /// (enables the notifications/chat socket contract).
+    pub fn with_notifications_ws_url(mut self, url: String) -> Self {
+        self.notifications_ws_url = Some(url);
         self
     }
 
