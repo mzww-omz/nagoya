@@ -70,3 +70,27 @@ authorized to test in.
    Do not attempt workarounds that disable encryption checks.
 4. Raw TCP transport (port 13381-style) is not implemented; its
    necessity has not been established by protocol evidence.
+
+## Social layer (v0.3.0) — NOT EXECUTED
+
+Procedures for verifying the social layer with real clients in an
+authorized test environment (synthetic-client coverage exists in
+`crates/nagoya-lazer-gateway/tests/social_cross_client.rs`):
+
+1. **Stable client**: log in against the server (HTTP transport
+   configured per docs/development.md); verify the friends list
+   arrives at login, `#osu` auto-joins with a true member count, a
+   public message sent from a second client arrives as a chat message,
+   a PM from a friend arrives, a PM from a stranger is rejected with
+   the DM-blocked indication, and channel join/part update member
+   counts.
+2. **Lazer client**: configure the client for the local server
+   (official full-stack testing guide); verify OAuth login, channel
+   list, join, message send/receive via updates polling, PM creation
+   via chat/new, friends add/list/remove, and block enforcement.
+3. **Cross-client**: with one stable and one lazer client online,
+   exchange messages in both directions in a shared channel and via
+   PM; verify blocking from either client prevents delivery on both.
+4. Record client versions, server commit, procedure, expected and
+   observed results in this document before claiming any
+   actual-client compatibility.

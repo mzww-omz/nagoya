@@ -46,6 +46,9 @@ Configuration (environment variables):
 | `NAGOYA_BEATMAP_PROVIDER` | `mock` | `mock` (development) or `official` (needs the `official-api` feature + `NAGOYA_OSU_CLIENT_ID`/`NAGOYA_OSU_CLIENT_SECRET`) |
 | `NAGOYA_BEATMAP_CACHE_TTL_SECS` | `3600` | beatmap metadata cache TTL |
 | `NAGOYA_BEATMAP_FILE_BASE_URL` | unset | base URL serving `{base}/osu/{id}` .osu files (permitted source); unset = pp calculation unavailable |
+| `NAGOYA_CHAT_PM_FRIENDS_ONLY` | `true` | require a friend relationship for direct messages (privacy default) |
+| `NAGOYA_CHAT_MESSAGE_MAX_LEN` | `2000` | maximum chat message length in characters |
+| `NAGOYA_CHAT_HISTORY_LIMIT` | `1000` | newest messages retained per channel |
 
 The server mounts both gateways on one port:
 
@@ -147,6 +150,42 @@ The response contains the stored score with server-computed `pp` and
 `ranked`. Repeated PUTs with the same token return the same score
 (idempotent). See `docs/protocol/score-submission.md` for the contract
 and the stable-endpoint blocker.
+
+## Administrative CLI (v0.3.0)
+
+Moderation and channel administration run on the server host with
+direct storage access (local operator trust boundary; no web
+dashboard). **Authorization**: every admin command acts through a
+`--moderator` account whose moderator privilege is enforced by the
+same `nagoya-social` service checks that gate gateway operations —
+a non-moderator acting account is rejected. Every action is recorded
+in the append-only moderation audit log.
+
+```sh
+export NAGOYA_DATABASE_URL=postgres://…   # admin commands need persistent storage
+
+# Bootstrap the first moderator (operator-trust provisioning):
+nagoya create-user --username admin --moderator
+
+# Day-to-day moderation (acting moderator required):
+nagoya create-channel --moderator admin --name '#staff' --private
+nagoya add-moderator   --moderator admin --username bob --reason 'trusted'
+nagoya silence-user    --moderator admin --username bob --duration-secs 300 --reason 'spam'
+
+nagoya unsilence-user  --moderator admin --username bob --reason 'appeal'
+nagoya kick-user       --moderator admin --username bob --channel '#osu' --reason 'rules'
+nagoya restrict-account   --moderator admin --username bob --reason 'fraud'
+nagoya unrestrict-account --moderator admin --username bob --reason 'appeal'
+nagoya revoke-sessions --moderator admin --username bob --reason 'compromised'
+nagoya list-reports       --moderator admin [--status open]
+nagoya resolve-report     --moderator admin --id 1 --resolution resolved --note 'warned'
+nagoya list-moderation-actions --moderator admin [--username bob]
+```
+
+Social configuration: `NAGOYA_CHAT_PM_FRIENDS_ONLY` (default true),
+`NAGOYA_CHAT_MESSAGE_MAX_LEN` (default 2000), `NAGOYA_CHAT_HISTORY_LIMIT`
+(default 1000). The server provisions the default public channels
+(`#osu`, `#japanese`) idempotently at startup.
 
 ## PostgreSQL integration tests
 

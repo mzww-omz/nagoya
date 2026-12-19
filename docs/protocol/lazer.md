@@ -127,3 +127,11 @@ osu-web. Nagoya v0.1.0 implements neither; score submission, replay
 storage and pp calculation (`nagoya-performance` with rosu-pp) are later
 milestones. Client-provided pp values will never be trusted
 (project requirements §12).
+
+## Chat, friends and blocks (v0.3.0)
+
+The verified lazer social contracts (chat channels, messages, updates,
+private conversations, friends, blocks) are specified in
+[chat.md](chat.md) — evidenced against ppy/osu @ `88a1332` request
+classes and ppy/osu-web @ `110e9d0` routes/transformers. Lazer chat
+uses REST polling (`GET /api/v2/chat/updates`), **not** SignalR.

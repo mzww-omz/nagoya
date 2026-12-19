@@ -129,3 +129,27 @@
 - The stable submission endpoint is not implemented (Rijndael-256
   blocker, docs/protocol/score-submission.md); no authentication
   bypass or encryption-weakening workaround is provided.
+
+## Social layer security (v0.3.0)
+
+- **Server-side enforcement**: every permission rule (membership,
+  moderated channels, silences, blocks, mutes, friend-only DMs,
+  restricted accounts, rate limits) is enforced inside
+  `nagoya-social::SocialService`; gateways cannot bypass them, and
+  history reads apply the same block/mute sender filters as live
+  delivery (no pull-based bypass).
+- **Privacy defaults**: friend-only DMs, private channels invite-only,
+  restricted users treated as nonexistent, bounded message retention
+  (default 1000/channel, configurable), no IP addresses or device
+  identifiers stored in the social schema.
+- **Moderation authorization**: the moderator privilege is checked
+  inside the service for every moderation operation; the admin CLI
+  acts through a moderator account (same checks) and every action is
+  append-only audit-logged with actor, target, reason and expiry.
+- **Abuse limits**: per-user token-bucket rate limits for messages and
+  reports; bounded per-session outboxes (256 events, drop-oldest with
+  drop counting) bound slow-consumer resource use; message length
+  limits reject oversized input.
+- **Known gaps** (docs/compatibility.md): presence is not
+  block-filtered; mute and reports have no client wire operation yet;
+  lazer `chat/updates` has no long-poll hold.

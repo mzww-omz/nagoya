@@ -1325,7 +1325,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-auth"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "rand 0.8.8",
@@ -1336,7 +1336,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-bancho-gateway"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "bytes",
@@ -1353,7 +1353,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-bancho-protocol"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
  "thiserror",
@@ -1361,7 +1361,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-beatmaps"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "md-5 0.11.0",
@@ -1377,7 +1377,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "nagoya-auth",
@@ -1393,11 +1393,11 @@ dependencies = [
 
 [[package]]
 name = "nagoya-domain"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "nagoya-lazer-gateway"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "md-5 0.11.0",
@@ -1422,7 +1422,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-performance"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "nagoya-domain",
  "nagoya-scoring",
@@ -1433,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-ranking"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "nagoya-domain",
  "thiserror",
@@ -1441,7 +1441,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-scoring"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "nagoya-domain",
  "thiserror",
@@ -1449,7 +1449,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1473,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-social"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "nagoya-core",
@@ -1485,7 +1485,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-storage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "md-5 0.11.0",

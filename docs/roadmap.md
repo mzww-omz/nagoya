@@ -97,11 +97,47 @@ Status legend: [x] done, [~] in progress, [ ] planned.
 - [ ] Actual-client verification — not executable in this environment;
       reproducible procedures in `docs/manual-verification.md`.
 
-## Later milestones (not part of v0.2.0)
+## Milestone 7 — Social foundation (v0.3.0)
 
-- Minimal social foundation (friends, chat channels, DMs, permissions,
-  blocking/muting, reporting hooks, message rate limiting) — deferred to
-  v0.3.0 to keep v0.2.0 focused on a complete, verified score lifecycle.
+- [x] Baseline verification (commit `55825db`, 191 tests) and stable
+      submission blocker re-investigation (limitation retained with
+      evidence; docs/protocol/score-submission.md).
+- [x] `nagoya-social`: friends, blocks, mutes, public/private/PM
+      channels, membership, messages, reports, moderation audit log
+      (transport-independent; ADR-0008).
+- [x] Persistent social state: migration 0005, memory + PostgreSQL
+      adapters, indexes, client-UUID idempotency, retention.
+- [x] Shared messaging infrastructure: bounded per-session outboxes
+      (256, drop-oldest + counting), rate limits, length limits,
+      explicit delivery semantics, offline handling, deterministic
+      ordering, disconnect cleanup, duplicate prevention; no locks
+      across network/DB operations.
+- [x] Safety defaults: friend-only DMs, block/mute filters on live
+      delivery AND history, private channels invite-only, moderated
+      channels, silences, restricted users treated as nonexistent,
+      moderator role separation, append-only audit log.
+- [x] Bancho social operations: friends list/add/remove, channel
+      join/part with membership, public + private messages, verified
+      error packets (100/101) with golden fixtures + malformed tests.
+- [x] Lazer social contracts: chat channels list/show/join/part,
+      history, submission (UUID idempotency), PM creation, updates,
+      friends, blocks — evidenced against ppy/osu @ 88a1332 +
+      osu-web @ 110e9d0; REST polling verified (not SignalR).
+- [x] Admin CLI: create-channel, add/remove-moderator,
+      restrict/unrestrict, silence/unsilence, kick, revoke-sessions,
+      list/resolve reports, audit log inspection; moderator-privilege
+      authorization enforced by the service; verified live.
+- [x] Cross-client integration tests: 10 scenarios over real HTTP
+      with both gateways mounted on one shared SocialService.
+- [x] Live PostgreSQL social adapter tests (4 suites).
+- [ ] Actual-client verification — not executable in this environment;
+      procedures in `docs/manual-verification.md`.
+- [ ] Mute wire operation for clients (no stable packet / osu-web
+      endpoint exists; service-level only in v0.3.0).
+- [ ] Reports wire endpoint (service + CLI only in v0.3.0).
+
+## Later milestones (not part of v0.3.0)
+
 - Bancho TCP transport (port 13381-style listener).
 - Multiplayer rooms (stable protocol) and lazer SignalR hubs.
 - Spectator (stable frames + lazer hub).

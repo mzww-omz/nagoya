@@ -16,15 +16,15 @@ nagoya-server          executable: wiring, CLI, lifecycle (owns all deps)
  │    ├── nagoya-beatmaps    beatmap metadata/file providers, cache, retry
  │    ├── nagoya-scoring     submission domain + validation (pure logic)
  │    ├── nagoya-performance pp/difficulty calculation (pinned rosu-pp)
- │    └── nagoya-ranking     ordering, pagination, aggregation (pure logic)
+ │    ├── nagoya-ranking     ordering, pagination, aggregation (pure logic)
+ │    └── nagoya-social      social domain + service + router (v0.3.0)
  ├── nagoya-bancho-protocol  reusable Bancho codec (no axum/sqlx/services)
  └── nagoya-storage          adapters: in-memory, PostgreSQL (SQLx)
 ```
 
 Crates are created incrementally as they acquire real responsibilities.
 Planned but not yet created (no empty placeholders): `nagoya-multiplayer`,
-`nagoya-spectator`, `nagoya-economy`, and the social foundation
-(friends/chat — deferred to v0.3.0).
+`nagoya-spectator`, `nagoya-economy`.
 
 ## Dependency rules (enforced by review)
 
@@ -32,8 +32,11 @@ Planned but not yet created (no empty placeholders): `nagoya-multiplayer`,
 - `nagoya-core` depends on domain + auth only; **no Bancho packet types**.
 - `nagoya-bancho-protocol` is a pure codec: no Axum, no SQLx, no services,
   no async runtime.
-- Gateways translate protocol traffic into core operations; business logic
-  is never duplicated between gateways.
+- Gateways translate protocol traffic into core/social operations;
+  business logic is never duplicated between gateways.
+- `nagoya-social` depends on domain + core (ports) only; **no Bancho
+  packet types, no Lazer API models** (ADR-0001). Its `SocialRepository`
+  port is declared next to the service; adapters live in nagoya-storage.
 - Storage access lives in `nagoya-storage` behind core ports; protocol
   crates never touch storage.
 - `nagoya-server` owns dependency wiring.
@@ -48,12 +51,15 @@ nagoya-bancho-gateway             nagoya-lazer-gateway
     |  domain commands/events         |  domain commands/events
     +--------------+------------------+
                    v
-            nagoya-core (services)
-   accounts / sessions / presence / scores / ranking
-                   |  ports (traits)
-                   v
-            nagoya-storage (adapters)
-         in-memory / PostgreSQL
+            nagoya-core (services)          nagoya-social (v0.3.0)
+   accounts / sessions / presence      friends / blocks / mutes / channels
+   scores / ranking                    membership / messages / reports /
+                                               moderation + MessageRouter
+                   |  ports (traits)          |  ports (traits)
+                   +------------+-------------+
+                                v
+                     nagoya-storage (adapters)
+                  in-memory / PostgreSQL
 
 Score lifecycle (v0.2.0, shared by both gateways):
 gateway → ScoreService::submit → beatmap resolution (nagoya-beatmaps)
@@ -61,9 +67,13 @@ gateway → ScoreService::submit → beatmap resolution (nagoya-beatmaps)
         → atomic record (ScoreRepository) → statistics (nagoya-ranking)
 ```
 
-Both gateways share the same `AccountService`, `SessionService` and
-`PresenceService` instances — the crossplay foundation: one account can
-hold sessions from both clients, and presence is common.
+Both gateways share the same `AccountService`, `SessionService`,
+`PresenceService` and (v0.3.0) `SocialService` instances — the
+crossplay foundation: one account can hold sessions from both clients,
+presence is common, and the social graph (friends, blocks, channels,
+messages) is shared. Stable consumes social events via push outboxes;
+lazer consumes the same event stream merged with history
+(docs/protocol/chat.md, ADR-0008).
 
 ## Key design decisions
 
@@ -89,6 +99,7 @@ hold sessions from both clients, and presence is common.
 |---|---|
 | [0001](adr/0001-modular-monolith-workspace.md) | Modular monolith Cargo workspace |
 | [0002](adr/0002-bancho-protocol-codec-crate.md) | Bancho protocol as standalone codec crate |
+| [0008](adr/0008-social-layer-semantics.md) | Social layer semantics and delivery model (v0.3.0) |
 | [0003](adr/0003-hexagonal-storage-ports.md) | Hexagonal storage ports, memory + PostgreSQL adapters |
 | [0004](adr/0004-bancho-http-transport.md) | Bancho HTTP transport for the initial Stable gateway |
 | [0005](adr/0005-credential-handling.md) | Compatibility-aware credential handling |

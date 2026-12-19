@@ -38,10 +38,11 @@ All stable-protocol evidence is **community-verified** (bancho.py @
 | Presence broadcast to other users | community | Integration-tested | Via bounded domain event outboxes |
 | User stats/presence requests (85/97/98) | community | Integration-tested | |
 | Logout (client 2, server 12) | community | Integration-tested | Session revoked; UserLeft broadcast |
-| Channel join (63) | community | Implemented | Partial: confirms configured channels; no membership tracking |
-| Channel info/auto-join at login (65/67/89) | community | Integration-tested | Player count is an online-count approximation |
-| Chat messages (1/25, server 7) | community | Implemented (codec) | **Not delivered** by the gateway in v0.1.0 |
-| Friends list (72, 73/74) | community | Implemented (codec) | Sent empty; add/remove not persisted in v0.1.0 |
+| Channel join/part (63/78) | community | Integration-tested | v0.3.0: persistent membership; join success + channel info (bancho.py `Player.join_channel`); part → channel kick + updated info (`Player.leave_channel`); private channels reject non-invited joins |
+| Channel info/auto-join at login (65/67/89) | community | Integration-tested | v0.3.0: auto-join channels are persistent social channels with true member counts; member-count updates broadcast on join/part/kick |
+| Chat messages (1/25, server 7) | community | Integration-tested | v0.3.0: public + private delivery via the shared router; no sender echo; PM recipient field is the recipient's own username (bancho.py `Player.send`); silenced senders dropped silently; DM-blocked (100) / target-silenced (101) error packets; offline-target notification |
+| Friends list (72, 73/74) | community | Integration-tested | v0.3.0: persistent friendships; list sent at login; add/remove persisted (no response packet, per reference) |
+| User blocking / muting | community (block) + Nagoya policy (mute) | Integration-tested | v0.3.0: block = one-directional delivery filter + PM rejection (bancho.py semantics); mute = channel-message filter for the muter only, PMs unaffected; **no stable wire operation for mute** (service-level only) |
 | Privileges packet (71) | community | Integration-tested | Nagoya sends actual privileges; reference ORs SUPPORTER (documented difference) |
 | Multiplayer packets (26–61, 70–91…) | community | Investigated | Registry documented; not implemented |
 | Spectator packets (13–18, 42/43) | community | Investigated | Not implemented |
@@ -73,6 +74,15 @@ ppy/osu-server-spectator @ `69129dd`).
 | Leaderboards / personal bests / global ranking / statistics | community (bancho.py formulas) | Integration-tested | v0.2.0: per (ruleset, category, partition); deterministic ordering; paginated |
 | Relax/Autopilot categories | community | Integration-tested | v0.2.0: separate partitions, score-ordered (no pp model exists) |
 | Stable/Lazer ranking partitions | — (policy, ADR-0007) | Integration-tested | v0.2.0: separate until semantics are demonstrably comparable |
+| Chat channels list/show (`GET /api/v2/chat/channels[/{id}]`) | primary | Integration-tested | v0.3.0: ListChannelsRequest/GetChannelRequest; ChannelTransformer field subset; current_user_attributes include |
+| Channel join/part (`PUT/DELETE …/channels/{id}/users/{user}`) | primary | Integration-tested | v0.3.0: JoinChannelRequest/LeaveChannelRequest; path user must be the caller (osu-web) |
+| Message history (`GET …/channels/{id}/messages`) | primary | Integration-tested | v0.3.0: GetMessagesRequest; limit clamped 1..=50; since/until pagination (osu-web semantics); block/mute sender filter (Message::filter) |
+| Message submission (`POST …/channels/{id}/messages`) | primary | Integration-tested | v0.3.0: PostMessageRequest (message/is_action/uuid); client-UUID idempotency; 429 on rate limit |
+| Private conversations (`POST /api/v2/chat/new`) | primary | Integration-tested | v0.3.0: CreateNewPrivateMessageRequest/Response; friend-only DM default; 422 unknown target |
+| Chat updates (`GET /api/v2/chat/updates`) | primary | Integration-tested | v0.3.0: GetUpdatesRequest; **returns immediately (no long-poll hold)**; history-since merged with the shared realtime outbox, deduped by message ID; presence lists the user's channels |
+| Friends (`GET/POST /api/v2/friends`, `DELETE …/{id}`) | primary | Integration-tested | v0.3.0: GetFriendsRequest/AddFriendRequest (`target` query param)/DeleteFriendRequest; APIRelation + AddFriendResponse shapes |
+| Blocks (`GET/POST /api/v2/blocks`, `DELETE …/{id}`) | primary | Integration-tested | v0.3.0: GetBlocksRequest/BlockUserRequest/UnblockUserRequest; enforced across both gateways |
+| Chat realtime transport | primary | Verified (design) | v0.3.0: lazer chat uses REST polling (request classes verified), **not** SignalR; no SignalR chat hub implemented or needed for the verified subset |
 | Remaining API v2 surface | primary | Investigated | Not implemented |
 | SignalR hubs (/spectator, /multiplayer, /metadata, /referee) | primary | Investigated | Documented in docs/protocol/lazer.md; not implemented |
 | Replay upload (SignalR spectator) | primary | Investigated | Not implemented; `has_replay` always false |
@@ -87,8 +97,11 @@ ppy/osu-server-spectator @ `69129dd`).
 | Shared presence | Integration-tested | Lazer login marks presence; stable clients see it |
 | Unified competitive leaderboards | Not implemented (policy) | v0.2.0: separate Stable/Lazer partitions (ADR-0007) until scoring semantics are demonstrably comparable |
 | Shared score lifecycle (both gateways → one ScoreService) | — | Integration-tested | v0.2.0: gateways normalize to one submission domain |
+| Shared social graph (friends, blocks, mutes) | — | Integration-tested | v0.3.0: one SocialService + SocialRepository for both gateways; cross-client tests verify stable↔lazer visibility |
+| Shared chat delivery (both gateways → one router) | — | Integration-tested | v0.3.0: stable consumes push outboxes; lazer consumes the same SocialEvent stream merged with history; 10-scenario cross-client suite |
+| Shared moderation (reports, silences, kicks, restriction) | — | Integration-tested | v0.3.0: moderator privilege enforced server-side in the service; append-only audit log; admin CLI verified against live PostgreSQL |
 
-## Known limitations (v0.2.0)
+## Known limitations (v0.3.0)
 
 1. **No actual-client verification.** Everything above is synthetic-client
    tested. Real osu!stable/lazer connectivity is unverified; see
@@ -115,14 +128,34 @@ ppy/osu-server-spectator @ `69129dd`).
     recalculation pass is future work. Score recalculation after
     algorithm migrations is supported via `algorithm_version` +
     `inputs_digest`.
-11. Channel player counts at login approximate online user counts.
+11. Channel player counts at login are true member counts when the
+    social service is attached (v0.3.0); without it they approximate
+    online user counts (development fallback).
 12. Hardware/anti-cheat hashes from stable logins are parsed but not
     persisted; the stable online checksum therefore cannot be recomputed
     for verification (it still serves as the idempotency key).
 13. In-memory storage mode is ephemeral (development only).
-14. Chat delivery, friend persistence, channel membership, multiplayer
-    and spectator remain unimplemented (social foundation deferred to
-    v0.3.0).
+14. Multiplayer and spectator remain unimplemented.
+16. **Mute has no client wire operation** in v0.3.0 (stable has no mute
+    packet; osu-web has no mute endpoint): muting is enforced
+    server-side in the shared service and tested, but users cannot
+    mute themselves from a client yet — they can block instead.
+17. **Lazer chat updates return immediately** (no long-poll hold);
+    clients poll more frequently than against osu-web. Kick
+    notifications reach lazer clients via presence reconciliation /
+    permission failures, not a dedicated event.
+18. **Presence is not block-filtered**: blocked users still appear
+    online to the blocker (message delivery is filtered; presence
+    hiding is future work).
+19. **Stable friend add/remove requires the target to exist** but not
+    to be online (bancho.py requires online targets) — a documented
+    difference enabling persistent friendships.
+20. Lazer response JSON emits the field subset Nagoya can honor;
+    unset fields default client-side. `relation_type` is lowercase
+    (osu-web shape; the client reads case-insensitively).
+21. Reports have no client wire endpoint in v0.3.0 (filed via the
+    service/CLI; osu-web exposes `ChatReportRequest` — a future
+    endpoint can map onto the same service method).
 15. Without a configured OAuth client registry the lazer gateway accepts
     any client identity (open development mode, warned at startup; not
     for production).
