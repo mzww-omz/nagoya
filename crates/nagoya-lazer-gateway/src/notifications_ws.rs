@@ -171,6 +171,7 @@ async fn flush_outbox(
     let mut messages = Vec::new();
     let mut users: BTreeMap<i32, String> = BTreeMap::new();
     let mut parts = Vec::new();
+    let mut joins = Vec::new();
     for event in events {
         match event {
             SocialEvent::ChannelMessage { message, .. }
@@ -195,6 +196,15 @@ async fn flush_outbox(
                 // Channel info is re-fetched by the client on demand;
                 // no socket event is synthesized for it.
             }
+            SocialEvent::ChannelJoined { channel } => {
+                // `chat.channel.join` populates the client's
+                // socket-side channel map (ppy/osu @ 88a1332
+                // WebSocketChatClient.onMessageReceived).
+                let json =
+                    crate::chat::channel_json(state, social, &channel, session.user_id, false)
+                        .await;
+                joins.push(json);
+            }
         }
     }
 
@@ -216,6 +226,12 @@ async fn flush_outbox(
     }
     for channel in parts {
         let payload = json!({ "event": "chat.channel.part", "data": channel });
+        socket
+            .send(Message::Text(payload.to_string().into()))
+            .await?;
+    }
+    for channel in joins {
+        let payload = json!({ "event": "chat.channel.join", "data": channel });
         socket
             .send(Message::Text(payload.to_string().into()))
             .await?;

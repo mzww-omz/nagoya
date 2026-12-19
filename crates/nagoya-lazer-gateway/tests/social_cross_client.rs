@@ -435,10 +435,18 @@ async fn scenario_3_both_clients_join_the_same_channel() {
     assert_eq!(join.status, 200);
 
     // Both are members: the channel reports at least two members.
+    // Response shape per ppy/osu @ 88a1332 GetChannelResponse:
+    // { "channel": { ... }, "users": [ ... ] }.
     let channel = lazer
         .api("GET", &format!("/api/v2/chat/channels/{channel_id}"), None)
         .await;
-    assert!(channel.json()["active_user_count"].as_u64().unwrap() >= 2);
+    assert!(
+        channel.json()["channel"]["active_user_count"]
+            .as_u64()
+            .unwrap()
+            >= 2
+    );
+    assert!(channel.json()["users"].is_array());
 }
 
 // --- scenario 4: stable message reaches the lazer user ---

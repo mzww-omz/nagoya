@@ -320,3 +320,90 @@ async fn messages_are_not_pushed_before_chat_start() {
     let payload: serde_json::Value = serde_json::from_str(&frame).unwrap();
     assert_eq!(payload["event"].as_str(), Some("chat.message.new"));
 }
+
+#[tokio::test]
+async fn channel_show_returns_wrapped_response_and_rejects_non_members() {
+    // Regression test for the actual-client crash observed 2026-12-19:
+    // GET /api/v2/chat/channels/{id} returned the bare channel object,
+    // so the client's GetChannelResponse.Channel was null and
+    // WebSocketChatClient.joinChannel threw a NullReferenceException.
+    // Contract: ppy/osu @ 88a1332 GetChannelResponse
+    // ({ "channel": …, "users": […] }) + osu-web @ 110e9d0
+    // ChannelsController@show (404 for non-members).
+    let server = TestServer::start().await;
+    let alice = server.register("alice", "hunter2").await;
+    let _bob = server.register("bob", "hunter2").await;
+    let alice_token = server.login("alice", "hunter2").await;
+    let bob_token = server.login("bob", "hunter2").await;
+
+    let channel_id = server.public_channel_id(&alice_token).await;
+
+    // Non-member: 404 (osu-web hasUser check).
+    let (status, _) = server
+        .http(
+            "GET",
+            &format!("/api/v2/chat/channels/{channel_id}"),
+            Some(&bob_token),
+            "",
+        )
+        .await;
+    assert_eq!(status, 404, "non-member must receive 404");
+
+    // Member: wrapped response shape.
+    server.join(&alice_token, channel_id, &alice).await;
+    let (status, text) = server
+        .http(
+            "GET",
+            &format!("/api/v2/chat/channels/{channel_id}"),
+            Some(&alice_token),
+            "",
+        )
+        .await;
+    assert_eq!(status, 200, "member fetch failed: {text}");
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        json["channel"]["channel_id"].as_u64() == Some(channel_id),
+        "channel must be nested under \"channel\": {json}"
+    );
+    assert!(json["users"].is_array(), "users array missing: {json}");
+}
+
+#[tokio::test]
+async fn rest_join_pushes_chat_channel_join_over_the_socket() {
+    // Regression test for the second half of the 2026-12-19 crash:
+    // the client's socket-side channel map (WebSocketChatClient)
+    // is only populated by `chat.channel.join` socket events or
+    // presence; a REST join must therefore push the event, otherwise
+    // the first channel message triggers the GetChannelRequest
+    // fallback path.
+    let server = TestServer::start().await;
+    let alice = server.register("alice", "hunter2").await;
+    let alice_token = server.login("alice", "hunter2").await;
+    let channel_id = server.public_channel_id(&alice_token).await;
+
+    let mut socket = connect_ws(server.addr, Some(&alice_token))
+        .await
+        .expect("ws connect");
+    socket
+        .send(Message::Text(
+            serde_json::json!({ "event": "chat.start" })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+
+    // Join over REST while the socket is active.
+    server.join(&alice_token, channel_id, &alice).await;
+
+    let frame = tokio::time::timeout(Duration::from_secs(5), next_text(&mut socket))
+        .await
+        .expect("timed out waiting for chat.channel.join");
+    let payload: serde_json::Value = serde_json::from_str(&frame).unwrap();
+    assert_eq!(payload["event"].as_str(), Some("chat.channel.join"));
+    assert_eq!(
+        payload["data"]["channel_id"].as_u64(),
+        Some(channel_id),
+        "join event must carry the channel: {payload}"
+    );
+}

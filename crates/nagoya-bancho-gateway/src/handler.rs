@@ -690,6 +690,11 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
                         player_count: member_count.min(u64::from(u16::MAX)) as u16,
                     }));
                 }
+                SocialEvent::ChannelJoined { .. } => {
+                    // The stable join flow sends its own channel packets
+                    // in the join response; no asynchronous packet is
+                    // synthesized for this event.
+                }
             }
         }
     }

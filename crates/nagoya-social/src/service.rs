@@ -549,6 +549,12 @@ impl SocialService {
             .add_member(channel_id, user_id, Timestamp::now())
             .await?;
         self.broadcast_channel_info(&channel, user_id).await?;
+        // The joining user's own sessions are notified so gateways can
+        // push protocol-specific join events (lazer `chat.channel.join`
+        // populates the client's socket-side channel map; observed
+        // 2026-12-19: without it the actual client fetches the channel
+        // on the first message and crashed on the response shape).
+        self.router.deliver_channel_joined(&channel, user_id);
         Ok(channel)
     }
 

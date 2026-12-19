@@ -172,6 +172,12 @@ pub(crate) struct ChannelJson {
     active_user_count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     current_user_attributes: Option<Value>,
+    /// PM channels only: the other participant's user ID
+    /// (ppy/osu @ 88a1332 `Channel.userIds` — "every joined user
+    /// except the current logged in user, currently only returned
+    /// for PM channels").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    users: Option<Vec<i32>>,
 }
 
 /// An APIRelation JSON shape (ppy/osu `APIRelation` /
@@ -259,6 +265,25 @@ pub(crate) async fn channel_json(
     } else {
         None
     };
+    // PM channels carry the other participant's ID in `users`
+    // (ppy/osu Channel.userIds); the client uses it for the
+    // conversation tab name/icon.
+    let users = if channel.kind == nagoya_social::ChannelKind::Pm {
+        channel
+            .pm_participants()
+            .and_then(|(a, b)| {
+                if a == viewer {
+                    Some(b)
+                } else if b == viewer {
+                    Some(a)
+                } else {
+                    None
+                }
+            })
+            .map(|partner| vec![partner.get()])
+    } else {
+        None
+    };
     ChannelJson {
         channel_id: channel.id.0,
         name,
@@ -269,6 +294,7 @@ pub(crate) async fn channel_json(
         last_message_id: None,
         active_user_count: member_count,
         current_user_attributes: attributes,
+        users,
     }
 }
 
@@ -340,7 +366,15 @@ pub async fn list_channels(
 }
 
 /// `GET /api/v2/chat/channels/{id}` — channel details
-/// (`GetChannelRequest`).
+/// (`GetChannelRequest` → `GetChannelResponse`).
+///
+/// Response shape per ppy/osu @ `88a1332` `GetChannelResponse`
+/// (`{ "channel": …, "users": […] }`) and ppy/osu-web @ `110e9d0`
+/// `ChannelsController@show`, which also 404s when the requester is
+/// not a member. Observed 2026-12-19: the actual client crashed with
+/// a NullReferenceException when this endpoint returned the bare
+/// channel object (`response.Channel` was null; see
+/// docs/verification/actual-client-report.md).
 pub async fn get_channel(
     State(state): State<Arc<LazerGatewayState>>,
     Path(channel_id): Path<u64>,
@@ -359,11 +393,45 @@ pub async fn get_channel(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    if let Err(err) = social.check_read(session.user_id, &channel).await {
-        return social_error_response(&err);
+    // osu-web ChannelsController@show: 404 unless the requester is a
+    // member of the channel.
+    let is_member = match social.list_memberships(session.user_id).await {
+        Ok(memberships) => memberships.iter().any(|c| c.id == channel.id),
+        Err(err) => {
+            warn!(%err, "membership listing failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    if !is_member {
+        return StatusCode::NOT_FOUND.into_response();
     }
-    let json = channel_json(&state, social, &channel, session.user_id, true).await;
-    (StatusCode::OK, axum::Json(json)).into_response()
+    let channel_json = channel_json(&state, social, &channel, session.user_id, true).await;
+    // Bounded member list (osu-web sends the channel's visible users;
+    // the client only resolves display names from it).
+    let users = match social.list_members(session.user_id, channel.id).await {
+        Ok(members) => members
+            .iter()
+            .take(50)
+            .map(|m| {
+                json!({
+                    "id": m.user_id.get(),
+                    "username": m.username.to_string(),
+                })
+            })
+            .collect::<Vec<_>>(),
+        Err(err) => {
+            warn!(%err, "member listing failed");
+            Vec::new()
+        }
+    };
+    (
+        StatusCode::OK,
+        axum::Json(json!({
+            "channel": channel_json,
+            "users": users,
+        })),
+    )
+        .into_response()
 }
 
 /// `PUT /api/v2/chat/channels/{id}/users/{user}` — join
@@ -638,6 +706,11 @@ pub async fn get_updates(
                 debug!(%channel_name, "kick event drained for lazer session");
             }
             SocialEvent::ChannelInfoUpdated { .. } => {}
+            SocialEvent::ChannelJoined { .. } => {
+                // The join itself is delivered as a `chat.channel.join`
+                // socket event by the notifications WebSocket; presence
+                // below is authoritative for REST polling clients.
+            }
         }
     }
 

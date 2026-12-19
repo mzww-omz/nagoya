@@ -68,6 +68,13 @@ pub enum SocialEvent {
         topic: String,
         member_count: u64,
     },
+    /// A user joined a channel. Delivered to the joining user's own
+    /// sessions so gateways can push protocol-specific join events
+    /// (lazer `chat.channel.join`, which populates the client's
+    /// socket-side channel map; ppy/osu @ 88a1332 WebSocketChatClient).
+    ChannelJoined {
+        channel: crate::types::SocialChannel,
+    },
 }
 
 impl SocialEvent {
@@ -77,7 +84,9 @@ impl SocialEvent {
             Self::ChannelMessage { message, .. } | Self::PrivateMessage { message, .. } => {
                 Some(message.id)
             }
-            Self::KickedFromChannel { .. } | Self::ChannelInfoUpdated { .. } => None,
+            Self::KickedFromChannel { .. }
+            | Self::ChannelInfoUpdated { .. }
+            | Self::ChannelJoined { .. } => None,
         }
     }
 }
@@ -251,6 +260,20 @@ impl MessageRouter {
             member_count,
         };
         self.fanout(recipients, event)
+    }
+
+    /// Notify the joining user's sessions that they joined a channel
+    /// (lazer `chat.channel.join` socket event; see
+    /// [`SocialEvent::ChannelJoined`]).
+    pub fn deliver_channel_joined(
+        &self,
+        channel: &crate::types::SocialChannel,
+        user_id: UserId,
+    ) -> DeliveryReport {
+        let event = SocialEvent::ChannelJoined {
+            channel: channel.clone(),
+        };
+        self.fanout(&[user_id], event)
     }
 
     fn fanout(&self, recipients: &[UserId], event: SocialEvent) -> DeliveryReport {
