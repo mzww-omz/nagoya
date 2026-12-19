@@ -1,0 +1,17 @@
+[package]
+name = "nagoya-core"
+description = "Application services (accounts, sessions, presence) and storage ports for Nagoya"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-domain = { path = "../nagoya-domain" }
+nagoya-auth = { path = "../nagoya-auth" }
+async-trait = "0.1"
+thiserror.workspace = true
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "time"] }

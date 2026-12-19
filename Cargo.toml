@@ -3,7 +3,9 @@ resolver = "2"
 members = [
     "crates/nagoya-auth",
     "crates/nagoya-bancho-protocol",
+    "crates/nagoya-core",
     "crates/nagoya-domain",
+    "crates/nagoya-storage",
 ]
 exclude = ["fuzz"]
 

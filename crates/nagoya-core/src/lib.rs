@@ -1,0 +1,26 @@
+//! # nagoya-core
+//!
+//! Application services and storage ports for Nagoya (ADR-0001, ADR-0003).
+//!
+//! - **Ports** ([`ports`]): repository traits declared next to the services
+//!   that use them. Implementations live in `nagoya-storage`.
+//! - **Services**: [`AccountService`] (registration, authentication),
+//!   [`SessionService`] (login, resolution, revocation, expiry) and
+//!   [`PresenceService`] (ephemeral online state with bounded per-session
+//!   event queues).
+//!
+//! This crate depends only on `nagoya-domain` and `nagoya-auth`. It knows
+//! nothing about Bancho packets, HTTP or database technologies — gateways
+//! translate protocol traffic into these service calls, and business logic
+//! is never duplicated between gateways.
+
+mod accounts;
+mod presence;
+mod sessions;
+
+pub mod ports;
+
+pub use accounts::{AccountService, AuthError, AuthRateLimit, RegisterError};
+pub use ports::{NewSession, NewUser, SessionRepository, StorageError, StoredUser, UserRepository};
+pub use presence::{PresenceEvent, PresenceService, StatusCommand, MAXQUEUED_EVENTS};
+pub use sessions::SessionService;
