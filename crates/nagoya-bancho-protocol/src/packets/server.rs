@@ -60,6 +60,15 @@ pub enum ServerPacket {
     SilenceEnd(i32),
     /// 104 — account is restricted.
     AccountRestricted,
+    /// 100 — a PM target has blocked the sender. The payload is
+    /// message-shaped with empty sender/text, the target username as
+    /// recipient and sender_id 0 (community-verified: bancho.py
+    /// `user_dm_blocked`, `app/packets.py`).
+    UserDmBlocked(String),
+    /// 101 — a PM target is silenced. Same message shape as
+    /// [`Self::UserDmBlocked`] (community-verified: bancho.py
+    /// `target_silenced`).
+    TargetIsSilenced(String),
     /// A packet ID present in the registry but without an implemented
     /// structure. The raw payload is preserved.
     Unsupported(ServerPacketId, Vec<u8>),
@@ -92,6 +101,8 @@ impl ServerPacket {
             Self::ChannelInfoEnd => ServerPacketId::ChannelInfoEnd.as_u16(),
             Self::SilenceEnd(_) => ServerPacketId::SilenceEnd.as_u16(),
             Self::AccountRestricted => ServerPacketId::AccountRestricted.as_u16(),
+            Self::UserDmBlocked(_) => ServerPacketId::UserDmBlocked.as_u16(),
+            Self::TargetIsSilenced(_) => ServerPacketId::TargetIsSilenced.as_u16(),
             Self::Unsupported(id, _) => id.as_u16(),
             Self::Unknown(id, _) => *id,
         }
@@ -123,6 +134,13 @@ impl ServerPacket {
             Self::UserPresence(p) => p.encode(w),
             Self::Restart { ms_until_reconnect } => w.write_i32(*ms_until_reconnect),
             Self::SilenceEnd(secs) => w.write_i32(*secs),
+            Self::UserDmBlocked(target) | Self::TargetIsSilenced(target) => Message {
+                sender: String::new(),
+                text: String::new(),
+                recipient: target.clone(),
+                sender_id: 0,
+            }
+            .encode(w),
             Self::Unsupported(_, payload) | Self::Unknown(_, payload) => w.write_raw(payload),
         }
     }
@@ -204,6 +222,14 @@ pub fn decode_server_packet(
         Some(ServerPacketId::ChannelInfoEnd) => ServerPacket::ChannelInfoEnd,
         Some(ServerPacketId::SilenceEnd) => ServerPacket::SilenceEnd(r.read_i32()?),
         Some(ServerPacketId::AccountRestricted) => ServerPacket::AccountRestricted,
+        Some(ServerPacketId::UserDmBlocked) => {
+            let message = Message::decode(&mut r)?;
+            ServerPacket::UserDmBlocked(message.recipient)
+        }
+        Some(ServerPacketId::TargetIsSilenced) => {
+            let message = Message::decode(&mut r)?;
+            ServerPacket::TargetIsSilenced(message.recipient)
+        }
         Some(other) => return Ok(ServerPacket::Unsupported(other, raw.payload.clone())),
         None => return Ok(ServerPacket::Unknown(raw.id, raw.payload.clone())),
     };

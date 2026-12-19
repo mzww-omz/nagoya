@@ -124,8 +124,8 @@ used (see `docs/compatibility.md`).
 | 94 | USER_SILENCED | i32 user_id | Uninvestigated |
 | 95 | USER_PRESENCE_SINGLE | i32 user_id | Uninvestigated |
 | 96 | USER_PRESENCE_BUNDLE | i32_list, i16 length | Uninvestigated |
-| 100 | USER_DM_BLOCKED | message | Uninvestigated |
-| 101 | TARGET_IS_SILENCED | message | Uninvestigated |
+| 100 | USER_DM_BLOCKED | message (`("", "", target, 0)`; bancho.py `user_dm_blocked`) | Implemented |
+| 101 | TARGET_IS_SILENCED | message (`("", "", target, 0)`; bancho.py `target_silenced`) | Implemented |
 | 102 | VERSION_UPDATE_FORCED | — | Uninvestigated |
 | 103 | SWITCH_SERVER | i32 (`switch_server`) | Uninvestigated |
 | 104 | ACCOUNT_RESTRICTED | — (`account_restricted`) | Implemented |

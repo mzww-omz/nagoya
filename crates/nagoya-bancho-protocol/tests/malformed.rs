@@ -3,7 +3,9 @@
 //! Guarantees under test (ADR-0002): no panics on untrusted input, bounded
 //! allocation, explicit handling of truncation and unknown IDs.
 
-use nagoya_bancho_protocol::packets::{decode_packets, ClientPacket, LoginReply, ServerPacket};
+use nagoya_bancho_protocol::packets::{
+    decode_packets, decode_server_packet, ClientPacket, LoginReply, ServerPacket,
+};
 use nagoya_bancho_protocol::{
     decode_frames, DecodeError, DecodeLimits, EncodeLimits, FrameDecoder, Reader, Writer,
 };
@@ -384,4 +386,38 @@ fn streaming_decoder_bounds_buffer_growth() {
     // 7 (header) + 16 (max payload) = 23 bytes max buffered; 24 must fail.
     let too_much = vec![0u8; 24];
     assert!(decoder.push(&too_much).is_err());
+}
+
+#[test]
+fn dm_blocked_packet_with_truncated_message_is_rejected() {
+    // id=100 announcing a message payload, but the recipient string is
+    // cut off mid-ULEB128.
+    let buf = [
+        0x64, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x03, 0x62,
+    ];
+    let frames = decode_frames(&buf, &DECODE).unwrap();
+    assert!(decode_server_packet(&frames[0], &DECODE).is_err());
+}
+
+#[test]
+fn dm_blocked_packet_with_trailing_garbage_is_rejected() {
+    // Valid message payload plus one extra byte: the decoder must not
+    // silently accept trailing data.
+    let mut buf = vec![0x64, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00];
+    buf.extend_from_slice(&[
+        0x00, 0x00, 0x0B, 0x03, 0x62, 0x6F, 0x62, 0x00, 0x00, 0x00, 0x00,
+    ]);
+    buf.push(0xFF);
+    let frames = decode_frames(&buf, &DECODE).unwrap();
+    assert!(decode_server_packet(&frames[0], &DECODE).is_err());
+}
+
+#[test]
+fn target_silenced_packet_with_invalid_string_marker_is_rejected() {
+    // id=101, payload starts with an invalid string marker 0x02.
+    let buf = [
+        0x65, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+    ];
+    let frames = decode_frames(&buf, &DECODE).unwrap();
+    assert!(decode_server_packet(&frames[0], &DECODE).is_err());
 }

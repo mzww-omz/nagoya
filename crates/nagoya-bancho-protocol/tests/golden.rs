@@ -366,3 +366,39 @@ fn unknown_and_unsupported_packets_are_explicit() {
     let expected = encode_frame(6, &[9, 9, 9], &ENCODE).unwrap();
     assert_eq!(re_encoded, expected);
 }
+
+/// Hand-computed frame: id=100 (user DM blocked), message-shaped payload
+/// with empty sender/text, recipient "bob", sender_id 0
+/// (bancho.py `user_dm_blocked`).
+/// sender "": 00 ; text "": 00 ; recipient "bob": 0B 03 62 6F 62 ;
+/// sender_id 0: 00 00 00 00 → payload 1+1+5+4 = 11 bytes.
+const GOLDEN_USER_DM_BLOCKED_BOB: &[u8] = &[
+    0x64, 0x00, 0x00, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x03, 0x62, 0x6F, 0x62, 0x00, 0x00,
+    0x00, 0x00,
+];
+
+#[test]
+fn golden_user_dm_blocked() {
+    let packet = ServerPacket::UserDmBlocked("bob".to_owned());
+    assert_eq!(packet.encode(&ENCODE).unwrap(), GOLDEN_USER_DM_BLOCKED_BOB);
+    let frames = decode_frames(GOLDEN_USER_DM_BLOCKED_BOB, &DECODE).unwrap();
+    assert_eq!(decode_server_packet(&frames[0], &DECODE).unwrap(), packet);
+}
+
+/// Hand-computed frame: id=101 (target is silenced), same message shape
+/// as packet 100 (bancho.py `target_silenced`).
+const GOLDEN_TARGET_IS_SILENCED_BOB: &[u8] = &[
+    0x65, 0x00, 0x00, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x03, 0x62, 0x6F, 0x62, 0x00, 0x00,
+    0x00, 0x00,
+];
+
+#[test]
+fn golden_target_is_silenced() {
+    let packet = ServerPacket::TargetIsSilenced("bob".to_owned());
+    assert_eq!(
+        packet.encode(&ENCODE).unwrap(),
+        GOLDEN_TARGET_IS_SILENCED_BOB
+    );
+    let frames = decode_frames(GOLDEN_TARGET_IS_SILENCED_BOB, &DECODE).unwrap();
+    assert_eq!(decode_server_packet(&frames[0], &DECODE).unwrap(), packet);
+}
