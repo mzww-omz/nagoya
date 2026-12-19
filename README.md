@@ -4,7 +4,9 @@
 osu!stable and osu!lazer — the server engine of the **oss!** project.
 Nagoya is an interoperability server, not a replacement for the game client.
 
-- Status: v0.3.0 development (see [docs/roadmap.md](docs/roadmap.md))
+- Status: v0.3.1 — actual-client verified lazer login and realtime chat
+  (see [docs/roadmap.md](docs/roadmap.md) and the
+  [actual-client verification report](docs/verification/actual-client-report.md))
 - License: AGPL-3.0-only (see `LICENSE`)
 - Reference instance: nagoya.mzww.net
 
@@ -43,6 +45,9 @@ cargo test --workspace --all-features
 
 - osu!stable Bancho endpoint: `POST /` (HTTP transport)
 - osu!lazer endpoints: `POST /oauth/token`, `GET /api/v2/me[/{ruleset}]`,
+  `GET /api/v2/notifications` + notifications WebSocket
+  (`/api/v2/notifications/ws`, realtime chat — **verified with the actual
+  client**), `POST /api/v2/chat/ack`,
   `POST /api/v2/beatmaps/{id}/solo/scores`,
   `PUT /api/v2/beatmaps/{id}/solo/scores/{token}` (v0.2.0 score lifecycle),
   chat channels/messages/updates, friends and blocks (v0.3.0 social layer:
@@ -62,8 +67,22 @@ configuration and curl examples, including the optional PostgreSQL
 integration tests. Current compatibility status and honest limitations:
 [docs/compatibility.md](docs/compatibility.md).
 
+## Tools
+
+- `tools/osu-stable-opener/` — Rust launcher for the actual osu!stable
+  client under Wine: preflight checks, exact-name stale process cleanup,
+  config backup/recovery, updater monitoring, structured launch logging
+  (see its [README](tools/osu-stable-opener/README.md)).
+- `tools/client-lab/` — the v0.3.1 interoperability laboratory scripts
+  (TLS proxy, client build/launch, account provisioning). Runtime
+  artifacts and credentials live in the git-ignored `work/` directory
+  and are provided via environment variables, never tracked.
+
 ## Documentation
 
+- [docs/self-hosting.md](docs/self-hosting.md) — installation and
+  self-hosting guide
+- [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute
 - [docs/references.md](docs/references.md) — pinned reference manifest
 - [docs/architecture.md](docs/architecture.md) — crate boundaries and data flow
 - [docs/compatibility.md](docs/compatibility.md) — compatibility matrix with evidence levels
@@ -71,6 +90,8 @@ integration tests. Current compatibility status and honest limitations:
   (including [chat.md](docs/protocol/chat.md), the v0.3.0 social contracts)
 - [docs/security.md](docs/security.md) — authentication and security model
 - [docs/adr/](docs/adr/) — architectural decision records
+- [docs/verification/actual-client-report.md](docs/verification/actual-client-report.md) —
+  actual-client verification results (PASS/FAIL/BLOCKED/NOT TESTED)
 
 ## Legal
 
