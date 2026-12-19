@@ -12,6 +12,16 @@ async-trait = "0.1"
 thiserror.workspace = true
 tokio = { version = "1", features = ["time"] }
 tracing = "0.1"
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form"], optional = true }
+time = { version = "0.3", features = ["parsing"], optional = true }
+md-5 = { version = "0.11", optional = true }
+
+[features]
+# Official osu! API v2 metadata + file provider (network I/O, operator
+# credentials required at runtime; never enabled by default in tests).
+official-api = ["dep:reqwest", "dep:serde", "dep:serde_json", "dep:time", "dep:md-5"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

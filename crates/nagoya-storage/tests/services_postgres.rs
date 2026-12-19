@@ -158,17 +158,21 @@ async fn postgres_ping_and_migrations_are_idempotent() {
 async fn postgres_refresh_rotation_is_compare_and_swap() {
     use nagoya_auth::SessionToken;
     use nagoya_core::SessionRepository;
-    use nagoya_domain::{ClientKind, Timestamp, UserId};
+    use nagoya_domain::{ClientKind, Timestamp};
 
     let _guard = DB_LOCK.lock().await;
     let storage = require_db!();
     let storage = Arc::new(storage);
+    let accounts = AccountService::new(storage.clone(), AuthRateLimit::default());
     let sessions = SessionService::new(storage.clone(), Duration::from_secs(3600));
 
-    let user = UserId::new_trusted(3);
+    let user = accounts
+        .register("alice", MD5_OF_PASSWORD, CredentialKind::StableMd5Hex)
+        .await
+        .unwrap();
     let (session, _access, refresh) = sessions
         .login_with_refresh(
-            user,
+            user.id,
             ClientKind::Lazer {
                 version: "test".to_owned(),
             },
@@ -230,4 +234,73 @@ async fn postgres_refresh_rotation_is_compare_and_swap() {
         .await
         .unwrap();
     assert!(!revoked);
+}
+
+#[tokio::test]
+async fn postgres_beatmap_cache_round_trip() {
+    use nagoya_beatmaps::{BeatmapCache, CachedBeatmap};
+    use nagoya_domain::{
+        BeatmapId, BeatmapMetadata, BeatmapStatus, BeatmapsetId, Ruleset, Timestamp,
+    };
+
+    let _guard = DB_LOCK.lock().await;
+    let storage = require_db!();
+    sqlx::query("TRUNCATE TABLE beatmap_cache")
+        .execute(storage.pool())
+        .await
+        .expect("truncate beatmap_cache");
+
+    let metadata = BeatmapMetadata {
+        beatmap_id: BeatmapId::new_trusted(75),
+        beatmapset_id: BeatmapsetId::new_trusted(1),
+        md5: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+        status: BeatmapStatus::Ranked,
+        ruleset: Ruleset::Osu,
+        mapper: "mapper".to_owned(),
+        title: "title".to_owned(),
+        artist: "artist".to_owned(),
+        version: "Extra".to_owned(),
+        difficulty_rating: 5.37,
+        last_updated: Some(Timestamp::from_unix(1_431_957_126)),
+        ranked_date: Some(Timestamp::from_unix(1_388_534_400)),
+    };
+    let entry = CachedBeatmap {
+        metadata: metadata.clone(),
+        cached_at: Timestamp::from_unix(1_700_000_000),
+    };
+    storage.put(&entry).await.unwrap();
+
+    let by_id = storage
+        .get_by_id(BeatmapId::new_trusted(75))
+        .await
+        .unwrap()
+        .expect("entry by id");
+    assert_eq!(by_id, entry);
+    let by_md5 = storage
+        .get_by_md5("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .await
+        .unwrap()
+        .expect("entry by md5");
+    assert_eq!(by_md5.metadata.beatmap_id, metadata.beatmap_id);
+    assert_eq!(storage.all().await.unwrap().len(), 1);
+
+    // Replacement updates in place (status change from a sync pass).
+    let mut updated = entry.clone();
+    updated.metadata.status = BeatmapStatus::Loved;
+    updated.cached_at = Timestamp::from_unix(1_700_000_100);
+    storage.put(&updated).await.unwrap();
+    let reloaded = storage
+        .get_by_id(BeatmapId::new_trusted(75))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reloaded.metadata.status, BeatmapStatus::Loved);
+    assert_eq!(reloaded.cached_at, Timestamp::from_unix(1_700_000_100));
+    assert_eq!(storage.all().await.unwrap().len(), 1);
+
+    assert!(storage
+        .get_by_id(BeatmapId::new_trusted(999))
+        .await
+        .unwrap()
+        .is_none());
 }

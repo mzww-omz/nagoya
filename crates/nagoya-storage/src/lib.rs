@@ -9,6 +9,8 @@
 //!   Uses runtime-checked queries so the workspace builds without a
 //!   compile-time `DATABASE_URL`.
 
+#[cfg(feature = "postgres")]
+mod beatmap_cache;
 mod memory;
 #[cfg(feature = "postgres")]
 mod postgres;

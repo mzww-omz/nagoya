@@ -28,11 +28,19 @@
 mod cache;
 mod caching;
 mod mock;
+#[cfg(feature = "official-api")]
+mod official;
 mod provider;
 mod rate_limit;
+mod sync;
 
 pub use cache::{BeatmapCache, BeatmapCacheError, CachedBeatmap, MemoryBeatmapCache};
 pub use caching::CachingProvider;
 pub use mock::{MockFileProvider, MockProvider};
+#[cfg(feature = "official-api")]
+pub use official::{
+    OfficialApiFileProvider, OfficialApiProvider, DEFAULT_BASE_URL, DEFAULT_FILE_BASE_URL,
+};
 pub use provider::{BeatmapFileProvider, BeatmapLookupError, BeatmapProvider};
 pub use rate_limit::{RateLimitedProvider, RetryingProvider};
+pub use sync::{sync_stale_entries, SyncReport};
