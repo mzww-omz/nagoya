@@ -27,9 +27,11 @@
 mod clients;
 mod me;
 mod oauth;
+pub mod scores;
 
 pub use clients::{ClientAuthError, ClientConfigError, ClientRegistry, OAuthClient, OAuthGrant};
 pub use oauth::LazerGatewayState;
+pub use scores::{ScoreServices, ScoreTokenStore};
 
 use std::sync::Arc;
 
@@ -50,5 +52,13 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         .route("/oauth/token", post(oauth::token_endpoint))
         .route("/api/v2/me", get(me::me_endpoint))
         .route("/api/v2/me/{*ruleset}", get(me::me_endpoint))
+        .route(
+            "/api/v2/beatmaps/{beatmap_id}/solo/scores",
+            post(scores::create_token_endpoint),
+        )
+        .route(
+            "/api/v2/beatmaps/{beatmap_id}/solo/scores/{token_id}",
+            axum::routing::put(scores::submit_score_endpoint),
+        )
         .with_state(state)
 }

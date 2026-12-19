@@ -15,6 +15,9 @@
 //! | `NAGOYA_LOG` | `info` | tracing filter |
 //! | `NAGOYA_SESSION_TTL_SECS` | `86400` | session TTL |
 //! | `NAGOYA_OAUTH_CLIENTS_FILE` | unset | OAuth2 client registry JSON; unset = open development mode (not for production) |
+//! | `NAGOYA_BEATMAP_PROVIDER` | `mock` | `mock` (development) or `official` (requires the `official-api` feature + `NAGOYA_OSU_CLIENT_ID`/`NAGOYA_OSU_CLIENT_SECRET`) |
+//! | `NAGOYA_BEATMAP_CACHE_TTL_SECS` | `3600` | beatmap metadata cache TTL |
+//! | `NAGOYA_BEATMAP_FILE_BASE_URL` | unset | base URL for .osu file downloads (`{base}/osu/{id}`); unset = no file source (pp calculation unavailable) |
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -22,9 +25,18 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use nagoya_bancho_gateway::{router as bancho_router, BanchoGatewayConfig, BanchoGatewayState};
+use nagoya_beatmaps::{
+    BeatmapFileProvider, BeatmapProvider, CachingProvider, MemoryBeatmapCache, MockFileProvider,
+    MockProvider,
+};
+#[cfg(feature = "official-api")]
+use nagoya_beatmaps::{RateLimitedProvider, RetryingProvider};
 use nagoya_core::{AccountService, AuthRateLimit, PresenceService, SessionService};
 use nagoya_domain::CredentialKind;
-use nagoya_lazer_gateway::{router as lazer_router, ClientRegistry, LazerGatewayState};
+use nagoya_lazer_gateway::{
+    router as lazer_router, ClientRegistry, LazerGatewayState, ScoreServices, ScoreTokenStore,
+};
+use nagoya_performance::PerformanceCalculator;
 use nagoya_storage::MemoryStorage;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
@@ -116,6 +128,20 @@ impl Storage {
     fn session_repository(&self) -> Arc<dyn nagoya_core::SessionRepository> {
         match self {
             Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
+    fn score_repository(&self) -> Arc<dyn nagoya_core::ScoreRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
+    fn beatmap_cache(&self) -> Arc<dyn nagoya_beatmaps::BeatmapCache> {
+        match self {
+            Self::Memory(_) => Arc::new(MemoryBeatmapCache::new()),
             Self::Postgres(s) => s.clone(),
         }
     }
@@ -220,6 +246,96 @@ async fn create_user(args: CreateUserArgs) -> anyhow::Result<()> {
     }
 }
 
+/// Build the beatmap metadata provider from the environment.
+///
+/// `NAGOYA_BEATMAP_PROVIDER=mock` (default) uses the deterministic mock
+/// provider (development; no official metadata). `official` uses the
+/// osu! API v2 with the operator's own OAuth client credentials and
+/// requires the `official-api` cargo feature.
+fn build_beatmap_provider(storage: &Storage) -> anyhow::Result<Arc<dyn BeatmapProvider>> {
+    let ttl = Duration::from_secs(
+        std::env::var("NAGOYA_BEATMAP_CACHE_TTL_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3600),
+    );
+    let cache = storage.beatmap_cache();
+    match std::env::var("NAGOYA_BEATMAP_PROVIDER").as_deref() {
+        Ok("official") => {
+            #[cfg(feature = "official-api")]
+            {
+                let client_id = std::env::var("NAGOYA_OSU_CLIENT_ID").map_err(|_| {
+                    anyhow::anyhow!(
+                        "NAGOYA_OSU_CLIENT_ID is required for the official beatmap provider"
+                    )
+                })?;
+                let client_secret = std::env::var("NAGOYA_OSU_CLIENT_SECRET").map_err(|_| {
+                    anyhow::anyhow!(
+                        "NAGOYA_OSU_CLIENT_SECRET is required for the official beatmap provider"
+                    )
+                })?;
+                let official = nagoya_beatmaps::OfficialApiProvider::new(client_id, client_secret);
+                // Client-side rate limit (2 req/s sustained) + bounded
+                // retry, then the persistent cache.
+                let limited = RateLimitedProvider::new(official, 10, 2.0, Duration::from_secs(5));
+                let retrying = RetryingProvider::new(limited, 3, Duration::from_millis(500));
+                info!("using the official osu! API beatmap provider");
+                Ok(Arc::new(CachingProvider::new(retrying, cache, ttl)))
+            }
+            #[cfg(not(feature = "official-api"))]
+            {
+                let _ = (client_id_placeholder(), ttl, cache);
+                anyhow::bail!(
+                    "NAGOYA_BEATMAP_PROVIDER=official requires the `official-api` cargo feature"
+                )
+            }
+        }
+        _ => {
+            warn!(
+                "using the mock beatmap provider (development): no official beatmap metadata;                  score submission will reject unknown beatmaps"
+            );
+            let mock = MockProvider::new(Vec::new());
+            Ok(Arc::new(CachingProvider::new(mock, cache, ttl)))
+        }
+    }
+}
+
+#[cfg(not(feature = "official-api"))]
+fn client_id_placeholder() {}
+
+/// Build the beatmap file provider from the environment.
+///
+/// `NAGOYA_BEATMAP_FILE_BASE_URL` points at a permitted source serving
+/// `{base}/osu/{beatmap_id}`; without it no file source exists and pp
+/// calculation is unavailable (scores are recorded as unranked with
+/// `performance_unavailable`).
+fn build_file_provider() -> Arc<dyn BeatmapFileProvider> {
+    match std::env::var("NAGOYA_BEATMAP_FILE_BASE_URL") {
+        Ok(base) => {
+            #[cfg(feature = "official-api")]
+            {
+                info!(%base, "using the configured beatmap file source");
+                Arc::new(nagoya_beatmaps::OfficialApiFileProvider::with_base_url(
+                    &base,
+                ))
+            }
+            #[cfg(not(feature = "official-api"))]
+            {
+                warn!(
+                    %base,
+                    "NAGOYA_BEATMAP_FILE_BASE_URL requires the `official-api` cargo feature;                      pp calculation is unavailable"
+                );
+                let _ = base;
+                Arc::new(MockFileProvider::new(Vec::new()))
+            }
+        }
+        Err(_) => {
+            warn!("no beatmap file source configured; pp calculation is unavailable");
+            Arc::new(MockFileProvider::new(Vec::new()))
+        }
+    }
+}
+
 async fn run(args: RunArgs) -> anyhow::Result<()> {
     let database_url = std::env::var("NAGOYA_DATABASE_URL").ok();
     let storage = connect_storage(database_url.as_deref()).await?;
@@ -255,9 +371,20 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         presence.clone(),
         bancho_config,
     ));
+
+    // Score lifecycle services shared by the gateways.
+    let beatmap_provider = build_beatmap_provider(&storage)?;
+    let file_provider = build_file_provider();
+    let score_service = Arc::new(nagoya_core::ScoreService::new(
+        storage.score_repository(),
+        beatmap_provider.clone(),
+        file_provider,
+        PerformanceCalculator::new(),
+    ));
+
     let lazer_state = {
         let state = LazerGatewayState::new(accounts, sessions, presence, session_ttl);
-        match std::env::var("NAGOYA_OAUTH_CLIENTS_FILE") {
+        let state = match std::env::var("NAGOYA_OAUTH_CLIENTS_FILE") {
             Ok(path) => {
                 let registry = ClientRegistry::load_file(std::path::Path::new(&path))
                     .map_err(|e| anyhow::anyhow!("invalid OAuth client registry: {e}"))?;
@@ -271,7 +398,12 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
                 );
                 state
             }
-        }
+        };
+        state.with_score_services(ScoreServices {
+            scores: score_service,
+            beatmaps: beatmap_provider,
+            tokens: ScoreTokenStore::default(),
+        })
     };
 
     let app = axum::Router::new()

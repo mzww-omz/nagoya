@@ -41,6 +41,28 @@ pub trait BeatmapCache: Send + Sync {
     async fn all(&self) -> Result<Vec<CachedBeatmap>, BeatmapCacheError>;
 }
 
+#[async_trait]
+impl<C> BeatmapCache for std::sync::Arc<C>
+where
+    C: BeatmapCache + ?Sized,
+{
+    async fn get_by_id(&self, id: BeatmapId) -> Result<Option<CachedBeatmap>, BeatmapCacheError> {
+        (**self).get_by_id(id).await
+    }
+
+    async fn get_by_md5(&self, md5: &str) -> Result<Option<CachedBeatmap>, BeatmapCacheError> {
+        (**self).get_by_md5(md5).await
+    }
+
+    async fn put(&self, entry: &CachedBeatmap) -> Result<(), BeatmapCacheError> {
+        (**self).put(entry).await
+    }
+
+    async fn all(&self) -> Result<Vec<CachedBeatmap>, BeatmapCacheError> {
+        (**self).all().await
+    }
+}
+
 /// A deterministic in-memory [`BeatmapCache`].
 #[derive(Debug, Default)]
 pub struct MemoryBeatmapCache {

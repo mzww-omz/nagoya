@@ -18,6 +18,8 @@ nagoya-storage = { path = "../nagoya-storage", features = ["postgres"] }
 nagoya-bancho-protocol = { path = "../nagoya-bancho-protocol" }
 nagoya-bancho-gateway = { path = "../nagoya-bancho-gateway" }
 nagoya-lazer-gateway = { path = "../nagoya-lazer-gateway" }
+nagoya-beatmaps = { path = "../nagoya-beatmaps" }
+nagoya-performance = { path = "../nagoya-performance" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "sync"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "macros"] }
 clap = { version = "4", features = ["derive", "env"] }
@@ -26,3 +28,9 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 thiserror.workspace = true
 anyhow = "1"
+
+[features]
+# Official osu! API beatmap metadata + file providers (network I/O).
+# Without this feature the server runs with the deterministic mock
+# providers (development).
+official-api = ["nagoya-beatmaps/official-api"]

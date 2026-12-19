@@ -44,6 +44,9 @@ pub struct LazerGatewayState {
     /// OAuth2 client registry. [`ClientRegistry::OpenDevelopment`] accepts
     /// any client identity (v0.1.0 behavior, development only).
     pub clients: ClientRegistry,
+    /// Score submission services; `None` disables the solo score
+    /// endpoints (they respond 404).
+    pub score_services: Option<Arc<crate::scores::ScoreServices>>,
 }
 
 impl LazerGatewayState {
@@ -65,12 +68,20 @@ impl LazerGatewayState {
             access_token_ttl,
             client_version: "unknown".to_owned(),
             clients: ClientRegistry::OpenDevelopment,
+            score_services: None,
         }
     }
 
     /// Set the OAuth2 client registry (enforcing mode).
     pub fn with_client_registry(mut self, registry: ClientRegistry) -> Self {
         self.clients = registry;
+        self
+    }
+
+    /// Attach the score submission services (enables the solo score
+    /// endpoints).
+    pub fn with_score_services(mut self, services: crate::scores::ScoreServices) -> Self {
+        self.score_services = Some(Arc::new(services));
         self
     }
 }

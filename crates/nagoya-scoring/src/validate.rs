@@ -8,9 +8,10 @@ use crate::submission::{ScoreSubmission, ValidatedScore};
 use nagoya_domain::{AccuracySource, HitCounts, UnrankedReason};
 
 /// Tolerance for the client-reported vs server-recomputed accuracy
-/// cross-check, in percentage points. Client-reported values are
-/// rounded; 1pp absorbs rounding while still catching tampering.
-pub const ACCURACY_TOLERANCE_PP: f64 = 1.0;
+/// cross-check, in percentage points. Lazer reports full-precision
+/// accuracy, so the tolerance only absorbs floating-point noise while
+/// still catching tampering.
+pub const ACCURACY_TOLERANCE_PP: f64 = 0.01;
 
 /// A submission rejection. Every variant is an explicit, logged state;
 /// rejected submissions are never persisted.

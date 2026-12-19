@@ -210,6 +210,15 @@ impl ScoreService {
         }
     }
 
+    /// Look up a stored score by ID (idempotent replay support for
+    /// gateways).
+    pub async fn find_score(
+        &self,
+        id: nagoya_domain::ScoreId,
+    ) -> Result<Option<Score>, StorageError> {
+        self.scores.find_score(id).await
+    }
+
     /// Compute the statistics effects of a score, including recomputed
     /// weighted totals for competitive Vanilla scores.
     async fn stats_update(&self, score: &Score) -> Result<StatsUpdate, StorageError> {

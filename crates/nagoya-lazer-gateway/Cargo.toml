@@ -10,13 +10,18 @@ rust-version.workspace = true
 nagoya-domain = { path = "../nagoya-domain" }
 nagoya-core = { path = "../nagoya-core" }
 nagoya-auth = { path = "../nagoya-auth" }
+nagoya-beatmaps = { path = "../nagoya-beatmaps" }
+nagoya-scoring = { path = "../nagoya-scoring" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "macros", "form", "json", "query"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync", "net", "rt"] }
 tracing = "0.1"
+rand = "0.8"
 thiserror.workspace = true
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
 nagoya-storage = { path = "../nagoya-storage" }
+nagoya-performance = { path = "../nagoya-performance" }
+md-5 = "0.11"
