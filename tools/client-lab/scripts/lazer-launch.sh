@@ -30,6 +30,21 @@ export LIBGL_ALWAYS_SOFTWARE=1
 # no system trust-store changes.
 export SSL_CERT_FILE="$WORK/certs/lab-bundle.crt"
 
+# Force SDL2: the pinned framework defaults to SDL3 on Linux, whose X11
+# backend reads raw XI2 motion that XTEST-injected input cannot generate
+# (mouse motion never reaches the game; clicks land at a stale position).
+# SDL2 reads regular MotionNotify events, which XTEST delivers.
+export OSU_SDL3="${OSU_SDL3:-0}"
+
+# LAB-ONLY input shim: SDL 2.31 selects XI_Motion via XInput2 on its window
+# (multitouch path), which deactivates core MotionNotify, and its XI_Motion
+# handler drops events flagged XIPointerEmulated -- which includes all
+# XTEST-injected motion. work/shim/libXi.so.6 is a forwarding wrapper (see
+# scripts/xi_shim.c) that strips the XI_Motion/touch bits from SDL's XI2
+# selections so core MotionNotify stays active. Built from scripts/xi_shim.c:
+#   gcc -shared -fPIC -o work/shim/libXi.so.6 scripts/xi_shim.c -ldl -lX11
+export LD_LIBRARY_PATH="$WORK/shim${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
 echo "launching actual osu!lazer (debug build, pinned @ 88a1332 + lab endpoint patch)"
 cd "$(dirname "$LAZER_BIN")"
 # The apphost is a native executable: run it directly with DOTNET_ROOT
