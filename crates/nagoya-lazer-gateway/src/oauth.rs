@@ -6,6 +6,10 @@
 //! - Request: form parameters `grant_type` ("password" | "refresh_token"),
 //!   `client_id`, `client_secret`, `scope` ("*"), plus `username` +
 //!   `password` (password grant) or `refresh_token` (refresh grant).
+//!   The actual client (verified 2026-12-19, see
+//!   `docs/verification/actual-client-report.md`) sends these parameters
+//!   as **multipart/form-data** (osu.Framework `WebRequest.AddParameter`
+//!   behaviour); `application/x-www-form-urlencoded` is also accepted.
 //! - Response: JSON `access_token`, `expires_in`, `refresh_token`
 //!   (`osu.Game/Online/API/OAuthToken.cs`).
 //! - Error: JSON `error`, `message`, `hint` (`OAuthError` in OAuth.cs).
@@ -16,11 +20,12 @@
 //! [`ClientRegistry`] when one is configured (v0.2.0 hardening); without a
 //! registry the gateway runs in open development mode and logs a warning.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::extract::{FromRequest, Multipart, State};
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Form;
 use nagoya_auth::SessionToken;
@@ -112,6 +117,23 @@ pub struct TokenRequest {
     refresh_token: Option<String>,
 }
 
+impl TokenRequest {
+    /// Build from raw parameter pairs (multipart/form-data fields sent by
+    /// the actual client; parameter names per ppy/osu `OAuth.cs`).
+    fn from_fields(fields: &HashMap<String, String>) -> Self {
+        let get = |name: &str| fields.get(name).cloned();
+        Self {
+            grant_type: get("grant_type").unwrap_or_default(),
+            client_id: get("client_id"),
+            client_secret: get("client_secret"),
+            scope: get("scope"),
+            username: get("username"),
+            password: get("password"),
+            refresh_token: get("refresh_token"),
+        }
+    }
+}
+
 /// Token success response (ppy/osu `OAuthToken` JSON shape).
 #[derive(Debug, Serialize)]
 struct TokenResponse {
@@ -144,10 +166,73 @@ fn oauth_error(status: StatusCode, error: &str, message: &str, hint: Option<&str
 }
 
 /// `POST /oauth/token`.
+///
+/// Accepts both `application/x-www-form-urlencoded` and
+/// `multipart/form-data` bodies: the actual osu!lazer client sends the
+/// token request as multipart/form-data (observed 2026-12-19; axum's
+/// `Form` extractor alone rejected it with 415 Unsupported Media Type,
+/// breaking real-client login). Any other content type is rejected.
 pub async fn token_endpoint(
     State(state): State<Arc<LazerGatewayState>>,
-    Form(request): Form<TokenRequest>,
+    request: axum::extract::Request,
 ) -> Response {
+    let content_type = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+
+    let request: TokenRequest = if content_type.starts_with("multipart/form-data") {
+        let mut multipart = match Multipart::from_request(request, &state).await {
+            Ok(m) => m,
+            Err(_) => {
+                return oauth_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "Malformed multipart body.",
+                    None,
+                )
+            }
+        };
+        let mut fields = HashMap::new();
+        loop {
+            match multipart.next_field().await {
+                Ok(Some(field)) => {
+                    let name = field.name().unwrap_or("").to_owned();
+                    match field.text().await {
+                        Ok(text) => {
+                            fields.insert(name, text);
+                        }
+                        Err(_) => {
+                            return oauth_error(
+                                StatusCode::BAD_REQUEST,
+                                "invalid_request",
+                                "Malformed multipart field.",
+                                None,
+                            )
+                        }
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    return oauth_error(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_request",
+                        "Malformed multipart body.",
+                        None,
+                    )
+                }
+            }
+        }
+        TokenRequest::from_fields(&fields)
+    } else {
+        match Form::<TokenRequest>::from_request(request, &state).await {
+            Ok(Form(parsed)) => parsed,
+            Err(rejection) => return rejection.into_response(),
+        }
+    };
+
     let grant = match OAuthGrant::parse(&request.grant_type) {
         Some(grant) => grant,
         None => {

@@ -172,6 +172,47 @@ async fn post_form(addr: std::net::SocketAddr, path: &str, form: &str) -> RawRes
 }
 
 #[tokio::test]
+async fn password_grant_accepts_multipart_form_data() {
+    // The ACTUAL osu!lazer client (pinned ppy/osu @ 88a1332 debug build)
+    // sends the token request as multipart/form-data (observed
+    // 2026-12-19 via the lab TLS proxy; see
+    // docs/verification/actual-client-report.md). Nagoya must accept it
+    // the same way it accepts urlencoded forms.
+    let server = TestServer::start().await;
+    server.register_raw_password_user("alice", "hunter2").await;
+
+    let boundary = "-----------------------------28947758029299";
+    let mut body = String::new();
+    for (name, value) in [
+        ("grant_type", "password"),
+        ("client_id", "5"),
+        ("client_secret", "nagoya"),
+        ("scope", "*"),
+        ("username", "alice"),
+        ("password", "hunter2"),
+    ] {
+        body.push_str(&format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        ));
+    }
+    body.push_str(&format!("--{boundary}--\r\n"));
+
+    let response = request(
+        server.addr,
+        "POST",
+        "/oauth/token",
+        &[],
+        body.as_bytes(),
+        Some(&format!("multipart/form-data; boundary={boundary}")),
+    )
+    .await;
+    assert_eq!(response.status, 200);
+    let json = response.json();
+    assert!(json["access_token"].as_str().is_some());
+    assert!(json["refresh_token"].as_str().is_some());
+}
+
+#[tokio::test]
 async fn password_grant_issues_working_token_pair() {
     let server = TestServer::start().await;
     server.register_raw_password_user("alice", "hunter2").await;
