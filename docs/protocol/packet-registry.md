@@ -8,23 +8,28 @@ against the packet writers/readers in the same file.
 
 Registry states: **Uninvestigated → Documented → Implemented → Tested →
 Client-verified**. "Tested" means byte-exact golden fixtures plus
-round-trip/malformed tests in `nagoya-bancho-protocol`.
+round-trip/malformed tests in `nagoya-bancho-protocol` **and**
+end-to-end integration tests over live HTTP where the gateway handles
+the packet. "Implemented" means the codec structure exists but the
+gateway only partially handles it (or no-ops it explicitly) in v0.1.0.
+**No packet has reached Client-verified** — no real osu! client has been
+used (see `docs/compatibility.md`).
 
 ## Client → Server packets
 
 | ID | Name | Payload (evidence: `app/packets.py` readers / `cho.py` handlers) | State |
 |---|---|---|---|
-| 0 | CHANGE_ACTION | u8 action, string info_text, string map_md5, u32 mods, u8 mode, i32 map_id (`ChangeAction.__init__`) | Documented |
-| 1 | SEND_PUBLIC_MESSAGE | message (`SendMessage.__init__`) | Documented |
-| 2 | LOGOUT | i32 reserved (`Logout.__init__` reads and ignores an i32) | Documented |
-| 3 | REQUEST_STATUS_UPDATE | — | Documented |
-| 4 | PING | — (`Ping.handle`) | Documented |
+| 0 | CHANGE_ACTION | u8 action, string info_text, string map_md5, u32 mods, u8 mode, i32 map_id (`ChangeAction.__init__`) | Tested |
+| 1 | SEND_PUBLIC_MESSAGE | message (`SendMessage.__init__`) | Implemented |
+| 2 | LOGOUT | i32 reserved (`Logout.__init__` reads and ignores an i32) | Tested |
+| 3 | REQUEST_STATUS_UPDATE | — | Tested |
+| 4 | PING | — (`Ping.handle`) | Tested |
 | 16 | START_SPECTATING | i32 user_id | Uninvestigated |
 | 17 | STOP_SPECTATING | — | Uninvestigated |
 | 18 | SPECTATE_FRAMES | replay frame bundle (`read_replayframe_bundle`) | Uninvestigated |
 | 20 | ERROR_REPORT | — | Uninvestigated |
 | 21 | CANT_SPECTATE | — | Uninvestigated |
-| 25 | SEND_PRIVATE_MESSAGE | message | Documented |
+| 25 | SEND_PRIVATE_MESSAGE | message | Implemented |
 | 29 | PART_LOBBY | — | Uninvestigated |
 | 30 | JOIN_LOBBY | — | Uninvestigated |
 | 31 | CREATE_MATCH | match structure | Uninvestigated |
@@ -44,22 +49,22 @@ round-trip/malformed tests in `nagoya-bancho-protocol`.
 | 56 | MATCH_FAILED | — | Uninvestigated |
 | 59 | MATCH_HAS_BEATMAP | — | Uninvestigated |
 | 60 | MATCH_SKIP_REQUEST | — | Uninvestigated |
-| 63 | CHANNEL_JOIN | string channel_name | Documented |
+| 63 | CHANNEL_JOIN | string channel_name | Tested |
 | 68 | BEATMAP_INFO_REQUEST | map info request (`read_mapInfoRequest` type 15) | Uninvestigated |
 | 70 | MATCH_TRANSFER_HOST | i32 slot_id | Uninvestigated |
-| 73 | FRIEND_ADD | i32 user_id | Documented |
-| 74 | FRIEND_REMOVE | i32 user_id | Documented |
+| 73 | FRIEND_ADD | i32 user_id | Implemented |
+| 74 | FRIEND_REMOVE | i32 user_id | Implemented |
 | 77 | MATCH_CHANGE_TEAM | i32 slot_id | Uninvestigated |
-| 78 | CHANNEL_PART | string channel_name | Documented |
+| 78 | CHANNEL_PART | string channel_name | Implemented |
 | 79 | RECEIVE_UPDATES | i32 value | Uninvestigated |
 | 82 | SET_AWAY_MESSAGE | message | Uninvestigated |
 | 84 | IRC_ONLY | — | Uninvestigated |
-| 85 | USER_STATS_REQUEST | i32_list (i16 length) of user IDs | Documented |
+| 85 | USER_STATS_REQUEST | i32_list (i16 length) of user IDs | Tested |
 | 87 | MATCH_INVITE | i32 user_id | Uninvestigated |
 | 90 | MATCH_CHANGE_PASSWORD | match structure | Uninvestigated |
 | 93 | TOURNAMENT_MATCH_INFO_REQUEST | i32 match_id | Uninvestigated |
-| 97 | USER_PRESENCE_REQUEST | i32_list (i16 length) of user IDs | Documented |
-| 98 | USER_PRESENCE_REQUEST_ALL | i32 ingame_time (`UserPresenceRequestAll.__init__`; only used when >256 players visible) | Documented |
+| 97 | USER_PRESENCE_REQUEST | i32_list (i16 length) of user IDs | Tested |
+| 98 | USER_PRESENCE_REQUEST_ALL | i32 ingame_time (`UserPresenceRequestAll.__init__`; only used when >256 players visible) | Tested |
 | 99 | TOGGLE_BLOCK_NON_FRIEND_DMS | — | Uninvestigated |
 | 108 | TOURNAMENT_JOIN_MATCH_CHANNEL | i32 match_id | Uninvestigated |
 | 109 | TOURNAMENT_LEAVE_MATCH_CHANNEL | i32 match_id | Uninvestigated |
@@ -69,19 +74,19 @@ round-trip/malformed tests in `nagoya-bancho-protocol`.
 | ID | Name | Payload (evidence: `app/packets.py` writers) | State |
 |---|---|---|---|
 | 5 | USER_ID (login reply) | i32 user_id, or negative `LoginFailureReason` | Documented |
-| 7 | SEND_MESSAGE | message (`write_message`) | Documented |
-| 8 | PONG | — (`pong`) | Documented |
+| 7 | SEND_MESSAGE | message (`write_message`) | Implemented |
+| 8 | PONG | — (`pong`) | Tested |
 | 9 | HANDLE_IRC_CHANGE_USERNAME | string (deprecated) | Uninvestigated |
 | 10 | HANDLE_IRC_QUIT | string | Uninvestigated |
-| 11 | USER_STATS | see `user_stats` writer (§stats below) | Documented |
-| 12 | USER_LOGOUT | i32 user_id, u8 0 (`logout`) | Documented |
+| 11 | USER_STATS | see `user_stats` writer (§stats below) | Tested |
+| 12 | USER_LOGOUT | i32 user_id, u8 0 (`logout`) | Tested |
 | 13 | SPECTATOR_JOINED | i32 user_id | Uninvestigated |
 | 14 | SPECTATOR_LEFT | i32 user_id | Uninvestigated |
 | 15 | SPECTATE_FRAMES | raw replay data (`spectate_frames`) | Uninvestigated |
-| 19 | VERSION_UPDATE | — (`version_update`) | Documented |
+| 19 | VERSION_UPDATE | — (`version_update`) | Tested |
 | 22 | SPECTATOR_CANT_SPECTATE | i32 user_id | Uninvestigated |
 | 23 | GET_ATTENTION | — | Uninvestigated |
-| 24 | NOTIFICATION | string (`notification`) | Documented |
+| 24 | NOTIFICATION | string (`notification`) | Tested |
 | 26 | UPDATE_MATCH | match structure | Uninvestigated |
 | 27 | NEW_MATCH | match structure | Uninvestigated |
 | 28 | DISPOSE_MATCH | i32 match_id | Uninvestigated |
@@ -99,23 +104,23 @@ round-trip/malformed tests in `nagoya-bancho-protocol`.
 | 58 | MATCH_COMPLETE | — | Uninvestigated |
 | 61 | MATCH_SKIP | — | Uninvestigated |
 | 62 | UNAUTHORIZED | — (unused per source) | Uninvestigated |
-| 64 | CHANNEL_JOIN_SUCCESS | string channel_name (`channel_join`) | Documented |
-| 65 | CHANNEL_INFO | channel (`channel_info`) | Documented |
-| 66 | CHANNEL_KICK | string channel_name | Documented |
-| 67 | CHANNEL_AUTO_JOIN | channel (`channel_auto_join`) | Documented |
+| 64 | CHANNEL_JOIN_SUCCESS | string channel_name (`channel_join`) | Implemented |
+| 65 | CHANNEL_INFO | channel (`channel_info`) | Tested |
+| 66 | CHANNEL_KICK | string channel_name | Implemented |
+| 67 | CHANNEL_AUTO_JOIN | channel (`channel_auto_join`) | Implemented |
 | 69 | BEATMAP_INFO_REPLY | map info reply | Uninvestigated |
-| 71 | PRIVILEGES | i32 (`bancho_privileges`) | Documented |
-| 72 | FRIENDS_LIST | i32_list, i16 length (`friends_list`) | Documented |
-| 75 | PROTOCOL_VERSION | i32 (`protocol_version`) | Documented |
-| 76 | MAIN_MENU_ICON | string "icon_url\|onclick_url" (`main_menu_icon`) | Documented |
+| 71 | PRIVILEGES | i32 (`bancho_privileges`) | Tested |
+| 72 | FRIENDS_LIST | i32_list, i16 length (`friends_list`) | Tested |
+| 75 | PROTOCOL_VERSION | i32 (`protocol_version`) | Tested |
+| 76 | MAIN_MENU_ICON | string "icon_url\|onclick_url" (`main_menu_icon`) | Tested |
 | 80 | MONITOR | — (deprecated) | Uninvestigated |
 | 81 | MATCH_PLAYER_SKIPPED | i32 user_id | Uninvestigated |
-| 83 | USER_PRESENCE | see `user_presence` writer (§presence below) | Documented |
-| 86 | RESTART | i32 ms_until_reconnect (`restart_server`) | Documented |
+| 83 | USER_PRESENCE | see `user_presence` writer (§presence below) | Tested |
+| 86 | RESTART | i32 ms_until_reconnect (`restart_server`) | Tested |
 | 88 | MATCH_INVITE | message | Uninvestigated |
-| 89 | CHANNEL_INFO_END | — (`channel_info_end`) | Documented |
+| 89 | CHANNEL_INFO_END | — (`channel_info_end`) | Tested |
 | 91 | MATCH_CHANGE_PASSWORD | string | Uninvestigated |
-| 92 | SILENCE_END | i32 seconds (`silence_end`) | Documented |
+| 92 | SILENCE_END | i32 seconds (`silence_end`) | Tested |
 | 94 | USER_SILENCED | i32 user_id | Uninvestigated |
 | 95 | USER_PRESENCE_SINGLE | i32 user_id | Uninvestigated |
 | 96 | USER_PRESENCE_BUNDLE | i32_list, i16 length | Uninvestigated |
@@ -123,7 +128,7 @@ round-trip/malformed tests in `nagoya-bancho-protocol`.
 | 101 | TARGET_IS_SILENCED | message | Uninvestigated |
 | 102 | VERSION_UPDATE_FORCED | — | Uninvestigated |
 | 103 | SWITCH_SERVER | i32 (`switch_server`) | Uninvestigated |
-| 104 | ACCOUNT_RESTRICTED | — (`account_restricted`) | Uninvestigated |
+| 104 | ACCOUNT_RESTRICTED | — (`account_restricted`) | Implemented |
 | 105 | RTX | string (deprecated) | Uninvestigated |
 | 106 | MATCH_ABORT | — | Uninvestigated |
 | 107 | SWITCH_TOURNAMENT_SERVER | string | Uninvestigated |

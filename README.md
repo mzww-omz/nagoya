@@ -5,7 +5,7 @@ osu!stable and osu!lazer — the server engine of the **oss!** project.
 Nagoya is an interoperability server, not a replacement for the game client.
 
 - Status: v0.1.0 development (see [docs/roadmap.md](docs/roadmap.md))
-- License: AGPL-3.0 (proposed; see `LICENSE` when finalized)
+- License: AGPL-3.0-only (see `LICENSE`)
 - Reference instance: nagoya.mzww.net
 
 ## Design goals
@@ -32,13 +32,22 @@ references/        git-ignored reference checkouts (never committed)
 ## Quick start
 
 ```sh
-cargo build --workspace
-cargo test --workspace
-cargo run -p nagoya-server -- --help
+cargo build --workspace --release
+cargo test --workspace --all-features
+
+# Create a development account, then run (both gateways on one port):
+./target/release/nagoya create-user --username dev \
+  --credential 5f4dcc3b5aa765d61d8327deb882cf99
+./target/release/nagoya run            # listens on 127.0.0.1:8080
 ```
 
+- osu!stable Bancho endpoint: `POST /` (HTTP transport)
+- osu!lazer endpoints: `POST /oauth/token`, `GET /api/v2/me[/{ruleset}]`
+
 See [docs/development.md](docs/development.md) for full development setup,
-including the optional PostgreSQL integration tests.
+configuration and curl examples, including the optional PostgreSQL
+integration tests. Current compatibility status and honest limitations:
+[docs/compatibility.md](docs/compatibility.md).
 
 ## Documentation
 

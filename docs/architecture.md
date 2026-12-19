@@ -1,0 +1,86 @@
+# Nagoya architecture
+
+Nagoya is a **modular monolith**: one deployable server binary built from a
+Cargo workspace of focused library crates (ADR-0001). No microservices, no
+mandatory Redis or external workers.
+
+## Crate map
+
+```text
+nagoya-server          executable: wiring, CLI, lifecycle (owns all deps)
+ ├── nagoya-bancho-gateway   osu!stable HTTP transport → core commands/events
+ ├── nagoya-lazer-gateway    osu!lazer OAuth2 + API v2 subset → core commands
+ ├── nagoya-core             application services + storage ports
+ │    ├── nagoya-domain      transport-independent domain model (std only)
+ │    └── nagoya-auth        Argon2id, session tokens, rate limiting
+ ├── nagoya-bancho-protocol  reusable Bancho codec (no axum/sqlx/services)
+ └── nagoya-storage          adapters: in-memory, PostgreSQL (SQLx)
+```
+
+Crates are created incrementally as they acquire real responsibilities.
+Planned but not yet created (no empty placeholders): `nagoya-beatmaps`,
+`nagoya-scoring`, `nagoya-performance`, `nagoya-ranking`,
+`nagoya-multiplayer`, `nagoya-spectator`, `nagoya-economy`.
+
+## Dependency rules (enforced by review)
+
+- `nagoya-domain` depends only on `std` — transport-independent.
+- `nagoya-core` depends on domain + auth only; **no Bancho packet types**.
+- `nagoya-bancho-protocol` is a pure codec: no Axum, no SQLx, no services,
+  no async runtime.
+- Gateways translate protocol traffic into core operations; business logic
+  is never duplicated between gateways.
+- Storage access lives in `nagoya-storage` behind core ports; protocol
+  crates never touch storage.
+- `nagoya-server` owns dependency wiring.
+
+## Data flow
+
+```text
+osu!stable                         osu!lazer
+    |  Bancho HTTP (POST /)            |  OAuth2 + REST (/oauth/token, /api/v2/*)
+    v                                  v
+nagoya-bancho-gateway             nagoya-lazer-gateway
+    |  domain commands/events         |  domain commands/events
+    +--------------+------------------+
+                   v
+            nagoya-core (services)
+         accounts / sessions / presence
+                   |  ports (traits)
+                   v
+            nagoya-storage (adapters)
+         in-memory / PostgreSQL
+```
+
+Both gateways share the same `AccountService`, `SessionService` and
+`PresenceService` instances — the crossplay foundation: one account can
+hold sessions from both clients, and presence is common.
+
+## Key design decisions
+
+- **Presence is ephemeral, accounts are persistent** (project §9):
+  `PresenceService` is in-memory with bounded (256) per-session event
+  outboxes emitting domain `PresenceEvent`s; gateways translate events to
+  packets. Idle sessions are pruned by the gateway.
+- **Client differences are explicit**: `ClientKind`, `CredentialKind`
+  (ADR-0005), `ModConfiguration` (preserves stable bitmask vs lazer
+  acronyms), `RankingCategory` (Vanilla/Relax/Autopilot) instead of
+  overloading a single legacy mode byte. Wire conversions
+  (`GameMode::compose/decompose`) happen only at gateway boundaries.
+- **Client-reported vs server-validated values** are distinct fields on
+  `Score`; pp is always server-computed (`PerformanceAttributes` records
+  algorithm version + input digest for later recalculation).
+- **Bounded resources everywhere**: decode/encode limits in the codec,
+  bounded presence outboxes, bounded rate-limiter maps, request body
+  limits, session expiry.
+
+## ADR index
+
+| ADR | Decision |
+|---|---|
+| [0001](adr/0001-modular-monolith-workspace.md) | Modular monolith Cargo workspace |
+| [0002](adr/0002-bancho-protocol-codec-crate.md) | Bancho protocol as standalone codec crate |
+| [0003](adr/0003-hexagonal-storage-ports.md) | Hexagonal storage ports, memory + PostgreSQL adapters |
+| [0004](adr/0004-bancho-http-transport.md) | Bancho HTTP transport for the initial Stable gateway |
+| [0005](adr/0005-credential-handling.md) | Compatibility-aware credential handling |
+| [0006](adr/0006-evidence-levels.md) | Evidence levels for compatibility claims |

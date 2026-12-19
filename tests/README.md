@@ -1,0 +1,24 @@
+# Workspace-level tests and fixtures
+
+Per Rust workspace convention, executable tests live next to their crates:
+
+| Suite | Location | What it covers |
+|---|---|---|
+| Codec golden fixtures | `crates/nagoya-bancho-protocol/tests/golden.rs` | Byte-exact frames hand-derived from the documented wire format |
+| Malformed/boundary input | `crates/nagoya-bancho-protocol/tests/malformed.rs` | Truncation (every prefix), malformed strings/ULEB128/lists, limit enforcement |
+| Property-based + fuzz-style | `crates/nagoya-bancho-protocol/tests/properties.rs` | proptest round trips (2000 cases), seeded 100k-iteration no-panic harness |
+| Core services over memory storage | `crates/nagoya-storage/tests/services_memory.rs` | Registration, authentication, rate limiting, session lifecycle |
+| Core services over PostgreSQL | `crates/nagoya-storage/tests/services_postgres.rs` | Same suite against real PostgreSQL (gated on `NAGOYA_TEST_DATABASE_URL`) |
+| Bancho gateway end-to-end | `crates/nagoya-bancho-gateway/tests/bancho_integration.rs` | Real HTTP/1.1 client vs live server: login, polling, presence, stats, logout |
+| Lazer gateway end-to-end | `crates/nagoya-lazer-gateway/tests/lazer_integration.rs` | OAuth2 grants, token rotation, `/api/v2/me` |
+| Fuzz targets (nightly) | `fuzz/` | cargo-fuzz targets for the decoder |
+
+## Fixtures policy
+
+- Golden fixtures are **independently generated**: expected bytes are
+  derived by hand from the documented wire format
+  (`docs/protocol/bancho.md`), never captured from the encoder under test.
+- Fixtures contain **no real credentials** (well-known public test vectors
+  such as MD5("password") only) and **no copyrighted game resources**.
+- Conformance evidence levels are tracked in `docs/compatibility.md`;
+  packet-level states in `docs/protocol/packet-registry.md`.
