@@ -1,0 +1,24 @@
+[package]
+name = "nagoya-bancho-protocol-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+nagoya-bancho-protocol = { path = "../crates/nagoya-bancho-protocol" }
+
+[[bin]]
+name = "fuzz_decode_frames"
+path = "fuzz_targets/fuzz_decode_frames.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_decode_packets"
+path = "fuzz_targets/fuzz_decode_packets.rs"
+test = false
+doc = false

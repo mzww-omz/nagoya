@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2916c47e07a85fe7cb9f602c37ac133871d6298a3731e182a5c4581f7b5e63d2 # shrinks to user_id = 0, username = "", utc_offset = 0, country_code = 0, privileges = 0, mode = 0, longitude = 0.0, latitude = NaN, global_rank = 0
+cc 728ed09471b6826c45aaeb735e027862b0f9c6a6f251f381db410f3456e7707c # shrinks to user_id = 0, action = 0, info_text = "", map_md5 = "", mods = 0, mode = 0, map_id = 0, ranked_score = 0, accuracy = NaN, play_count = 0, total_score = 0, global_rank = 0, pp = 0
