@@ -63,10 +63,23 @@ cryptography.
 | `GET /web/osu-getseasonal.php` | PASS (server-side) | actual client requested it; Nagoya serves `[]` (shape per osuTitanic `seasonal.go`); client received 200 |
 | `GET /web/osu-title-image.php` | PASS (server-side) | client received 200 empty body (reference behavior when no icon configured) |
 | Beatmap download `GET /d/{id}` | FAIL (by design) | client requested demo beatmaps (`/d/1011011`, `/d/789529`, …); Nagoya returns 404 — Nagoya does not redistribute beatmap archives without permission |
-| Bancho login `POST /` | NOT TESTED | no successful login completed; GUI login could not be driven (mouse input unavailable under Wine, see below) and the saved-credentials autologin cfg path correlates with startup crashes |
+| Bancho login `POST /` | NOT TESTED | 2026-12-19 ~13:57–14:12 UTC retry loop: attempt 1 crashed (80131506), attempt 3 **survived the danger window** with the main window up; the client loaded menu data (batch of `GET /d/{id}` beatmap requests at 13:59:51, all 404 by design) and held 3 established TLS connections to the lab proxy. GUI login still not completed: window captures were byte-identical across minutes (frozen GL front buffer under Wine/llvmpipe) and a blind keyboard login attempt (X focus + XTEST typing, Tab, Enter) produced no bancho login POST. Mouse input unavailable under Wine (XI2 limitation, below) |
 | Presence / stats / friends / channels / chat | NOT TESTED | blocked on login |
 | Logout / reconnect | NOT TESTED | blocked on login |
 | Score submission | BLOCKED | Rijndael-256 limitation (ADR-0005); no hand-written crypto; unchanged |
+
+### Stable session notes (2026-12-19, this report's final attempt)
+
+- The surviving launch also held one connection to an official
+  Cloudflare-fronted ppy.sh endpoint — the client's own update check;
+  lab rules do not restrict the client's outbound behavior, only the
+  lab configuration.
+- Late in the session both clients degraded under CPU contention (4
+  cores shared; lazer busy-looped after its window was covered by
+  stable's). This coincided with X window manipulation, not with any
+  server deploy (last deploy 13:53 UTC; lazer's last successful
+  `chat/ack` 14:06:37 UTC). Both clients were stopped cleanly; Xvfb,
+  the TLS proxy, Nagoya and PostgreSQL were left running.
 
 ### Stable input-automation limitation (environmental)
 
