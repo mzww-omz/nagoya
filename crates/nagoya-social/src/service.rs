@@ -948,10 +948,29 @@ impl SocialService {
             ));
         }
         let limit = limit.clamp(1, 50);
-        Ok(self
+        let messages = self
             .repo
             .channel_messages(channel_id, limit, since, until)
-            .await?)
+            .await?;
+        // Privacy filter (osu-web `Message::filter` behavior): a user
+        // never sees messages from users they have blocked or muted —
+        // in live delivery *and* in history reads, so the pull-based
+        // lazer gateway cannot bypass the filters.
+        let mut filtered = Vec::with_capacity(messages.len());
+        for message in messages {
+            if message.sender_id == user_id {
+                filtered.push(message);
+                continue;
+            }
+            if self.repo.is_blocked(user_id, message.sender_id).await? {
+                continue;
+            }
+            if self.repo.is_muted(user_id, message.sender_id).await? {
+                continue;
+            }
+            filtered.push(message);
+        }
+        Ok(filtered)
     }
 
     // --- reports ---

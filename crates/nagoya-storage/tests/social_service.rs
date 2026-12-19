@@ -842,3 +842,40 @@ async fn concurrent_friend_adds_are_idempotent() {
     assert_eq!(added, 1);
     assert_eq!(f.social.list_friends(f.alice).await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn history_filters_blocked_and_muted_senders() {
+    let f = Fixture::new().await;
+    let channel = f.public_channel("#osu").await;
+    f.social.join_channel(f.alice, channel).await.unwrap();
+    f.social.join_channel(f.bob, channel).await.unwrap();
+    f.social.join_channel(f.carol, channel).await.unwrap();
+
+    f.social
+        .send_channel_message(f.alice, channel, "from alice", false, None)
+        .await
+        .unwrap();
+    f.social
+        .send_channel_message(f.carol, channel, "from carol", false, None)
+        .await
+        .unwrap();
+
+    // Bob blocks Alice and mutes Carol: his history shows neither.
+    f.social.block(f.bob, f.alice).await.unwrap();
+    f.social.mute(f.bob, f.carol).await.unwrap();
+    let history = f
+        .social
+        .history(f.bob, channel, 50, None, None)
+        .await
+        .unwrap();
+    assert!(history.is_empty());
+
+    // Alice's own history still shows everything (filters are
+    // per-recipient).
+    let history = f
+        .social
+        .history(f.alice, channel, 50, None, None)
+        .await
+        .unwrap();
+    assert_eq!(history.len(), 2);
+}

@@ -415,8 +415,20 @@ async fn build_login_response(
         icon_url: state.config.menu_icon_url.clone(),
         onclick_url: state.config.menu_onclick_url.clone(),
     });
-    // Friend storage is not implemented in v0.1.0 (docs/compatibility.md).
-    packets.push(ServerPacket::FriendsList(Vec::new()));
+    // Friends list: persistent relationships from the social service
+    // (v0.3.0); empty without it (v0.1/v0.2 behavior).
+    let mut friend_ids = Vec::new();
+    if let Some(social) = &state.social {
+        match social.list_friends(user.id).await {
+            Ok(friends) => {
+                friend_ids = friends.iter().map(|f| f.user_id.get()).collect();
+            }
+            Err(err) => {
+                warn!(%err, "friends list lookup failed at login");
+            }
+        }
+    }
+    packets.push(ServerPacket::FriendsList(friend_ids));
     packets.push(ServerPacket::SilenceEnd(0));
 
     // Own presence + stats, then every other online user's (the reference

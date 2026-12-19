@@ -25,5 +25,8 @@ thiserror.workspace = true
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
 nagoya-storage = { path = "../nagoya-storage" }
+nagoya-bancho-gateway = { path = "../nagoya-bancho-gateway" }
+nagoya-bancho-protocol = { path = "../nagoya-bancho-protocol" }
+nagoya-social = { path = "../nagoya-social" }
 nagoya-performance = { path = "../nagoya-performance" }
 md-5 = "0.11"
