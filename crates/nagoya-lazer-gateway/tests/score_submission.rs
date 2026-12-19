@@ -435,3 +435,74 @@ async fn submission_validation_and_unverified_accuracy() {
         .await;
     assert_eq!(unknown_token.status, 404);
 }
+
+/// The ACTUAL lazer client sends the token request as
+/// multipart/form-data (osu.Framework `WebRequest.AddParameter`;
+/// observed 2026-12-19 — the urlencoded-only extractor answered 415
+/// and the client refused to submit). This test replicates that exact
+/// request shape, including a malformed-input case.
+#[tokio::test]
+async fn token_creation_accepts_actual_client_multipart_body() {
+    let server = TestServer::start().await;
+    server.register("alice", "hunter2").await;
+    let access = server.login("alice", "hunter2").await;
+
+    let boundary = "-----------------------------28947758029299";
+    let body = format!(
+        "--{boundary}\r\n\
+         Content-Disposition: form-data; name=\"version_hash\"\r\n\r\n\
+         abc123\r\n\
+         --{boundary}\r\n\
+         Content-Disposition: form-data; name=\"beatmap_hash\"\r\n\r\n\
+         {}\r\n\
+         --{boundary}\r\n\
+         Content-Disposition: form-data; name=\"ruleset_id\"\r\n\r\n\
+         0\r\n\
+         --{boundary}--\r\n",
+        server.map_md5
+    );
+    let response = request(
+        server.addr,
+        "POST",
+        &format!("/api/v2/beatmaps/{BEATMAP_ID}/solo/scores"),
+        &[
+            ("Authorization", &format!("Bearer {access}")),
+            (
+                "Content-Type",
+                &format!("multipart/form-data; boundary={boundary}"),
+            ),
+        ],
+        body.as_bytes(),
+        None,
+    )
+    .await;
+    assert_eq!(response.status, 200, "body: {:?}", response.json());
+    let token = response.json();
+    assert!(token["id"].is_number());
+    assert_eq!(token["beatmap_id"].as_u64(), Some(BEATMAP_ID));
+
+    // The issued token must be usable for submission (full flow).
+    // accuracy = (300*(N-2)) / (300*N) for the synthetic statistics.
+    let n = server.objects as f64;
+    let accuracy = (n - 2.0) / n;
+    let token_id = token["id"].as_u64().unwrap();
+    let submitted = server
+        .submit_score(&access, token_id, &server.score_body(accuracy, ""))
+        .await;
+    assert_eq!(submitted.status, 200, "body: {:?}", submitted.json());
+
+    // Malformed multipart (no boundary parameter) fails closed.
+    let malformed = request(
+        server.addr,
+        "POST",
+        &format!("/api/v2/beatmaps/{BEATMAP_ID}/solo/scores"),
+        &[
+            ("Authorization", &format!("Bearer {access}")),
+            ("Content-Type", "multipart/form-data"),
+        ],
+        b"not a multipart body",
+        None,
+    )
+    .await;
+    assert_eq!(malformed.status, 422);
+}

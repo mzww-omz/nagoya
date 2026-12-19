@@ -31,7 +31,7 @@ use std::time::Duration;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::{Form, Json};
+use axum::Json;
 use nagoya_auth::SessionToken;
 use nagoya_core::{ScoreService, SubmitError};
 use nagoya_domain::{
@@ -168,7 +168,7 @@ impl ScoreTokenStore {
     }
 }
 
-/// Form body of the token creation request
+/// Body of the token creation request (any honored content type;
 /// (`CreateSoloScoreRequest` parameters).
 #[derive(Debug, Deserialize)]
 pub struct CreateTokenRequest {
@@ -251,11 +251,18 @@ fn score_services(state: &LazerGatewayState) -> Result<&Arc<ScoreServices>, Resp
 
 /// `POST /api/v2/beatmaps/{beatmap_id}/solo/scores` — create a score
 /// token.
+///
+/// The pinned client sends this request as `multipart/form-data`
+/// (osu.Framework `WebRequest.AddParameter`; observed 2026-12-19 — the
+/// urlencoded-only extractor answered 415 and the client showed
+/// "SCORE WILL NOT BE SUBMITTED: UnsupportedMediaType"), so the body
+/// is parsed through the shared parameter helper which honors
+/// multipart, urlencoded and JSON bodies.
 pub async fn create_token_endpoint(
     State(state): State<Arc<LazerGatewayState>>,
     Path(beatmap_id): Path<u64>,
     headers: HeaderMap,
-    Form(request): Form<CreateTokenRequest>,
+    body: axum::body::Bytes,
 ) -> Response {
     let user_id = match authenticate(&state, &headers).await {
         Ok(user_id) => user_id,
@@ -267,6 +274,15 @@ pub async fn create_token_endpoint(
     };
     let Some(beatmap_id) = BeatmapId::new(beatmap_id) else {
         return error_response(StatusCode::NOT_FOUND, "beatmap not found");
+    };
+
+    // Parse the three honored fields from whichever body shape the
+    // client used (bounded by the shared helper).
+    let params = crate::params::body_params(&headers, body).await;
+    let request = CreateTokenRequest {
+        version_hash: params.get("version_hash").cloned(),
+        beatmap_hash: params.get("beatmap_hash").cloned(),
+        ruleset_id: params.get("ruleset_id").and_then(|v| v.parse().ok()),
     };
 
     // Beatmap lookup and checksum validation

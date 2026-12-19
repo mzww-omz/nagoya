@@ -31,6 +31,7 @@ mod me;
 mod misc;
 mod notifications_ws;
 mod oauth;
+mod params;
 pub mod scores;
 pub mod signalr;
 
