@@ -38,7 +38,8 @@ mod submission;
 mod validate;
 
 pub use mods::{validate_mods, KNOWN_LAZER_ACRONYMS};
-pub use submission::{AccuracySource, HitCounts, ScoreSubmission, UnrankedReason, ValidatedScore};
+pub use nagoya_domain::{AccuracySource, HitCounts, UnrankedReason};
+pub use submission::{ScoreSubmission, ValidatedScore};
 pub use validate::{
     recompute_accuracy, validate_submission, ScoreRejection, ACCURACY_TOLERANCE_PP,
 };

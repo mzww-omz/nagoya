@@ -30,9 +30,12 @@ pub use ids::{
 };
 pub use mods::{legacy_bits, ModConfiguration};
 pub use multiplayer::{MultiplayerRoom, RoomState};
-pub use ranking::RankingCategory;
+pub use ranking::{PlayerStatistics, RankingCategory, RankingPartition};
 pub use ruleset::{GameMode, Ruleset};
-pub use score::{Grade, PerformanceAttributes, ReplayFormat, ReplayReference, Score};
+pub use score::{
+    AccuracySource, Grade, HitCounts, PerformanceAttributes, ReplayFormat, ReplayReference, Score,
+    UnrankedReason,
+};
 pub use session::{PlayerSession, SessionState};
 pub use time::Timestamp;
 pub use user::{ClientPrivileges, Presence, User, UserAction, UserStats};

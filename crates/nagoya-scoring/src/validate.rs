@@ -4,9 +4,8 @@ use nagoya_domain::{BeatmapId, BeatmapMetadata, RankingCategory, Ruleset, UserId
 use thiserror::Error;
 
 use crate::mods::validate_mods;
-use crate::submission::{
-    AccuracySource, HitCounts, ScoreSubmission, UnrankedReason, ValidatedScore,
-};
+use crate::submission::{ScoreSubmission, ValidatedScore};
+use nagoya_domain::{AccuracySource, HitCounts, UnrankedReason};
 
 /// Tolerance for the client-reported vs server-recomputed accuracy
 /// cross-check, in percentage points. Client-reported values are

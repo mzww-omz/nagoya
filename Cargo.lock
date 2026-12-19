@@ -1418,6 +1418,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nagoya-ranking"
+version = "0.1.0"
+dependencies = [
+ "nagoya-domain",
+ "thiserror",
+]
+
+[[package]]
 name = "nagoya-scoring"
 version = "0.1.0"
 dependencies = [

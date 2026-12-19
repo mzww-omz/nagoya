@@ -49,7 +49,119 @@ pub struct PerformanceAttributes {
     pub inputs_digest: String,
 }
 
+/// Judgement counts of a play, normalized across clients.
+///
+/// Stable reports n300/n100/n50/ngeki/nkatu/nmiss directly; lazer
+/// statistics are mapped onto these at the gateway boundary
+/// (great→n300, ok→n100, meh→n50, miss→n_miss; mania perfect→n_geki,
+/// good→n_katu).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HitCounts {
+    pub n300: u32,
+    pub n100: u32,
+    pub n50: u32,
+    pub n_geki: u32,
+    pub n_katu: u32,
+    pub n_miss: u32,
+}
+
+impl HitCounts {
+    /// Total counted judgements for a ruleset (geki/katu are separate
+    /// judgements in mania and subsets elsewhere).
+    pub fn total(&self, ruleset: Ruleset) -> u32 {
+        match ruleset {
+            Ruleset::Osu => self.n300 + self.n100 + self.n50 + self.n_miss,
+            Ruleset::Taiko => self.n300 + self.n100 + self.n_miss,
+            Ruleset::Catch => self.n300 + self.n100 + self.n50 + self.n_katu + self.n_miss,
+            Ruleset::Mania => {
+                self.n300 + self.n100 + self.n50 + self.n_geki + self.n_katu + self.n_miss
+            }
+        }
+    }
+
+    /// True when no judgements were counted at all.
+    pub fn is_empty(&self, ruleset: Ruleset) -> bool {
+        self.total(ruleset) == 0
+    }
+}
+
+/// Where the authoritative accuracy value of a score came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccuracySource {
+    /// Recomputed server-side from the judgement counts; cross-checked
+    /// against the client-reported value when one was sent.
+    ServerComputed,
+    /// Taken from the client report because the mapped counts do not
+    /// fully determine accuracy (lazer slider-tick scoring). Scores
+    /// with this source are not competitive.
+    ClientReported,
+}
+
+impl AccuracySource {
+    /// Stable storage name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ServerComputed => "server_computed",
+            Self::ClientReported => "client_reported",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "server_computed" => Some(Self::ServerComputed),
+            "client_reported" => Some(Self::ClientReported),
+            _ => None,
+        }
+    }
+}
+
+/// Why an accepted score is not competitive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnrankedReason {
+    /// The play was not passed.
+    FailedPlay,
+    /// The beatmap's official status is not ranked-like.
+    UnrankedBeatmap,
+    /// Accuracy could not be verified server-side.
+    AccuracyUnverified,
+    /// The mods contain values outside the known sets.
+    UnsupportedMods,
+    /// Performance could not be calculated (file unavailable or
+    /// calculation failed); the score is stored without pp.
+    PerformanceUnavailable,
+}
+
+impl UnrankedReason {
+    /// Stable storage name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FailedPlay => "failed_play",
+            Self::UnrankedBeatmap => "unranked_beatmap",
+            Self::AccuracyUnverified => "accuracy_unverified",
+            Self::UnsupportedMods => "unsupported_mods",
+            Self::PerformanceUnavailable => "performance_unavailable",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "failed_play" => Some(Self::FailedPlay),
+            "unranked_beatmap" => Some(Self::UnrankedBeatmap),
+            "accuracy_unverified" => Some(Self::AccuracyUnverified),
+            "unsupported_mods" => Some(Self::UnsupportedMods),
+            "performance_unavailable" => Some(Self::PerformanceUnavailable),
+            _ => None,
+        }
+    }
+}
+
 /// A submitted score.
+///
+/// Client-reported values and server-validated values are distinct
+/// fields (project requirements §9). pp is always server-computed
+/// ([`PerformanceAttributes`] records the algorithm version and input
+/// digest for later recalculation); competitive state is explicit so
+/// unverified scores are never classified as fully validated.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Score {
     pub id: ScoreId,
@@ -59,18 +171,32 @@ pub struct Score {
     /// The mods exactly as the client reported them.
     pub mods: ModConfiguration,
     pub ranking_category: RankingCategory,
-    /// Which client submitted the score; stable and lazer scoring semantics
-    /// are kept distinct (§9).
+    /// Which client submitted the score; stable and lazer scores are
+    /// kept in separate ranking partitions (§9).
     pub client_kind: ClientKind,
+    /// Idempotency key assigned by the gateway (stable: client online
+    /// checksum; lazer: server score token). Unique per user.
+    pub submission_key: String,
+    /// Judgement counts.
+    pub counts: HitCounts,
+    pub grade: Grade,
+    pub passed: bool,
+    pub perfect: bool,
     /// Client-reported values (unvalidated):
     pub client_total_score: i64,
-    pub client_accuracy: f32,
+    pub client_accuracy: Option<f64>,
     pub client_max_combo: u32,
-    pub client_mods_bits: u32,
     /// Server-validated values:
-    pub validated: bool,
+    /// Authoritative accuracy in percent (0-100).
+    pub accuracy_percent: f64,
+    pub accuracy_source: AccuracySource,
+    /// True when the score may enter competitive rankings.
+    pub competitive: bool,
+    pub unranked_reason: Option<UnrankedReason>,
     /// Server-computed performance attributes, present once calculated.
     pub performance: Option<PerformanceAttributes>,
+    /// Replay reference, when the client supplied a replay.
+    pub replay: Option<ReplayReference>,
     pub submitted_at: Timestamp,
 }
 

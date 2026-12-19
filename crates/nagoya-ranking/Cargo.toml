@@ -1,0 +1,11 @@
+[package]
+name = "nagoya-ranking"
+description = "Ranking policies: category support, deterministic ordering, pagination and global aggregation for Nagoya"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-domain = { path = "../nagoya-domain" }
+thiserror.workspace = true

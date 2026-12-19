@@ -1,43 +1,9 @@
 //! The normalized submission request and validation outcome types.
 
 use nagoya_domain::{
-    BeatmapId, ClientKind, Grade, ModConfiguration, RankingCategory, Ruleset, Timestamp, UserId,
+    AccuracySource, BeatmapId, ClientKind, Grade, HitCounts, ModConfiguration, RankingCategory,
+    Ruleset, Timestamp, UnrankedReason, UserId,
 };
-
-/// Judgement counts of a play, normalized across clients.
-///
-/// Stable reports n300/n100/n50/ngeki/nkatu/nmiss directly; lazer
-/// statistics are mapped onto these by the gateway (great→n300,
-/// ok→n100, meh→n50, miss→n_miss; mania perfect→n_geki, good→n_katu).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HitCounts {
-    pub n300: u32,
-    pub n100: u32,
-    pub n50: u32,
-    pub n_geki: u32,
-    pub n_katu: u32,
-    pub n_miss: u32,
-}
-
-impl HitCounts {
-    /// Total counted judgements (geki/katu are subsets of 300/100-style
-    /// judgements in mania and are counted separately there).
-    pub fn total(&self, ruleset: Ruleset) -> u32 {
-        match ruleset {
-            Ruleset::Osu => self.n300 + self.n100 + self.n50 + self.n_miss,
-            Ruleset::Taiko => self.n300 + self.n100 + self.n_miss,
-            Ruleset::Catch => self.n300 + self.n100 + self.n50 + self.n_katu + self.n_miss,
-            Ruleset::Mania => {
-                self.n300 + self.n100 + self.n50 + self.n_geki + self.n_katu + self.n_miss
-            }
-        }
-    }
-
-    /// True when no judgements were counted at all.
-    pub fn is_empty(&self, ruleset: Ruleset) -> bool {
-        self.total(ruleset) == 0
-    }
-}
 
 /// A normalized score submission from either gateway.
 #[derive(Debug, Clone, PartialEq)]
@@ -83,32 +49,6 @@ pub struct ScoreSubmission {
     pub accuracy_cross_checkable: bool,
     /// When the client submitted the score.
     pub submitted_at: Timestamp,
-}
-
-/// Where the authoritative accuracy value came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccuracySource {
-    /// Recomputed server-side from the judgement counts; cross-checked
-    /// against the client-reported value when one was sent.
-    ServerComputed,
-    /// Taken from the client report because the mapped counts do not
-    /// fully determine accuracy (lazer slider-tick scoring). Scores
-    /// with this source are not competitive.
-    ClientReported,
-}
-
-/// Why an accepted score is not competitive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnrankedReason {
-    /// The play was not passed.
-    FailedPlay,
-    /// The beatmap's official status is not ranked-like.
-    UnrankedBeatmap,
-    /// Accuracy could not be verified server-side.
-    AccuracyUnverified,
-    /// The mods contain values outside the known sets (e.g. lazer
-    /// acronyms not yet in the allowlist).
-    UnsupportedMods,
 }
 
 /// The outcome of validating an accepted submission.
