@@ -324,6 +324,16 @@ async fn merged_params(
                 params.entry(k).or_insert(s);
             }
         }
+    } else if content_type.contains("multipart/form-data") {
+        // The ACTUAL client sends POST parameters as
+        // multipart/form-data (osu.Framework `WebRequest.AddParameter`
+        // behaviour; observed 2026-12-19 on /oauth/token and
+        // POST /api/v2/chat/channels/{id}/messages, which 422'd
+        // before this branch existed — see
+        // docs/verification/actual-client-report.md).
+        for (k, v) in parse_multipart_params(&content_type, body).await {
+            params.entry(k).or_insert(v);
+        }
     } else if !body.is_empty() {
         if let Ok(form) = serde_urlencoded::from_bytes::<Vec<(String, String)>>(&body) {
             for (k, v) in form {
@@ -332,6 +342,32 @@ async fn merged_params(
         }
     }
     params
+}
+
+/// Parse multipart/form-data fields from a raw request body.
+async fn parse_multipart_params(
+    content_type: &str,
+    body: axum::body::Bytes,
+) -> Vec<(String, String)> {
+    let Some(boundary) = content_type
+        .split("boundary=")
+        .nth(1)
+        .map(|b| b.trim().trim_matches('"').to_owned())
+    else {
+        return Vec::new();
+    };
+    let stream = futures_util::stream::once(async move {
+        Ok::<axum::body::Bytes, std::convert::Infallible>(body)
+    });
+    let mut multipart = multer::Multipart::new(stream, boundary);
+    let mut out = Vec::new();
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let name = field.name().unwrap_or_default().to_owned();
+        if let Ok(text) = field.text().await {
+            out.push((name, text));
+        }
+    }
+    out
 }
 
 fn param_i64(params: &std::collections::HashMap<String, String>, key: &str) -> Option<i64> {

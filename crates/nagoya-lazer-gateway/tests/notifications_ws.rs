@@ -127,6 +127,36 @@ impl TestServer {
         (status, parts.next().unwrap_or("").to_owned())
     }
 
+    /// Raw HTTP request with a multipart/form-data body.
+    async fn http_multipart(
+        &self,
+        method: &str,
+        path: &str,
+        token: &str,
+        body: &str,
+        boundary: &str,
+    ) -> (u16, String) {
+        let mut stream = TcpStream::connect(self.addr).await.unwrap();
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\nContent-Type: multipart/form-data; boundary={boundary}\r\n\r\n{body}",
+            body.len(),
+            addr = self.addr,
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        let mut parts = text.splitn(2, "\r\n\r\n");
+        let head = parts.next().unwrap_or("");
+        let status = head
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        (status, parts.next().unwrap_or("").to_owned())
+    }
+
     /// Password-grant login; returns the access token.
     async fn login(&self, username: &str, password: &str) -> String {
         let body = format!(
@@ -406,4 +436,44 @@ async fn rest_join_pushes_chat_channel_join_over_the_socket() {
         Some(channel_id),
         "join event must carry the channel: {payload}"
     );
+}
+
+#[tokio::test]
+async fn post_message_accepts_multipart_form_data() {
+    // Regression test: the ACTUAL client sends PostMessageRequest
+    // parameters as multipart/form-data (observed 2026-12-19:
+    // POST /api/v2/chat/channels/1/messages with
+    // content-type multipart/form-data returned 422 "missing message
+    // parameter" before merged_params learned to parse multipart).
+    let server = TestServer::start().await;
+    let alice = server.register("alice", "hunter2").await;
+    let alice_token = server.login("alice", "hunter2").await;
+    let channel_id = server.public_channel_id(&alice_token).await;
+    server.join(&alice_token, channel_id, &alice).await;
+
+    let boundary = "-----------------------------28947758029299";
+    let mut body = String::new();
+    for (name, value) in [
+        ("is_action", "false"),
+        ("message", "multipart hello"),
+        ("uuid", "12345678-1234-1234-1234-123456789012"),
+    ] {
+        body.push_str(&format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        ));
+    }
+    body.push_str(&format!("--{boundary}--\r\n"));
+
+    let (status, text) = server
+        .http_multipart(
+            "POST",
+            &format!("/api/v2/chat/channels/{channel_id}/messages"),
+            &alice_token,
+            &body,
+            boundary,
+        )
+        .await;
+    assert_eq!(status, 200, "multipart post failed: {text}");
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["content"].as_str(), Some("multipart hello"));
 }

@@ -1474,6 +1474,7 @@ dependencies = [
  "axum",
  "futures-util",
  "md-5 0.11.0",
+ "multer",
  "nagoya-auth",
  "nagoya-bancho-gateway",
  "nagoya-bancho-protocol",
