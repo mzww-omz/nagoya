@@ -35,16 +35,19 @@ references/        git-ignored reference checkouts (never committed)
 cargo build --workspace --release
 cargo test --workspace --all-features
 
-# Create a development account, then run (both gateways on one port):
-./target/release/nagoya create-user --username dev \
-  --credential 5f4dcc3b5aa765d61d8327deb882cf99
+# Create a development account (prompts for the credential with hidden
+# input), then run (both gateways on one port):
+./target/release/nagoya create-user --username dev
 ./target/release/nagoya run            # listens on 127.0.0.1:8080
 ```
 
 - osu!stable Bancho endpoint: `POST /` (HTTP transport)
 - osu!lazer endpoints: `POST /oauth/token`, `GET /api/v2/me[/{ruleset}]`
 
-See [docs/development.md](docs/development.md) for full development setup,
+Credentials are never passed on the command line in the documented flow:
+`create-user` prompts with hidden terminal input; scripted provisioning
+may use the `NAGOYA_CREDENTIAL` environment variable. See
+[docs/development.md](docs/development.md) for full development setup,
 configuration and curl examples, including the optional PostgreSQL
 integration tests. Current compatibility status and honest limitations:
 [docs/compatibility.md](docs/compatibility.md).

@@ -67,7 +67,10 @@ struct CreateUserArgs {
     /// Credential for the account. For `--kind stable-md5-hex` this is the
     /// 32-char lowercase MD5 hex digest the stable client sends; for
     /// `--kind raw-password` it is the raw password (lazer OAuth flow).
-    /// Prefer the env var or prompt over passing secrets in argv.
+    ///
+    /// Prefer the interactive hidden prompt (omit this option on a
+    /// terminal) or the env var over passing secrets in argv, which is
+    /// visible in process listings and shell history.
     #[arg(long, env = "NAGOYA_CREDENTIAL")]
     credential: Option<String>,
 
@@ -177,13 +180,24 @@ fn oauth_client_secret() -> anyhow::Result<()> {
 }
 
 async fn create_user(args: CreateUserArgs) -> anyhow::Result<()> {
+    // Credential provisioning: prefer the interactive hidden prompt;
+    // fall back to --credential / NAGOYA_CREDENTIAL for scripted
+    // provisioning; refuse to guess in non-interactive contexts.
     let credential = match args.credential {
         Some(c) => c,
         None => {
-            eprintln!("error: --credential (or NAGOYA_CREDENTIAL) is required; refusing to prompt in non-interactive contexts");
-            std::process::exit(2);
+            eprintln!("no credential given; prompting on the terminal (input is hidden)");
+            let first = prompt_hidden("Credential: ")?;
+            let second = prompt_hidden("Repeat credential: ")?;
+            if first != second {
+                anyhow::bail!("credentials do not match");
+            }
+            first
         }
     };
+    if credential.is_empty() {
+        anyhow::bail!("credential must not be empty");
+    }
     let kind = CredentialKind::from(args.kind);
 
     let storage = connect_storage(args.database_url.as_deref()).await?;
