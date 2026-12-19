@@ -48,6 +48,7 @@ enum Command {
     /// Prompts for the secret with hidden input (never via argv) and prints
     /// the Argon2id PHC hash to paste into the `secret_phc` field of the
     /// `NAGOYA_OAUTH_CLIENTS_FILE` JSON.
+    #[command(name = "oauth-client-secret")]
     OAuthClientSecret,
 }
 
