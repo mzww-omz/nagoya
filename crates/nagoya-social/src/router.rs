@@ -60,6 +60,14 @@ pub enum SocialEvent {
         channel_id: ChannelId,
         channel_name: String,
     },
+    /// A channel's member count changed (join/part/kick); gateways
+    /// re-send channel info to affected clients.
+    ChannelInfoUpdated {
+        channel_id: ChannelId,
+        name: String,
+        topic: String,
+        member_count: u64,
+    },
 }
 
 impl SocialEvent {
@@ -69,7 +77,7 @@ impl SocialEvent {
             Self::ChannelMessage { message, .. } | Self::PrivateMessage { message, .. } => {
                 Some(message.id)
             }
-            Self::KickedFromChannel { .. } => None,
+            Self::KickedFromChannel { .. } | Self::ChannelInfoUpdated { .. } => None,
         }
     }
 }
@@ -225,6 +233,24 @@ impl MessageRouter {
             channel_name: channel_name.to_owned(),
         };
         self.fanout(&[target], event)
+    }
+
+    /// Notify members that a channel's info (member count) changed.
+    pub fn deliver_channel_info(
+        &self,
+        channel_id: ChannelId,
+        name: &str,
+        topic: &str,
+        member_count: u64,
+        recipients: &[UserId],
+    ) -> DeliveryReport {
+        let event = SocialEvent::ChannelInfoUpdated {
+            channel_id,
+            name: name.to_owned(),
+            topic: topic.to_owned(),
+            member_count,
+        };
+        self.fanout(recipients, event)
     }
 
     fn fanout(&self, recipients: &[UserId], event: SocialEvent) -> DeliveryReport {

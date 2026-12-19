@@ -201,6 +201,11 @@ async fn block_prevents_pm_and_channel_delivery() {
     f.router.register_session(SessionId(2), f.bob);
     f.router.register_session(SessionId(3), f.carol);
     f.social.join_channel(f.carol, channel).await.unwrap();
+    // Drain the channel-info updates caused by the joins; the block
+    // filter applies to messages, not membership events.
+    let _ = f.router.drain(SessionId(1));
+    let _ = f.router.drain(SessionId(2));
+    let _ = f.router.drain(SessionId(3));
     let outcome = f
         .social
         .send_channel_message(f.alice, channel, "hello", false, None)

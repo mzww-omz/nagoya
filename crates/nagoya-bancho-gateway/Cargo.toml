@@ -11,6 +11,7 @@ nagoya-domain = { path = "../nagoya-domain" }
 nagoya-core = { path = "../nagoya-core" }
 nagoya-auth = { path = "../nagoya-auth" }
 nagoya-bancho-protocol = { path = "../nagoya-bancho-protocol" }
+nagoya-social = { path = "../nagoya-social" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "original-uri", "macros"] }
 bytes = "1"
 tokio = { version = "1", features = ["sync", "net", "rt"] }

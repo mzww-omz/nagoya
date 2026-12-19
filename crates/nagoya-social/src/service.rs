@@ -548,6 +548,7 @@ impl SocialService {
         self.repo
             .add_member(channel_id, user_id, Timestamp::now())
             .await?;
+        self.broadcast_channel_info(&channel, user_id).await?;
         Ok(channel)
     }
 
@@ -564,7 +565,36 @@ impl SocialService {
                 "direct-message conversations cannot be left".to_owned(),
             ));
         }
-        Ok(self.repo.remove_member(channel_id, user_id).await?)
+        let removed = self.repo.remove_member(channel_id, user_id).await?;
+        if removed {
+            self.broadcast_channel_info(&channel, user_id).await?;
+        }
+        Ok(removed)
+    }
+
+    /// Emit a `ChannelInfoUpdated` event to all members except `actor`
+    /// (the actor receives the updated info in their direct response).
+    async fn broadcast_channel_info(
+        &self,
+        channel: &SocialChannel,
+        actor: UserId,
+    ) -> Result<(), SocialError> {
+        if channel.kind == ChannelKind::Pm {
+            return Ok(());
+        }
+        let members = self.repo.list_members(channel.id).await?;
+        let count = members.len() as u64;
+        let recipients: Vec<UserId> = members.into_iter().filter(|m| *m != actor).collect();
+        if !recipients.is_empty() {
+            self.router.deliver_channel_info(
+                channel.id,
+                &channel.name,
+                &channel.topic,
+                count,
+                &recipients,
+            );
+        }
+        Ok(())
     }
 
     /// Grant a user membership in a private channel (moderator only).
@@ -1116,6 +1146,7 @@ impl SocialService {
         self.repo.remove_member(channel_id, target_id).await?;
         self.router
             .deliver_kick(target_id, channel_id, &channel.name);
+        self.broadcast_channel_info(&channel, target_id).await?;
         self.log_action(
             moderator_id,
             target_id,

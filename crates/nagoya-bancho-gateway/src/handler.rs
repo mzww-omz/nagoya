@@ -17,11 +17,13 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use nagoya_auth::SessionToken;
 use nagoya_bancho_protocol::packets::{
-    ChannelInfo as WireChannelInfo, ClientPacket, LoginFailureReason, LoginReply, ServerPacket,
+    ChannelInfo as WireChannelInfo, ClientPacket, LoginFailureReason, LoginReply, Message,
+    ServerPacket,
 };
 use nagoya_bancho_protocol::{decode_frames, DecodeLimits, EncodeLimits};
 use nagoya_core::{AccountService, AuthError, PresenceEvent, PresenceService, SessionService};
 use nagoya_domain::{Channel, ClientKind, User, UserId};
+use nagoya_social::{SocialError, SocialEvent, SocialService};
 use tracing::{debug, info, warn};
 
 use crate::login::LoginBody;
@@ -98,6 +100,11 @@ pub struct BanchoGatewayState {
     pub accounts: Arc<AccountService>,
     pub sessions: Arc<SessionService>,
     pub presence: Arc<PresenceService>,
+    /// The shared social service (v0.3.0). `None` keeps the v0.1/v0.2
+    /// behavior: chat, friend and channel-membership packets are
+    /// ignored. Gateways never duplicate social business logic — all
+    /// rules live in `nagoya-social`.
+    pub social: Option<Arc<SocialService>>,
     pub config: BanchoGatewayConfig,
     activity: Mutex<ActivityTracker>,
 }
@@ -114,9 +121,17 @@ impl BanchoGatewayState {
             accounts,
             sessions,
             presence,
+            social: None,
             config,
             activity: Mutex::new(ActivityTracker::default()),
         }
+    }
+
+    /// Attach the shared social service (enables friends, channels and
+    /// chat messaging for stable clients).
+    pub fn with_social(mut self, social: Arc<SocialService>) -> Self {
+        self.social = Some(social);
+        self
     }
 
     fn note_activity(&self, session_id: nagoya_domain::SessionId, user_id: UserId) {
@@ -152,6 +167,9 @@ impl BanchoGatewayState {
         for (sid, uid) in idle {
             activity.last_seen.remove(&sid);
             self.presence.sign_out(sid, uid);
+            if let Some(social) = &self.social {
+                social.router().unregister_session(sid);
+            }
             debug!(?sid, %uid, "pruned idle presence session");
         }
     }
@@ -337,6 +355,9 @@ async fn build_login_response(
     };
 
     let presence = state.presence.sign_in(session.id, &user, &client_kind);
+    if let Some(social) = &state.social {
+        social.router().register_session(session.id, user.id);
+    }
     state.note_activity(session.id, user.id);
     info!(%user.id, username = %user.username, client = %client_kind, "bancho login");
 
@@ -357,13 +378,37 @@ async fn build_login_response(
         if !channel.auto_join {
             continue;
         }
-        packets.push(ServerPacket::ChannelInfo(WireChannelInfo {
+        // With the social service attached, auto-join channels are real
+        // persistent channels: membership is recorded and the player
+        // count is the true member count. Without it, fall back to the
+        // v0.1/v0.2 approximation (online user count).
+        let mut info = WireChannelInfo {
             name: channel.name.clone(),
             topic: channel.topic.clone(),
-            // Approximation until channel membership tracking lands:
-            // the count of online users (documented, docs/compatibility.md).
             player_count: online_count.min(u16::MAX as usize) as u16,
-        }));
+        };
+        if let Some(social) = &state.social {
+            match social.find_channel_by_name(&channel.name).await {
+                Ok(Some(social_channel)) => {
+                    if let Err(err) = social.join_channel(user.id, social_channel.id).await {
+                        debug!(%err, channel = %channel.name, "auto-join failed");
+                    }
+                    info.topic = social_channel.topic.clone();
+                    info.player_count = social
+                        .member_count(social_channel.id)
+                        .await
+                        .unwrap_or(0)
+                        .min(u64::from(u16::MAX)) as u16;
+                }
+                Ok(None) => {
+                    debug!(channel = %channel.name, "configured auto-join channel does not exist in the social service");
+                }
+                Err(err) => {
+                    warn!(%err, channel = %channel.name, "channel lookup failed at login");
+                }
+            }
+        }
+        packets.push(ServerPacket::ChannelInfo(info));
     }
     packets.push(ServerPacket::ChannelInfoEnd);
     packets.push(ServerPacket::MainMenuIcon {
@@ -500,29 +545,49 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
                 }
             }
             ClientPacket::ChannelJoin(name) => {
-                // Partial implementation: known configured channels confirm
-                // the join; membership tracking lands with the chat
-                // milestone (docs/compatibility.md).
-                if state.config.channels.iter().any(|c| c.name == name) {
-                    responses.push(ServerPacket::ChannelJoinSuccess(name));
+                handle_channel_join(&state, session.user_id, &name, &mut responses).await;
+            }
+            ClientPacket::ChannelPart(name) => {
+                handle_channel_part(&state, session.user_id, &name, &mut responses).await;
+            }
+            ClientPacket::SendPublicMessage(message) => {
+                handle_public_message(&state, session.user_id, &message, &mut responses).await;
+            }
+            ClientPacket::SendPrivateMessage(message) => {
+                handle_private_message(&state, session.user_id, &message, &mut responses).await;
+            }
+            ClientPacket::FriendAdd(id) => {
+                // No response packet, matching the reference behavior
+                // (the client updates its own friend list locally).
+                if let Some(social) = &state.social {
+                    if let Some(target) = UserId::new(id) {
+                        if let Err(err) = social.add_friend(session.user_id, target).await {
+                            debug!(%err, target = %id, "friend add rejected");
+                        }
+                    }
                 }
             }
-            // Explicitly not implemented in v0.1.0 (docs/compatibility.md):
-            // chat delivery, friend persistence, channel part, and all
-            // multiplayer/spectator packets.
-            ClientPacket::ChannelPart(_)
-            | ClientPacket::SendPublicMessage(_)
-            | ClientPacket::SendPrivateMessage(_)
-            | ClientPacket::FriendAdd(_)
-            | ClientPacket::FriendRemove(_)
-            | ClientPacket::Unsupported(_, _)
-            | ClientPacket::Unknown(_, _) => {}
+            ClientPacket::FriendRemove(id) => {
+                if let Some(social) = &state.social {
+                    if let Some(target) = UserId::new(id) {
+                        if let Err(err) = social.remove_friend(session.user_id, target).await {
+                            debug!(%err, target = %id, "friend remove failed");
+                        }
+                    }
+                }
+            }
+            // Multiplayer/spectator packets remain unimplemented
+            // (docs/compatibility.md).
+            ClientPacket::Unsupported(_, _) | ClientPacket::Unknown(_, _) => {}
         }
     }
 
     if logged_out {
         let _ = state.sessions.revoke_token(&token).await;
         state.presence.sign_out(session.id, session.user_id);
+        if let Some(social) = &state.social {
+            social.router().unregister_session(session.id);
+        }
         state.forget_activity(session.id);
         info!(%session.user_id, "bancho logout");
         return StatusCode::OK.into_response();
@@ -555,11 +620,250 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
         }
     }
 
+    // Translate queued social events for this session into packets.
+    if let Some(social) = &state.social {
+        let (events, dropped) = social.router().drain(session.id);
+        if dropped > 0 {
+            warn!(%session.user_id, dropped, "social events dropped (bounded queue)");
+        }
+        for event in events {
+            match event {
+                SocialEvent::ChannelMessage {
+                    message,
+                    channel_name,
+                    sender_name,
+                } => {
+                    responses.push(ServerPacket::SendMessage(Message {
+                        sender: sender_name,
+                        text: message.content,
+                        recipient: channel_name,
+                        sender_id: message.sender_id.get(),
+                    }));
+                }
+                SocialEvent::PrivateMessage {
+                    message,
+                    sender_name,
+                    ..
+                } => {
+                    // Reference behavior (bancho.py `Player.send` with no
+                    // channel): the recipient field of a delivered PM is
+                    // the recipient's own username.
+                    let own_name = state
+                        .accounts
+                        .find_user(session.user_id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|u| u.username.to_string())
+                        .unwrap_or_default();
+                    responses.push(ServerPacket::SendMessage(Message {
+                        sender: sender_name,
+                        text: message.content,
+                        recipient: own_name,
+                        sender_id: message.sender_id.get(),
+                    }));
+                }
+                SocialEvent::KickedFromChannel { channel_name, .. } => {
+                    responses.push(ServerPacket::ChannelKick(channel_name));
+                }
+                SocialEvent::ChannelInfoUpdated {
+                    name,
+                    topic,
+                    member_count,
+                    ..
+                } => {
+                    responses.push(ServerPacket::ChannelInfo(WireChannelInfo {
+                        name,
+                        topic,
+                        player_count: member_count.min(u64::from(u16::MAX)) as u16,
+                    }));
+                }
+            }
+        }
+    }
+
     match encode_response(&responses, &state.config) {
         Ok(body) => (StatusCode::OK, body).into_response(),
         Err(err) => {
             warn!(%err, "encoding poll response failed");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// Handle a channel join packet (community-verified response sequence:
+/// bancho.py `Player.join_channel` — join success + channel info).
+async fn handle_channel_join(
+    state: &BanchoGatewayState,
+    user_id: UserId,
+    name: &str,
+    responses: &mut Vec<ServerPacket>,
+) {
+    let Some(social) = &state.social else {
+        // v0.1/v0.2 fallback: configured channels confirm the join.
+        if state.config.channels.iter().any(|c| c.name == name) {
+            responses.push(ServerPacket::ChannelJoinSuccess(name.to_owned()));
+        }
+        return;
+    };
+    match social.find_channel_by_name(name).await {
+        Ok(Some(channel)) => match social.join_channel(user_id, channel.id).await {
+            Ok(joined) => {
+                responses.push(ServerPacket::ChannelJoinSuccess(joined.name.clone()));
+                let count = social.member_count(joined.id).await.unwrap_or(0);
+                responses.push(ServerPacket::ChannelInfo(WireChannelInfo {
+                    name: joined.name.clone(),
+                    topic: joined.topic.clone(),
+                    player_count: count.min(u64::from(u16::MAX)) as u16,
+                }));
+            }
+            Err(err) => {
+                // Reference behavior: failed joins are ignored silently.
+                debug!(%err, channel = %name, "channel join rejected");
+            }
+        },
+        Ok(None) => {
+            debug!(channel = %name, "join of unknown channel ignored");
+        }
+        Err(err) => {
+            warn!(%err, channel = %name, "channel lookup failed");
+        }
+    }
+}
+
+/// Handle a channel part packet (community-verified response: bancho.py
+/// `Player.leave_channel` — channel kick + updated channel info).
+async fn handle_channel_part(
+    state: &BanchoGatewayState,
+    user_id: UserId,
+    name: &str,
+    responses: &mut Vec<ServerPacket>,
+) {
+    let Some(social) = &state.social else {
+        return;
+    };
+    match social.find_channel_by_name(name).await {
+        Ok(Some(channel)) => match social.leave_channel(user_id, channel.id).await {
+            Ok(true) => {
+                responses.push(ServerPacket::ChannelKick(channel.name.clone()));
+                let count = social.member_count(channel.id).await.unwrap_or(0);
+                responses.push(ServerPacket::ChannelInfo(WireChannelInfo {
+                    name: channel.name.clone(),
+                    topic: channel.topic.clone(),
+                    player_count: count.min(u64::from(u16::MAX)) as u16,
+                }));
+            }
+            Ok(false) => {
+                debug!(channel = %name, "part of a channel the user is not in ignored");
+            }
+            Err(err) => {
+                debug!(%err, channel = %name, "channel part rejected");
+            }
+        },
+        Ok(None) => {
+            debug!(channel = %name, "part of unknown channel ignored");
+        }
+        Err(err) => {
+            warn!(%err, channel = %name, "channel lookup failed");
+        }
+    }
+}
+
+/// Handle a public channel message. Delivery to recipients happens
+/// through the shared router outboxes; the sender receives no server
+/// copy (the client renders its own message), matching the reference.
+async fn handle_public_message(
+    state: &BanchoGatewayState,
+    user_id: UserId,
+    message: &Message,
+    responses: &mut Vec<ServerPacket>,
+) {
+    let Some(social) = &state.social else {
+        return;
+    };
+    let channel_name = message.recipient.trim();
+    match social.find_channel_by_name(channel_name).await {
+        Ok(Some(channel)) => {
+            match social
+                .send_channel_message(user_id, channel.id, &message.text, false, None)
+                .await
+            {
+                Ok(_) => {}
+                // Reference behavior: silenced senders are dropped
+                // silently; empty messages are ignored.
+                Err(SocialError::Silenced(_)) | Err(SocialError::Empty) => {}
+                Err(SocialError::TooLong { max }) => {
+                    responses.push(ServerPacket::Notification(format!(
+                        "Your message was not sent (exceeded {max} characters)."
+                    )));
+                }
+                Err(SocialError::RateLimited(_)) => {
+                    responses.push(ServerPacket::Notification(
+                        "You are sending messages too quickly. Please wait a moment.".to_owned(),
+                    ));
+                }
+                Err(err) => {
+                    debug!(%err, channel = %channel_name, "public message rejected");
+                }
+            }
+        }
+        Ok(None) => {
+            debug!(channel = %channel_name, "message to unknown channel ignored");
+        }
+        Err(err) => {
+            warn!(%err, channel = %channel_name, "channel lookup failed");
+        }
+    }
+}
+
+/// Handle a private message (community-verified error responses:
+/// bancho.py `SendPrivateMessage.handle` — DM-blocked, target-silenced,
+/// offline notification).
+async fn handle_private_message(
+    state: &BanchoGatewayState,
+    user_id: UserId,
+    message: &Message,
+    responses: &mut Vec<ServerPacket>,
+) {
+    let Some(social) = &state.social else {
+        return;
+    };
+    let target_name = message.recipient.trim();
+    match social
+        .send_private_message(user_id, target_name, &message.text, false, None)
+        .await
+    {
+        Ok(outcome) => {
+            if outcome.delivery.offline_users.contains(&outcome.target_id) {
+                // Reference behavior: notify the sender that the target
+                // is offline; the message waits in persistent history.
+                responses.push(ServerPacket::Notification(format!(
+                    "{} is currently offline, but will receive your message on their next login.",
+                    outcome.target_name
+                )));
+            }
+        }
+        Err(SocialError::Blocked) => {
+            responses.push(ServerPacket::UserDmBlocked(target_name.to_owned()));
+        }
+        Err(SocialError::TargetSilenced) => {
+            responses.push(ServerPacket::TargetIsSilenced(target_name.to_owned()));
+        }
+        // Reference behavior: silenced senders and unknown targets are
+        // dropped silently.
+        Err(SocialError::Silenced(_)) | Err(SocialError::NotFound) | Err(SocialError::Empty) => {}
+        Err(SocialError::TooLong { max }) => {
+            responses.push(ServerPacket::Notification(format!(
+                "Your message was not sent (exceeded {max} characters)."
+            )));
+        }
+        Err(SocialError::RateLimited(_)) => {
+            responses.push(ServerPacket::Notification(
+                "You are sending messages too quickly. Please wait a moment.".to_owned(),
+            ));
+        }
+        Err(err) => {
+            debug!(%err, target = %target_name, "private message rejected");
         }
     }
 }
