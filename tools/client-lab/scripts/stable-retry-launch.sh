@@ -35,6 +35,12 @@ fi
 mkdir -p "$WORK/logs"
 cd "$OSU_DIR"
 
+# No stale instances: a leftover client keeps DLLs mapped, which makes the
+# next launch's updater fail with sharing violations and re-update forever.
+pkill -9 -x 'osu!.exe' 2>/dev/null || true
+pkill -9 -x wineserver 2>/dev/null || true
+sleep 1
+
 for i in $(seq 1 "$ATTEMPTS"); do
   echo "=== attempt $i ($(date -u +%H:%M:%S)Z) ===" >> "$LOG"
   "$WINE_BIN" osu!.exe -devserver localhost >> "$LOG" 2>&1 &
@@ -52,6 +58,7 @@ for i in $(seq 1 "$ATTEMPTS"); do
     exit 0
   fi
   echo "attempt $i crashed during load; retrying" >> "$LOG"
+  pkill -9 -x 'osu!.exe' 2>/dev/null || true
   pkill -9 -x wineserver 2>/dev/null || true
   pkill -9 -x winedevice.exe 2>/dev/null || true
   sleep 2

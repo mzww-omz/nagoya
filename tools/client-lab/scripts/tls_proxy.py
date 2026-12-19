@@ -28,6 +28,7 @@ import socket
 import ssl
 import sys
 import threading
+import time
 
 UPSTREAM_HOST = "127.0.0.1"
 UPSTREAM_PORT = 8080
@@ -90,7 +91,8 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_PATCH = _proxy
 
     def log_message(self, fmt, *args):
-        sys.stderr.write("[proxy] %s - %s\n" % (self.address_string(), fmt % args))
+        stamp = time.strftime("%H:%M:%S", time.gmtime())
+        sys.stderr.write("[proxy %s] %s - %s\n" % (stamp, self.address_string(), fmt % args))
         sys.stderr.flush()
 
 
