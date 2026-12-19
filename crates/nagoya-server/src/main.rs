@@ -1,0 +1,242 @@
+//! # nagoya-server
+//!
+//! The Nagoya server executable. Owns all dependency wiring (ADR-0001):
+//! storage selection, service construction, gateway mounting and
+//! graceful shutdown. Also provides the controlled local-development
+//! account provisioning command (`nagoya create-user`).
+//!
+//! Configuration is via environment variables (12-factor, self-host
+//! friendly); see `docs/development.md`:
+//!
+//! | Variable | Default | Meaning |
+//! |---|---|---|
+//! | `NAGOYA_BIND` | `127.0.0.1:8080` | HTTP bind address |
+//! | `NAGOYA_DATABASE_URL` | unset | PostgreSQL URL; unset = in-memory storage (dev) |
+//! | `NAGOYA_LOG` | `info` | tracing filter |
+//! | `NAGOYA_SESSION_TTL_SECS` | `86400` | session TTL |
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use clap::{Parser, Subcommand};
+use nagoya_bancho_gateway::{router as bancho_router, BanchoGatewayConfig, BanchoGatewayState};
+use nagoya_core::{AccountService, AuthRateLimit, PresenceService, SessionService};
+use nagoya_domain::CredentialKind;
+use nagoya_storage::MemoryStorage;
+use tracing::{error, info};
+use tracing_subscriber::EnvFilter;
+
+/// Nagoya server command line.
+#[derive(Debug, Parser)]
+#[command(name = "nagoya", version, about = "Nagoya osu! server engine")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Run the server (Bancho gateway for osu!stable).
+    Run(RunArgs),
+    /// Create a local development account (controlled provisioning).
+    CreateUser(CreateUserArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct RunArgs {
+    /// HTTP bind address.
+    #[arg(long, env = "NAGOYA_BIND", default_value = "127.0.0.1:8080")]
+    bind: SocketAddr,
+}
+
+#[derive(Debug, clap::Args)]
+struct CreateUserArgs {
+    /// Username for the new account.
+    #[arg(long)]
+    username: String,
+
+    /// Credential for the account. For `--kind stable-md5-hex` this is the
+    /// 32-char lowercase MD5 hex digest the stable client sends; for
+    /// `--kind raw-password` it is the raw password (lazer OAuth flow).
+    /// Prefer the env var or prompt over passing secrets in argv.
+    #[arg(long, env = "NAGOYA_CREDENTIAL")]
+    credential: Option<String>,
+
+    /// Credential semantics (ADR-0005).
+    #[arg(long, default_value = "stable-md5-hex")]
+    kind: CredentialKindArg,
+
+    /// PostgreSQL URL; unset = in-memory storage (ephemeral, dev only).
+    #[arg(long, env = "NAGOYA_DATABASE_URL")]
+    database_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum CredentialKindArg {
+    StableMd5Hex,
+    RawPassword,
+}
+
+impl From<CredentialKindArg> for CredentialKind {
+    fn from(value: CredentialKindArg) -> Self {
+        match value {
+            CredentialKindArg::StableMd5Hex => CredentialKind::StableMd5Hex,
+            CredentialKindArg::RawPassword => CredentialKind::RawPassword,
+        }
+    }
+}
+
+/// Storage handle: either adapter behind the core ports.
+enum Storage {
+    Memory(Arc<MemoryStorage>),
+    Postgres(Arc<nagoya_storage::PostgresStorage>),
+}
+
+impl Storage {
+    fn user_repository(&self) -> Arc<dyn nagoya_core::UserRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
+    fn session_repository(&self) -> Arc<dyn nagoya_core::SessionRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+}
+
+async fn connect_storage(database_url: Option<&str>) -> anyhow::Result<Storage> {
+    match database_url {
+        Some(url) => {
+            let storage = nagoya_storage::PostgresStorage::connect(url).await?;
+            info!("using PostgreSQL storage");
+            Ok(Storage::Postgres(Arc::new(storage)))
+        }
+        None => {
+            info!(
+                "NAGOYA_DATABASE_URL unset: using ephemeral in-memory storage (development only)"
+            );
+            Ok(Storage::Memory(Arc::new(MemoryStorage::new())))
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_env("NAGOYA_LOG").unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Run(args) => run(args).await,
+        Command::CreateUser(args) => create_user(args).await,
+    }
+}
+
+async fn create_user(args: CreateUserArgs) -> anyhow::Result<()> {
+    let credential = match args.credential {
+        Some(c) => c,
+        None => {
+            eprintln!("error: --credential (or NAGOYA_CREDENTIAL) is required; refusing to prompt in non-interactive contexts");
+            std::process::exit(2);
+        }
+    };
+    let kind = CredentialKind::from(args.kind);
+
+    let storage = connect_storage(args.database_url.as_deref()).await?;
+    let accounts = AccountService::new(storage.user_repository(), AuthRateLimit::default());
+    match accounts.register(&args.username, &credential, kind).await {
+        Ok(user) => {
+            println!(
+                "created user {} (id {}) with credential kind {}",
+                user.username,
+                user.id,
+                user.credential_kind.as_str()
+            );
+            Ok(())
+        }
+        Err(err) => {
+            error!(%err, "account creation failed");
+            Err(anyhow::anyhow!("account creation failed: {err}"))
+        }
+    }
+}
+
+async fn run(args: RunArgs) -> anyhow::Result<()> {
+    let database_url = std::env::var("NAGOYA_DATABASE_URL").ok();
+    let storage = connect_storage(database_url.as_deref()).await?;
+
+    let session_ttl = Duration::from_secs(
+        std::env::var("NAGOYA_SESSION_TTL_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(86_400),
+    );
+
+    let accounts = Arc::new(AccountService::new(
+        storage.user_repository(),
+        AuthRateLimit::default(),
+    ));
+    let sessions = Arc::new(SessionService::new(
+        storage.session_repository(),
+        session_ttl,
+    ));
+    let presence = Arc::new(PresenceService::new());
+
+    let bancho_config = BanchoGatewayConfig {
+        session_ttl,
+        welcome_message: std::env::var("NAGOYA_WELCOME_MESSAGE")
+            .unwrap_or_else(|_| "Welcome to Nagoya.".to_owned()),
+        ..BanchoGatewayConfig::default()
+    };
+    let bancho_state = Arc::new(BanchoGatewayState::new(
+        accounts,
+        sessions,
+        presence,
+        bancho_config,
+    ));
+
+    let app = bancho_router(bancho_state);
+    let listener = tokio::net::TcpListener::bind(args.bind).await?;
+    info!(%args.bind, "nagoya server listening (bancho gateway)");
+
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
+    info!("nagoya server stopped");
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install SIGTERM handler")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => info!("Ctrl+C received, shutting down"),
+        () = terminate => info!("SIGTERM received, shutting down"),
+    }
+}

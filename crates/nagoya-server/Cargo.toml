@@ -1,0 +1,26 @@
+[package]
+name = "nagoya-server"
+description = "Nagoya server executable: dependency wiring, CLI and lifecycle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "nagoya"
+path = "src/main.rs"
+
+[dependencies]
+nagoya-domain = { path = "../nagoya-domain" }
+nagoya-core = { path = "../nagoya-core" }
+nagoya-auth = { path = "../nagoya-auth" }
+nagoya-storage = { path = "../nagoya-storage", features = ["postgres"] }
+nagoya-bancho-protocol = { path = "../nagoya-bancho-protocol" }
+nagoya-bancho-gateway = { path = "../nagoya-bancho-gateway" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "sync"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "macros"] }
+clap = { version = "4", features = ["derive", "env"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+thiserror.workspace = true
+anyhow = "1"
