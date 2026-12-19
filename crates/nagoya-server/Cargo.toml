@@ -20,6 +20,7 @@ nagoya-bancho-gateway = { path = "../nagoya-bancho-gateway" }
 nagoya-lazer-gateway = { path = "../nagoya-lazer-gateway" }
 nagoya-beatmaps = { path = "../nagoya-beatmaps" }
 nagoya-performance = { path = "../nagoya-performance" }
+nagoya-social = { path = "../nagoya-social" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "sync"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "macros"] }
 clap = { version = "4", features = ["derive", "env"] }

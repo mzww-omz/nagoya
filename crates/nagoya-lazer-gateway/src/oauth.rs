@@ -26,6 +26,7 @@ use axum::Form;
 use nagoya_auth::SessionToken;
 use nagoya_core::{AccountService, AuthError, PresenceService, SessionService};
 use nagoya_domain::{ClientKind, CredentialKind};
+use nagoya_social::SocialService;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 
@@ -47,6 +48,10 @@ pub struct LazerGatewayState {
     /// Score submission services; `None` disables the solo score
     /// endpoints (they respond 404).
     pub score_services: Option<Arc<crate::scores::ScoreServices>>,
+    /// The shared social service (v0.3.0); `None` disables the social
+    /// endpoints (they respond 404). All social rules live in
+    /// `nagoya-social` — this gateway only translates HTTP.
+    pub social: Option<Arc<SocialService>>,
 }
 
 impl LazerGatewayState {
@@ -69,7 +74,15 @@ impl LazerGatewayState {
             client_version: "unknown".to_owned(),
             clients: ClientRegistry::OpenDevelopment,
             score_services: None,
+            social: None,
         }
+    }
+
+    /// Attach the shared social service (enables the chat, friends and
+    /// blocks endpoints).
+    pub fn with_social(mut self, social: Arc<SocialService>) -> Self {
+        self.social = Some(social);
+        self
     }
 
     /// Set the OAuth2 client registry (enforcing mode).

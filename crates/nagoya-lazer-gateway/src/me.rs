@@ -158,7 +158,7 @@ fn unauthorized() -> Response {
 }
 
 /// Format unix seconds as an ISO-8601 date (UTC), without external deps.
-fn unix_to_iso(secs: i64) -> String {
+pub(crate) fn unix_to_iso(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let secs_of_day = secs.rem_euclid(86_400);
     let (year, month, day) = civil_from_days(days);

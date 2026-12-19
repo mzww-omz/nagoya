@@ -37,6 +37,7 @@ use nagoya_lazer_gateway::{
     router as lazer_router, ClientRegistry, LazerGatewayState, ScoreServices, ScoreTokenStore,
 };
 use nagoya_performance::PerformanceCalculator;
+use nagoya_social::{ChannelKind, MessageRouter, SocialConfig, SocialService};
 use nagoya_storage::MemoryStorage;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
@@ -133,6 +134,13 @@ impl Storage {
     }
 
     fn score_repository(&self) -> Arc<dyn nagoya_core::ScoreRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
+    fn social_repository(&self) -> Arc<dyn nagoya_social::SocialRepository> {
         match self {
             Self::Memory(s) => s.clone(),
             Self::Postgres(s) => s.clone(),
@@ -365,12 +373,57 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     ));
     let presence = Arc::new(PresenceService::new());
 
-    let bancho_state = Arc::new(BanchoGatewayState::new(
-        accounts.clone(),
-        sessions.clone(),
-        presence.clone(),
-        bancho_config,
+    // The shared social service (v0.3.0): one instance consumed by both
+    // gateways — no duplicated business logic (project requirements §8).
+    let social_config = SocialConfig {
+        pm_friends_only: std::env::var("NAGOYA_CHAT_PM_FRIENDS_ONLY")
+            .map(|v| v != "false" && v != "0")
+            .unwrap_or(true),
+        message_max_len: std::env::var("NAGOYA_CHAT_MESSAGE_MAX_LEN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(nagoya_social::DEFAULT_MESSAGE_MAX_LEN),
+        history_limit: std::env::var("NAGOYA_CHAT_HISTORY_LIMIT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(nagoya_social::DEFAULT_HISTORY_LIMIT),
+        ..SocialConfig::default()
+    };
+    let social = Arc::new(SocialService::new(
+        storage.social_repository(),
+        storage.user_repository(),
+        Arc::new(MessageRouter::new()),
+        social_config,
     ));
+    // Default public channels (idempotent; operators can create more
+    // with `nagoya create-channel`).
+    for (name, topic) in [
+        ("#osu", "The default channel."),
+        ("#japanese", "Japanese discussion channel."),
+    ] {
+        match social.find_channel_by_name(name).await {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                if let Err(err) = social
+                    .create_channel(name, topic, ChannelKind::Public, false, true)
+                    .await
+                {
+                    warn!(%err, %name, "default channel creation failed");
+                }
+            }
+            Err(err) => warn!(%err, %name, "default channel lookup failed"),
+        }
+    }
+
+    let bancho_state = Arc::new(
+        BanchoGatewayState::new(
+            accounts.clone(),
+            sessions.clone(),
+            presence.clone(),
+            bancho_config,
+        )
+        .with_social(social.clone()),
+    );
 
     // Score lifecycle services shared by the gateways.
     let beatmap_provider = build_beatmap_provider(&storage)?;
@@ -399,11 +452,13 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
                 state
             }
         };
-        state.with_score_services(ScoreServices {
-            scores: score_service,
-            beatmaps: beatmap_provider,
-            tokens: ScoreTokenStore::default(),
-        })
+        state
+            .with_score_services(ScoreServices {
+                scores: score_service,
+                beatmaps: beatmap_provider,
+                tokens: ScoreTokenStore::default(),
+            })
+            .with_social(social)
     };
 
     let app = axum::Router::new()

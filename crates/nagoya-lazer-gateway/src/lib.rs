@@ -24,6 +24,7 @@
 //! Both gateways share the same core services: accounts, sessions and
 //! presence are common infrastructure (project requirements §8, §13).
 
+mod chat;
 mod clients;
 mod me;
 mod oauth;
@@ -59,6 +60,37 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         .route(
             "/api/v2/beatmaps/{beatmap_id}/solo/scores/{token_id}",
             axum::routing::put(scores::submit_score_endpoint),
+        )
+        // Social endpoints (v0.3.0): chat channels, messages, updates,
+        // friends and blocks. Evidence: ppy/osu @ 88a1332 request
+        // classes + ppy/osu-web @ 110e9d0 routes (docs/protocol/lazer.md).
+        .route("/api/v2/chat/channels", get(chat::list_channels))
+        .route("/api/v2/chat/channels/{channel_id}", get(chat::get_channel))
+        .route(
+            "/api/v2/chat/channels/{channel_id}/users/{user_id}",
+            axum::routing::put(chat::join_channel).delete(chat::leave_channel),
+        )
+        .route(
+            "/api/v2/chat/channels/{channel_id}/messages",
+            get(chat::get_messages).post(chat::post_message),
+        )
+        .route("/api/v2/chat/new", post(chat::new_conversation))
+        .route("/api/v2/chat/updates", get(chat::get_updates))
+        .route(
+            "/api/v2/friends",
+            get(chat::list_friends).post(chat::add_friend),
+        )
+        .route(
+            "/api/v2/friends/{user_id}",
+            axum::routing::delete(chat::remove_friend),
+        )
+        .route(
+            "/api/v2/blocks",
+            get(chat::list_blocks).post(chat::add_block),
+        )
+        .route(
+            "/api/v2/blocks/{user_id}",
+            axum::routing::delete(chat::remove_block),
         )
         .with_state(state)
 }
