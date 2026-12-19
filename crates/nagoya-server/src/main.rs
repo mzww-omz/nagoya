@@ -63,6 +63,167 @@ enum Command {
     /// `NAGOYA_OAUTH_CLIENTS_FILE` JSON.
     #[command(name = "oauth-client-secret")]
     OAuthClientSecret,
+    /// Create a chat channel (administrative; requires an acting
+    /// moderator account).
+    CreateChannel(AdminChannelArgs),
+    /// Grant the moderator privilege to an account (requires an acting
+    /// moderator; the first moderator is provisioned with
+    /// `create-user --moderator`).
+    AddModerator(AdminUserArgs),
+    /// Revoke the moderator privilege from an account.
+    RemoveModerator(AdminUserArgs),
+    /// Restrict an account (restricted users are treated as nonexistent
+    /// by social features).
+    RestrictAccount(AdminUserArgs),
+    /// Remove the restricted flag from an account.
+    UnrestrictAccount(AdminUserArgs),
+    /// Silence a user (they cannot write chat messages until expiry).
+    SilenceUser(AdminSilenceArgs),
+    /// Remove a user's silence.
+    UnsilenceUser(AdminUserArgs),
+    /// Kick a user from a channel.
+    KickUser(AdminKickArgs),
+    /// Revoke all active sessions of a user.
+    RevokeSessions(AdminUserArgs),
+    /// List user reports (moderator only).
+    ListReports(AdminReportsArgs),
+    /// Resolve or dismiss a report (moderator only).
+    ResolveReport(AdminResolveArgs),
+    /// List the moderation audit log (moderator only).
+    ListModerationActions(AdminActionsArgs),
+}
+
+/// Common arguments for administrative commands. Authorization: the
+/// acting `--moderator` account must hold the moderator privilege,
+/// enforced by the same `nagoya-social` service checks that gate
+/// gateway operations; every action is recorded in the append-only
+/// moderation audit log. The CLI itself runs on the server host with
+/// direct storage access (local operator trust boundary, documented in
+/// docs/development.md) — no web dashboard is introduced.
+#[derive(Debug, clap::Args)]
+struct AdminArgs {
+    /// Username of the acting moderator account (must hold the
+    /// moderator privilege).
+    #[arg(long)]
+    moderator: String,
+
+    /// PostgreSQL URL; unset = in-memory storage (ephemeral, dev only).
+    #[arg(long, env = "NAGOYA_DATABASE_URL")]
+    database_url: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+struct AdminChannelArgs {
+    #[command(flatten)]
+    admin: AdminArgs,
+
+    /// Channel name (must start with '#').
+    #[arg(long)]
+    name: String,
+
+    /// Channel topic.
+    #[arg(long, default_value = "")]
+    topic: String,
+
+    /// Create a private (invite-only) channel instead of a public one.
+    #[arg(long)]
+    private: bool,
+
+    /// Only moderators may write to the channel.
+    #[arg(long)]
+    moderated: bool,
+
+    /// Disable message history retention for the channel.
+    #[arg(long)]
+    no_history: bool,
+}
+
+#[derive(Debug, clap::Args)]
+struct AdminUserArgs {
+    #[command(flatten)]
+    admin: AdminArgs,
+
+    /// Username of the target account.
+    #[arg(long)]
+    username: String,
+
+    /// Audit reason (required for moderation actions).
+    #[arg(long)]
+    reason: String,
+}
+
+#[derive(Debug, clap::Args)]
+struct AdminSilenceArgs {
+    #[command(flatten)]
+    admin: AdminArgs,
+
+    /// Username of the target account.
+    #[arg(long)]
+    username: String,
+
+    /// Silence duration in seconds.
+    #[arg(long)]
+    duration_secs: i64,
+
+    /// Audit reason.
+    #[arg(long)]
+    reason: String,
+}
+
+#[derive(Debug, clap::Args)]
+struct AdminKickArgs {
+    #[command(flatten)]
+    admin: AdminArgs,
+
+    /// Username of the target account.
+    #[arg(long)]
+    username: String,
+
+    /// Channel name to kick from.
+    #[arg(long)]
+    channel: String,
+
+    /// Audit reason.
+    #[arg(long)]
+    reason: String,
+}
+
+#[derive(Debug, clap::Args)]
+struct AdminReportsArgs {
+    #[command(flatten)]
+    admin: AdminArgs,
+
+    /// Filter by status (open, resolved, dismissed).
+    #[arg(long)]
+    status: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+struct AdminResolveArgs {
+    #[command(flatten)]
+    admin: AdminArgs,
+
+    /// Report ID.
+    #[arg(long)]
+    id: u64,
+
+    /// Resolution: "resolved" or "dismissed".
+    #[arg(long)]
+    resolution: String,
+
+    /// Resolution note (audit).
+    #[arg(long)]
+    note: String,
+}
+
+#[derive(Debug, clap::Args)]
+struct AdminActionsArgs {
+    #[command(flatten)]
+    admin: AdminArgs,
+
+    /// Filter by target username.
+    #[arg(long)]
+    username: Option<String>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -95,6 +256,13 @@ struct CreateUserArgs {
     /// PostgreSQL URL; unset = in-memory storage (ephemeral, dev only).
     #[arg(long, env = "NAGOYA_DATABASE_URL")]
     database_url: Option<String>,
+
+    /// Provision the account with the moderator privilege. This is the
+    /// bootstrap path for the first moderator (account provisioning is
+    /// an operator-trust operation on the server host); later grants
+    /// use `nagoya add-moderator` with an acting moderator.
+    #[arg(long)]
+    moderator: bool,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -184,7 +352,279 @@ async fn main() -> anyhow::Result<()> {
         Command::Run(args) => run(args).await,
         Command::CreateUser(args) => create_user(args).await,
         Command::OAuthClientSecret => oauth_client_secret(),
+        Command::CreateChannel(args) => admin_create_channel(args).await,
+        Command::AddModerator(args) => admin_set_moderator(args, true).await,
+        Command::RemoveModerator(args) => admin_set_moderator(args, false).await,
+        Command::RestrictAccount(args) => admin_set_restricted(args, true).await,
+        Command::UnrestrictAccount(args) => admin_set_restricted(args, false).await,
+        Command::SilenceUser(args) => admin_silence(args).await,
+        Command::UnsilenceUser(args) => admin_unsilence(args).await,
+        Command::KickUser(args) => admin_kick(args).await,
+        Command::RevokeSessions(args) => admin_revoke_sessions(args).await,
+        Command::ListReports(args) => admin_list_reports(args).await,
+        Command::ResolveReport(args) => admin_resolve_report(args).await,
+        Command::ListModerationActions(args) => admin_list_actions(args).await,
     }
+}
+
+/// Build the social service for administrative commands and resolve
+/// the acting moderator (authorization: the account must hold the
+/// moderator privilege, enforced again by every service method).
+async fn admin_context(
+    admin: &AdminArgs,
+) -> anyhow::Result<(Storage, Arc<SocialService>, nagoya_domain::User)> {
+    let storage = connect_storage(admin.database_url.as_deref()).await?;
+    let social = Arc::new(SocialService::new(
+        storage.social_repository(),
+        storage.user_repository(),
+        Arc::new(MessageRouter::new()),
+        SocialConfig::default(),
+    ));
+    let moderator = storage
+        .user_repository()
+        .find_user_by_name(&admin.moderator)
+        .await
+        .map_err(|e| anyhow::anyhow!("moderator lookup failed: {e}"))?
+        .map(|stored| stored.user)
+        .ok_or_else(|| anyhow::anyhow!("acting moderator '{}' not found", admin.moderator))?;
+    if !social.is_moderator(moderator.id).await? {
+        anyhow::bail!(
+            "acting account '{}' does not hold the moderator privilege",
+            admin.moderator
+        );
+    }
+    Ok((storage, social, moderator))
+}
+
+/// Resolve a target username to a user.
+async fn admin_target(storage: &Storage, username: &str) -> anyhow::Result<nagoya_domain::User> {
+    storage
+        .user_repository()
+        .find_user_by_name(username)
+        .await
+        .map_err(|e| anyhow::anyhow!("target lookup failed: {e}"))?
+        .map(|stored| stored.user)
+        .ok_or_else(|| anyhow::anyhow!("target user '{username}' not found"))
+}
+
+fn print_action(action: &nagoya_social::ModerationAction) {
+    println!(
+        "moderation action #{}: {} -> {} ({}){}",
+        action.id.0,
+        action.moderator_id,
+        action.target_id,
+        action.kind.as_str(),
+        if action.reason.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", action.reason)
+        }
+    );
+}
+
+async fn admin_create_channel(args: AdminChannelArgs) -> anyhow::Result<()> {
+    let (_storage, social, moderator) = admin_context(&args.admin).await?;
+    let kind = if args.private {
+        ChannelKind::Private
+    } else {
+        ChannelKind::Public
+    };
+    let channel = social
+        .create_channel(
+            &args.name,
+            &args.topic,
+            kind,
+            args.moderated,
+            !args.no_history,
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("channel creation failed: {e}"))?;
+    social
+        .log_action(
+            moderator.id,
+            moderator.id,
+            nagoya_social::ModerationActionKind::Warning,
+            &format!("created channel {}", channel.name),
+            Some(channel.id),
+            None,
+        )
+        .await?;
+    println!(
+        "created channel {} (id {}, kind {}, moderated {}, history {})",
+        channel.name,
+        channel.id,
+        channel.kind.as_str(),
+        channel.moderated,
+        channel.history_enabled
+    );
+    Ok(())
+}
+
+async fn admin_set_moderator(args: AdminUserArgs, grant: bool) -> anyhow::Result<()> {
+    let (_storage, social, moderator) = admin_context(&args.admin).await?;
+    let target = admin_target(&_storage, &args.username).await?;
+    let action = social
+        .set_moderator(moderator.id, target.id, grant, &args.reason)
+        .await
+        .map_err(|e| anyhow::anyhow!("moderator update failed: {e}"))?;
+    print_action(&action);
+    println!(
+        "{} {} moderator privilege",
+        if grant { "granted" } else { "revoked" },
+        target.username
+    );
+    Ok(())
+}
+
+async fn admin_set_restricted(args: AdminUserArgs, restricted: bool) -> anyhow::Result<()> {
+    let (_storage, social, moderator) = admin_context(&args.admin).await?;
+    let target = admin_target(&_storage, &args.username).await?;
+    let action = social
+        .set_restricted(moderator.id, target.id, restricted, &args.reason)
+        .await
+        .map_err(|e| anyhow::anyhow!("restriction update failed: {e}"))?;
+    print_action(&action);
+    println!(
+        "{} account {}",
+        if restricted {
+            "restricted"
+        } else {
+            "unrestricted"
+        },
+        target.username
+    );
+    Ok(())
+}
+
+async fn admin_silence(args: AdminSilenceArgs) -> anyhow::Result<()> {
+    let (_storage, social, moderator) = admin_context(&args.admin).await?;
+    let target = admin_target(&_storage, &args.username).await?;
+    let action = social
+        .silence_user(moderator.id, target.id, args.duration_secs, &args.reason)
+        .await
+        .map_err(|e| anyhow::anyhow!("silence failed: {e}"))?;
+    print_action(&action);
+    println!(
+        "silenced {} for {} seconds",
+        target.username, args.duration_secs
+    );
+    Ok(())
+}
+
+async fn admin_unsilence(args: AdminUserArgs) -> anyhow::Result<()> {
+    let (_storage, social, moderator) = admin_context(&args.admin).await?;
+    let target = admin_target(&_storage, &args.username).await?;
+    let action = social
+        .unsilence_user(moderator.id, target.id, &args.reason)
+        .await
+        .map_err(|e| anyhow::anyhow!("unsilence failed: {e}"))?;
+    print_action(&action);
+    println!("unsilenced {}", target.username);
+    Ok(())
+}
+
+async fn admin_kick(args: AdminKickArgs) -> anyhow::Result<()> {
+    let (_storage, social, moderator) = admin_context(&args.admin).await?;
+    let target = admin_target(&_storage, &args.username).await?;
+    let channel = social
+        .find_channel_by_name(&args.channel)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("channel '{}' not found", args.channel))?;
+    let action = social
+        .kick_from_channel(moderator.id, target.id, channel.id, &args.reason)
+        .await
+        .map_err(|e| anyhow::anyhow!("kick failed: {e}"))?;
+    print_action(&action);
+    println!("kicked {} from {}", target.username, channel.name);
+    Ok(())
+}
+
+async fn admin_revoke_sessions(args: AdminUserArgs) -> anyhow::Result<()> {
+    let (_storage, social, moderator) = admin_context(&args.admin).await?;
+    let target = admin_target(&_storage, &args.username).await?;
+    let count = social
+        .revoke_sessions(moderator.id, target.id, &args.reason)
+        .await
+        .map_err(|e| anyhow::anyhow!("session revocation failed: {e}"))?;
+    println!("revoked {count} session(s) of {}", target.username);
+    Ok(())
+}
+
+async fn admin_list_reports(args: AdminReportsArgs) -> anyhow::Result<()> {
+    let (_storage, social, moderator) = admin_context(&args.admin).await?;
+    let status = match args.status.as_deref() {
+        None => None,
+        Some(raw) => Some(nagoya_social::ReportStatus::parse(raw).ok_or_else(|| {
+            anyhow::anyhow!("invalid status '{raw}' (expected open|resolved|dismissed)")
+        })?),
+    };
+    let reports = social
+        .list_reports(moderator.id, status, 50)
+        .await
+        .map_err(|e| anyhow::anyhow!("report listing failed: {e}"))?;
+    for report in reports {
+        println!(
+            "report #{}: reporter {} -> target {} [{}]: {}",
+            report.id.0,
+            report.reporter_id,
+            report.target_id,
+            report.status.as_str(),
+            report.reason
+        );
+    }
+    Ok(())
+}
+
+async fn admin_resolve_report(args: AdminResolveArgs) -> anyhow::Result<()> {
+    let (_storage, social, moderator) = admin_context(&args.admin).await?;
+    let status = match args.resolution.as_str() {
+        "resolved" => nagoya_social::ReportStatus::Resolved,
+        "dismissed" => nagoya_social::ReportStatus::Dismissed,
+        other => anyhow::bail!("invalid resolution '{other}' (expected resolved|dismissed)"),
+    };
+    let report = social
+        .resolve_report(
+            moderator.id,
+            nagoya_social::ReportId(args.id),
+            status,
+            &args.note,
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("report resolution failed: {e}"))?;
+    println!(
+        "report #{} marked {} by {}",
+        report.id.0,
+        report.status.as_str(),
+        moderator.username
+    );
+    Ok(())
+}
+
+async fn admin_list_actions(args: AdminActionsArgs) -> anyhow::Result<()> {
+    let (storage, social, moderator) = admin_context(&args.admin).await?;
+    let target = match &args.username {
+        Some(name) => Some(admin_target(&storage, name).await?.id),
+        None => None,
+    };
+    let actions = social
+        .list_moderation_actions(moderator.id, target, 50)
+        .await
+        .map_err(|e| anyhow::anyhow!("audit listing failed: {e}"))?;
+    for action in actions {
+        println!(
+            "action #{}: moderator {} -> target {} [{}] {}{}",
+            action.id.0,
+            action.moderator_id,
+            action.target_id,
+            action.kind.as_str(),
+            action.reason,
+            action
+                .expires_at
+                .map(|t| format!(" (expires unix {t})", t = t.unix()))
+                .unwrap_or_default()
+        );
+    }
+    Ok(())
 }
 
 /// Prompt for a secret with hidden terminal input.
@@ -239,11 +679,24 @@ async fn create_user(args: CreateUserArgs) -> anyhow::Result<()> {
     let accounts = AccountService::new(storage.user_repository(), AuthRateLimit::default());
     match accounts.register(&args.username, &credential, kind).await {
         Ok(user) => {
+            if args.moderator {
+                // Bootstrap path for the first moderator (operator-trust
+                // provisioning on the server host; documented in
+                // docs/development.md).
+                let mut privileges = user.privileges;
+                privileges.0 |= nagoya_domain::ClientPrivileges::MODERATOR;
+                storage
+                    .social_repository()
+                    .set_user_privileges(user.id, privileges)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("moderator grant failed: {e}"))?;
+            }
             println!(
-                "created user {} (id {}) with credential kind {}",
+                "created user {} (id {}) with credential kind {}{}",
                 user.username,
                 user.id,
-                user.credential_kind.as_str()
+                user.credential_kind.as_str(),
+                if args.moderator { " (moderator)" } else { "" }
             );
             Ok(())
         }
