@@ -1471,6 +1471,7 @@ version = "0.3.1"
 name = "nagoya-lazer-gateway"
 version = "0.3.1"
 dependencies = [
+ "async-trait",
  "axum",
  "futures-util",
  "md-5 0.11.0",
@@ -1483,6 +1484,7 @@ dependencies = [
  "nagoya-domain",
  "nagoya-performance",
  "nagoya-scoring",
+ "nagoya-signalr",
  "nagoya-social",
  "nagoya-storage",
  "rand 0.8.8",
@@ -1544,6 +1546,18 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "nagoya-signalr"
+version = "0.3.1"
+dependencies = [
+ "async-trait",
+ "rand 0.8.8",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

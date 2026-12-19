@@ -7,11 +7,13 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+async-trait = "0.1"
 nagoya-domain = { path = "../nagoya-domain" }
 nagoya-core = { path = "../nagoya-core" }
 nagoya-auth = { path = "../nagoya-auth" }
 nagoya-beatmaps = { path = "../nagoya-beatmaps" }
 nagoya-scoring = { path = "../nagoya-scoring" }
+nagoya-signalr = { path = "../nagoya-signalr" }
 nagoya-social = { path = "../nagoya-social" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "macros", "form", "json", "query", "multipart", "ws"] }
 serde = { version = "1", features = ["derive"] }

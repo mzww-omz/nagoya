@@ -62,6 +62,9 @@ pub struct LazerGatewayState {
     /// notifications/chat socket here; ppy/osu @ `88a1332`
     /// `WebSocketNotificationsClientConnector`). `None` omits the field.
     pub notifications_ws_url: Option<String>,
+    /// SignalR hub state (v0.4.0); `None` disables the `/signalr/*`
+    /// endpoints (they respond 404).
+    pub signalr: Option<Arc<crate::signalr::SignalrState>>,
 }
 
 impl LazerGatewayState {
@@ -86,7 +89,15 @@ impl LazerGatewayState {
             score_services: None,
             social: None,
             notifications_ws_url: None,
+            signalr: None,
         }
+    }
+
+    /// Attach the SignalR hub state (enables the `/signalr/*`
+    /// negotiate and WebSocket endpoints, v0.4.0).
+    pub fn with_signalr(mut self, signalr: Arc<crate::signalr::SignalrState>) -> Self {
+        self.signalr = Some(signalr);
+        self
     }
 
     /// Attach the shared social service (enables the chat, friends and

@@ -31,10 +31,12 @@ mod misc;
 mod notifications_ws;
 mod oauth;
 pub mod scores;
+pub mod signalr;
 
 pub use clients::{ClientAuthError, ClientConfigError, ClientRegistry, OAuthClient, OAuthGrant};
 pub use oauth::LazerGatewayState;
 pub use scores::{ScoreServices, ScoreTokenStore};
+pub use signalr::SignalrState;
 
 use std::sync::Arc;
 
@@ -121,5 +123,6 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/blocks/{user_id}",
             axum::routing::delete(chat::remove_block),
         )
+        .merge(signalr::router())
         .with_state(state)
 }

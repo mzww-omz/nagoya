@@ -889,6 +889,14 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         PerformanceCalculator::new(),
     ));
 
+    // SignalR hubs (v0.4.0): the metadata hub presence contracts.
+    // The shutdown watch is flipped when the server stops so live
+    // hub connections deliver their shutdown event and close.
+    let signalr_state = nagoya_lazer_gateway::SignalrState::new(Arc::new(
+        nagoya_lazer_gateway::signalr::MetadataRegistry::new(),
+    ));
+    let signalr_shutdown = signalr_state.shutdown.clone();
+
     let lazer_state = {
         let state = LazerGatewayState::new(accounts, sessions, presence, session_ttl);
         let state = match std::env::var("NAGOYA_OAUTH_CLIENTS_FILE") {
@@ -913,6 +921,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
                 tokens: ScoreTokenStore::default(),
             })
             .with_social(social);
+        let state = state.with_signalr(Arc::new(signalr_state));
         // Public URL of the notifications WebSocket advertised to lazer
         // clients as `notification_endpoint` (their realtime chat
         // socket). Unset = field omitted from the bundle.
@@ -932,7 +941,12 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        // Notify live SignalR hub connections so they deliver their
+        // shutdown event before the process exits.
+        let _ = signalr_shutdown.send(true);
+    })
     .await?;
     info!("nagoya server stopped");
     Ok(())

@@ -12,6 +12,7 @@ members = [
     "crates/nagoya-performance",
     "crates/nagoya-ranking",
     "crates/nagoya-scoring",
+    "crates/nagoya-signalr",
     "crates/nagoya-social",
     "crates/nagoya-server",
     "tools/osu-stable-opener",
