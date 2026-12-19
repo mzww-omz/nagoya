@@ -4,6 +4,7 @@ members = [
     "crates/nagoya-auth",
     "crates/nagoya-bancho-gateway",
     "crates/nagoya-bancho-protocol",
+    "crates/nagoya-beatmaps",
     "crates/nagoya-core",
     "crates/nagoya-domain",
     "crates/nagoya-storage",

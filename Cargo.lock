@@ -1064,6 +1064,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nagoya-beatmaps"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "nagoya-domain",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "nagoya-core"
 version = "0.1.0"
 dependencies = [

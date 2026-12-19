@@ -6,6 +6,8 @@
 //! operates an independent ranking approval team.
 
 use crate::ids::{BeatmapId, BeatmapsetId};
+use crate::ruleset::Ruleset;
+use crate::time::Timestamp;
 
 /// The identity of an official beatmap (difficulty).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -64,5 +66,49 @@ impl BeatmapStatus {
             self,
             Self::Ranked | Self::Approved | Self::Qualified | Self::Loved
         )
+    }
+}
+
+/// Official beatmap metadata as mirrored from the official ecosystem.
+///
+/// Nagoya never mints its own beatmap identities: every field here
+/// originates from the official API (or an operator-approved equivalent
+/// source) and is cached with its revision timestamps so stale entries
+/// can be detected and re-synchronized (`nagoya-beatmaps`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeatmapMetadata {
+    /// Official difficulty-level beatmap ID.
+    pub beatmap_id: BeatmapId,
+    /// Official beatmapset ID.
+    pub beatmapset_id: BeatmapsetId,
+    /// MD5 checksum of the .osu file (lowercase hex), as reported by
+    /// clients and verified against upstream metadata.
+    pub md5: String,
+    /// Official ranking status.
+    pub status: BeatmapStatus,
+    /// The ruleset this difficulty belongs to.
+    pub ruleset: Ruleset,
+    /// Mapper (creator) username, for attribution.
+    pub mapper: String,
+    /// Song title.
+    pub title: String,
+    /// Song artist.
+    pub artist: String,
+    /// Difficulty name (e.g. "Extra").
+    pub version: String,
+    /// Official star rating as listed by the API (informational; Nagoya
+    /// recomputes difficulty itself for performance calculation).
+    pub difficulty_rating: f64,
+    /// Official `last_updated` timestamp — the revision marker used to
+    /// detect stale cached metadata.
+    pub last_updated: Option<Timestamp>,
+    /// Official ranked/approved date, when the status implies one.
+    pub ranked_date: Option<Timestamp>,
+}
+
+impl BeatmapMetadata {
+    /// True when scores on this beatmap count toward ranked statistics.
+    pub fn is_ranked_like(&self) -> bool {
+        self.status.is_ranked_like()
     }
 }

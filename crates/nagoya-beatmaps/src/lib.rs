@@ -1,0 +1,38 @@
+//! # nagoya-beatmaps
+//!
+//! Beatmap metadata for Nagoya. The official osu! beatmap ecosystem remains
+//! authoritative: Nagoya mirrors official beatmap/beatmapset identifiers,
+//! checksums, mapper attribution and ranking statuses, and never mints its
+//! own IDs or approves maps itself (project requirements §11).
+//!
+//! This crate provides:
+//!
+//! - [`BeatmapProvider`]: the port through which the rest of the server
+//!   resolves beatmap metadata, with explicit
+//!   [`BeatmapLookupError::Unknown`] (definitively not found) versus
+//!   [`BeatmapLookupError::Unavailable`] (provider error, rate limited)
+//!   states.
+//! - [`BeatmapFileProvider`]: the port for .osu file content from
+//!   permitted sources (needed for server-side performance calculation).
+//!   Nagoya never redistributes beatmap archives.
+//! - [`MockProvider`]: a deterministic provider for offline tests.
+//! - [`BeatmapCache`] + [`MemoryBeatmapCache`] + [`CachingProvider`]:
+//!   persistent metadata caching with TTL and stale-if-error serving.
+//! - [`RateLimitedProvider`] + [`RetryingProvider`]: client-side rate
+//!   limiting and bounded retry with backoff for upstream APIs.
+//!
+//! The official-API implementation lives behind the `official-api`
+//! feature; storage adapters for [`BeatmapCache`] live in
+//! `nagoya-storage`.
+
+mod cache;
+mod caching;
+mod mock;
+mod provider;
+mod rate_limit;
+
+pub use cache::{BeatmapCache, BeatmapCacheError, CachedBeatmap, MemoryBeatmapCache};
+pub use caching::CachingProvider;
+pub use mock::{MockFileProvider, MockProvider};
+pub use provider::{BeatmapFileProvider, BeatmapLookupError, BeatmapProvider};
+pub use rate_limit::{RateLimitedProvider, RetryingProvider};

@@ -22,7 +22,7 @@ mod session;
 mod time;
 mod user;
 
-pub use beatmap::{BeatmapIdentity, BeatmapStatus};
+pub use beatmap::{BeatmapIdentity, BeatmapMetadata, BeatmapStatus};
 pub use channel::{Channel, PrivateConversation};
 pub use client::{ClientKind, CredentialKind};
 pub use ids::{
