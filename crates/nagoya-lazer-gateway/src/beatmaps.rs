@@ -252,19 +252,59 @@ pub async fn search_beatmapsets(
         Err(response) => return response,
     };
 
-    // Filters Nagoya cannot honor fail closed: an empty result set
-    // never claims content matches a filter that was not applied.
-    let unsupported = (params.s.as_deref().map(|s| s != "any").unwrap_or(false))
-        || (params.g.is_some())
-        || (params.l.is_some())
-        || (params.c.is_some())
-        || (params.e.is_some())
-        || (params.r.is_some())
+    // Map the wire filters to what Nagoya can honor honestly.
+    // Anything unevaluatable fails closed: an empty result set never
+    // claims content matches a filter that was not applied.
+    let mut statuses: Option<Vec<BeatmapStatus>> = None;
+    let mut featured_artist: Option<bool> = None;
+    let mut unsupported = params.g.is_some()
+        || params.l.is_some()
+        || params.e.is_some()
+        || params.r.is_some()
         || (params
             .played
             .as_deref()
             .map(|p| p != "any")
             .unwrap_or(false));
+
+    match params.s.as_deref() {
+        None | Some("any") => {}
+        Some("leaderboard") => {
+            // "Has Leaderboard": ranked-like sets get leaderboards.
+            statuses = Some(vec![
+                BeatmapStatus::Ranked,
+                BeatmapStatus::Approved,
+                BeatmapStatus::Qualified,
+                BeatmapStatus::Loved,
+            ]);
+        }
+        Some("ranked") => statuses = Some(vec![BeatmapStatus::Ranked]),
+        Some("qualified") => statuses = Some(vec![BeatmapStatus::Qualified]),
+        Some("loved") => statuses = Some(vec![BeatmapStatus::Loved]),
+        Some("pending") => statuses = Some(vec![BeatmapStatus::Pending, BeatmapStatus::Wip]),
+        Some("wip") => statuses = Some(vec![BeatmapStatus::Wip]),
+        Some("graveyard") => statuses = Some(vec![BeatmapStatus::Graveyard]),
+        // Favourites and other user-specific categories do not exist
+        // in Nagoya v0.4.0: no set can match them honestly.
+        Some(_) => unsupported = true,
+    }
+
+    if let Some(general) = params.c.as_deref() {
+        for filter in general.split('.') {
+            match filter {
+                "" => {}
+                // Nagoya serves no converted difficulties, so
+                // "include converts" changes nothing — an honest
+                // no-op rather than a filter.
+                "converts" => {}
+                "featured_artists" => featured_artist = Some(true),
+                // Recommended difficulty, subscribed mappers and
+                // spotlights have no Nagoya metadata to evaluate.
+                _ => unsupported = true,
+            }
+        }
+    }
+
     if unsupported {
         debug!("search with unsupported filters; failing closed with an empty result");
         return (
@@ -299,6 +339,8 @@ pub async fn search_beatmapsets(
     let query = BeatmapSearchQuery {
         query: params.q.unwrap_or_default(),
         ruleset,
+        statuses,
+        featured_artist,
         limit: 50,
         offset,
     };

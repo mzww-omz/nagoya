@@ -99,7 +99,7 @@ impl TestServer {
         std::fs::write(set_dir.join(format!("{BEATMAP_ID}.osu")), &map_bytes).unwrap();
         std::fs::write(set_dir.join("audio.wav"), b"RIFF....WAVEfmt ").unwrap();
         let set_json = format!(
-            r#"{{"title":"Discovery Test","artist":"Synthetic","creator":"Mapper","status":"ranked","bpm":120.0,"tags":["synthetic"],"beatmaps":[{{"id":{BEATMAP_ID},"file":"{BEATMAP_ID}.osu","version":"Normal","ruleset":"osu","difficulty_rating":4.6}}]}}"#
+            r#"{{"title":"Discovery Test","artist":"Synthetic","creator":"Mapper","status":"ranked","featured_artist":true,"bpm":120.0,"tags":["synthetic"],"beatmaps":[{{"id":{BEATMAP_ID},"file":"{BEATMAP_ID}.osu","version":"Normal","ruleset":"osu","difficulty_rating":4.6}}]}}"#
         );
         std::fs::write(set_dir.join("set.json"), set_json).unwrap();
 

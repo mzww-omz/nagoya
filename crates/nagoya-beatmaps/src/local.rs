@@ -115,6 +115,8 @@ struct SetFile {
     #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
+    featured_artist: bool,
+    #[serde(default)]
     has_video: bool,
     #[serde(default)]
     has_storyboard: bool,
@@ -347,6 +349,7 @@ fn load_set(dir: &Path, set_id: BeatmapsetId) -> Result<SetEntry, LocalProviderE
         creator: file.creator,
         creator_user_id: file.creator_user_id.and_then(UserId::new),
         status,
+        featured_artist: file.featured_artist,
         bpm: file.bpm,
         source: file.source,
         tags: file.tags,
@@ -435,6 +438,16 @@ impl BeatmapSetProvider for LocalDirectoryProvider {
             .filter(|set| {
                 if let Some(ruleset) = query.ruleset {
                     if !set.beatmaps.iter().any(|b| b.ruleset == ruleset) {
+                        return false;
+                    }
+                }
+                if let Some(statuses) = &query.statuses {
+                    if !statuses.contains(&set.status) {
+                        return false;
+                    }
+                }
+                if let Some(featured) = query.featured_artist {
+                    if set.featured_artist != featured {
                         return false;
                     }
                 }
@@ -604,6 +617,8 @@ mod tests {
             .block_on(provider.search(&BeatmapSearchQuery {
                 query: "first".to_owned(),
                 ruleset: None,
+                statuses: None,
+                featured_artist: None,
                 limit: 50,
                 offset: 0,
             }))
@@ -615,6 +630,8 @@ mod tests {
             .block_on(provider.search(&BeatmapSearchQuery {
                 query: "test".to_owned(),
                 ruleset: Some(Ruleset::Osu),
+                statuses: None,
+                featured_artist: None,
                 limit: 50,
                 offset: 0,
             }))
@@ -625,6 +642,8 @@ mod tests {
             .block_on(provider.search(&BeatmapSearchQuery {
                 query: String::new(),
                 ruleset: Some(Ruleset::Mania),
+                statuses: None,
+                featured_artist: None,
                 limit: 50,
                 offset: 0,
             }))

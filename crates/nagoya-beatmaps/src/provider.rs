@@ -1,7 +1,9 @@
 //! Provider ports and lookup errors.
 
 use async_trait::async_trait;
-use nagoya_domain::{BeatmapId, BeatmapMetadata, BeatmapSetMetadata, BeatmapsetId, Ruleset};
+use nagoya_domain::{
+    BeatmapId, BeatmapMetadata, BeatmapSetMetadata, BeatmapStatus, BeatmapsetId, Ruleset,
+};
 use thiserror::Error;
 
 /// Beatmap lookup failure with explicit unknown/unavailable states.
@@ -72,9 +74,10 @@ where
 }
 
 /// A beatmapset search request (lazer `SearchBeatmapSetsRequest`
-/// subset Nagoya honors: text query, ruleset filter, pagination).
-/// Filters the server cannot honor honestly are rejected by the
-/// gateway rather than silently ignored.
+/// subset Nagoya honors: text query, ruleset, status category and
+/// featured-artist filters, pagination). Filters the server cannot
+/// honor honestly are rejected by the gateway (fail-closed empty
+/// results) rather than silently ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BeatmapSearchQuery {
     /// Free-text query matched against title, artist, creator and
@@ -82,6 +85,11 @@ pub struct BeatmapSearchQuery {
     pub query: String,
     /// Optional ruleset filter (lazer `mode` parameter).
     pub ruleset: Option<Ruleset>,
+    /// Optional status filter (lazer `s` category parameter, mapped
+    /// by the gateway to the statuses it honestly represents).
+    pub statuses: Option<Vec<BeatmapStatus>>,
+    /// Optional featured-artist filter (lazer `c=featured_artists`).
+    pub featured_artist: Option<bool>,
     /// Maximum number of sets to return (bounded by the provider).
     pub limit: usize,
     /// Offset into the result list (cursor pagination).

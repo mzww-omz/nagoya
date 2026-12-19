@@ -142,6 +142,9 @@ pub struct BeatmapSetMetadata {
     pub source: String,
     /// Search tags.
     pub tags: Vec<String>,
+    /// Whether the set is by a featured artist (operator-declared for
+    /// local content; mirrors the official featured-artist listing).
+    pub featured_artist: bool,
     /// Whether the set contains a video.
     pub has_video: bool,
     /// Whether the set contains a storyboard.

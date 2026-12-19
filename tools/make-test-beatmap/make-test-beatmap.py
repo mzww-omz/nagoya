@@ -113,6 +113,9 @@ def main() -> int:
     parser.add_argument("--artist", default="Nagoya Lab")
     parser.add_argument("--creator", default="nagoya-lab")
     parser.add_argument("--version", default="Circuits")
+    parser.add_argument("--featured-artist", action="store_true",
+                        help="declare the set as a featured-artist set "
+                             "(operator-declared metadata)")
     parser.add_argument("--status", default="ranked",
                         choices=["graveyard", "wip", "pending", "ranked",
                                  "approved", "qualified", "loved"])
@@ -138,6 +141,7 @@ def main() -> int:
         "bpm": args.bpm,
         "source": "Nagoya laboratory (original synthetic content)",
         "tags": ["synthetic", "nagoya", "lab", "test"],
+        "featured_artist": args.featured_artist,
         "has_video": False,
         "has_storyboard": False,
         "beatmaps": [
