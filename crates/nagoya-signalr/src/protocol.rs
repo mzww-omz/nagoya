@@ -19,8 +19,9 @@
 //! Invocation   [1, headers, invocationId?, target, [args...], [streamIds...]]
 //! StreamItem    [2, headers, invocationId, item]
 //! Completion   [3, headers, invocationId, resultKind, result?]
-//!              resultKind: 1 = void (no result field), 2 = error
-//!              (result is the error string), 3 = value
+//!              resultKind (aspnetcore MessagePackHubProtocolWorker):
+//!              1 = error (result is the error string), 2 = void (no
+//!              result field), 3 = value
 //! Cancel       [5, headers, invocationId?]
 //! Ping         [6]
 //! Close        [7, error?]
@@ -187,11 +188,13 @@ impl HubMessage {
                     "expected an integer",
                 ))?;
                 let result = match kind {
-                    1 => CompletionResult::Void,
-                    2 => CompletionResult::Error(expect_str(
+                    // Result kinds per aspnetcore MessagePackHubProtocolWorker:
+                    // ErrorResult = 1, VoidResult = 2, NonVoidResult = 3.
+                    1 => CompletionResult::Error(expect_str(
                         rest.get(3).unwrap_or(&Value::Nil),
                         "error",
                     )?),
+                    2 => CompletionResult::Void,
                     3 => CompletionResult::Value(rest.get(3).cloned().unwrap_or(Value::Nil)),
                     other => {
                         return Err(ProtocolError::Malformed(
@@ -242,6 +245,16 @@ impl HubMessage {
                     None => None,
                     Some(value) => expect_opt_str(value, "error")?,
                 };
+                // Optional allowReconnect boolean (stateful reconnects);
+                // accepted and ignored — Nagoya never offers them.
+                if let Some(value) = rest.get(2) {
+                    if !matches!(value, Value::Bool(_)) {
+                        return Err(ProtocolError::Malformed(
+                            "close",
+                            "allowReconnect must be a boolean",
+                        ));
+                    }
+                }
                 Ok(HubMessage::Close { error })
             }
             other => Err(ProtocolError::UnknownType(other)),
@@ -277,8 +290,10 @@ impl HubMessage {
                 result,
             } => {
                 let (kind, result_value) = match result {
-                    CompletionResult::Void => (1, None),
-                    CompletionResult::Error(message) => (2, Some(Value::Str(message.clone()))),
+                    // Result kinds per aspnetcore MessagePackHubProtocolWorker:
+                    // ErrorResult = 1, VoidResult = 2, NonVoidResult = 3.
+                    CompletionResult::Error(message) => (1, Some(Value::Str(message.clone()))),
+                    CompletionResult::Void => (2, None),
                     CompletionResult::Value(value) => (3, Some(value.clone())),
                 };
                 let mut items = vec![
@@ -316,12 +331,16 @@ impl HubMessage {
                 },
             ]),
             HubMessage::Ping => Value::Array(vec![Value::Int(6)]),
+            // [7, error, allowReconnect] — aspnetcore WriteCloseMessage
+            // always writes three elements; allowReconnect is false
+            // (Nagoya does not offer stateful reconnects).
             HubMessage::Close { error } => Value::Array(vec![
                 Value::Int(7),
                 match error {
                     Some(message) => Value::Str(message.clone()),
                     None => Value::Nil,
                 },
+                Value::Bool(false),
             ]),
         };
         Ok(msgpack::encode(&value, max_bytes)?)
@@ -469,6 +488,66 @@ mod tests {
             HubMessage::parse(&bytes, &limits()),
             Err(ProtocolError::Malformed("invocation", _))
         ));
+    }
+
+    /// Golden bytes derived independently from the aspnetcore
+    /// MessagePackHubProtocolWorker writer semantics
+    /// (dotnet/aspnetcore `WriteCompletionMessage`/`WritePingMessage`/
+    /// `WriteCloseMessage`/`WriteInvocationMessage`) — not from this
+    /// crate's own encoder — so a convention drift cannot round-trip
+    /// unnoticed.
+    #[test]
+    fn golden_bytes_match_aspnetcore_writer() {
+        // Void completion: [3, {}, "1", 2] (VoidResult = 2).
+        let message = HubMessage::Completion {
+            invocation_id: "1".to_owned(),
+            result: CompletionResult::Void,
+        };
+        assert_eq!(
+            message.encode(4096).unwrap(),
+            vec![0x94, 0x03, 0x80, 0xa1, 0x31, 0x02]
+        );
+
+        // Error completion: [3, {}, "1", 1, "boom"] (ErrorResult = 1).
+        let message = HubMessage::Completion {
+            invocation_id: "1".to_owned(),
+            result: CompletionResult::Error("boom".to_owned()),
+        };
+        assert_eq!(
+            message.encode(4096).unwrap(),
+            vec![0x95, 0x03, 0x80, 0xa1, 0x31, 0x01, 0xa4, b'b', b'o', b'o', b'm']
+        );
+
+        // Value completion: [3, {}, "1", 3, 42] (NonVoidResult = 3).
+        let message = HubMessage::Completion {
+            invocation_id: "1".to_owned(),
+            result: CompletionResult::Value(Value::Int(42)),
+        };
+        assert_eq!(
+            message.encode(4096).unwrap(),
+            vec![0x95, 0x03, 0x80, 0xa1, 0x31, 0x03, 0x2a]
+        );
+
+        // Ping: [6].
+        assert_eq!(HubMessage::Ping.encode(4096).unwrap(), vec![0x91, 0x06]);
+
+        // Close without error: [7, nil, false] (allowReconnect=false).
+        let message = HubMessage::Close { error: None };
+        assert_eq!(message.encode(4096).unwrap(), vec![0x93, 0x07, 0xc0, 0xc2]);
+
+        // Non-blocking invocation:
+        // [1, {}, nil, "Target", [1], []].
+        let message = HubMessage::Invocation {
+            invocation_id: None,
+            target: "Target".to_owned(),
+            arguments: vec![Value::Int(1)],
+        };
+        assert_eq!(
+            message.encode(4096).unwrap(),
+            vec![
+                0x96, 0x01, 0x80, 0xc0, 0xa6, b'T', b'a', b'r', b'g', b'e', b't', 0x91, 0x01, 0x90
+            ]
+        );
     }
 
     #[test]

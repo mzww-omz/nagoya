@@ -26,9 +26,17 @@ fi
 # Software GL for the headless Xvfb display.
 export LIBGL_ALWAYS_SOFTWARE=1
 
+# Trust the lab CA process-locally (system CA store + lab CA bundle);
+# no system trust-store changes.
+export SSL_CERT_FILE="$WORK/certs/lab-bundle.crt"
+
 echo "launching actual osu!lazer (debug build, pinned @ 88a1332 + lab endpoint patch)"
 cd "$(dirname "$LAZER_BIN")"
-"$DOTNET" "$LAZER_BIN" > "$WORK/logs/lazer-stdout.log" 2> "$WORK/logs/lazer-stderr.log" &
+# The apphost is a native executable: run it directly with DOTNET_ROOT
+# pointing at the lab .NET install (running it via `dotnet <path>`
+# fails). setsid detaches it from the launching shell.
+export DOTNET_ROOT="$WORK/dotnet"
+setsid nohup "$LAZER_BIN" > "$WORK/logs/lazer-stdout.log" 2> "$WORK/logs/lazer-stderr.log" < /dev/null &
 echo $! > "$WORK/lazer.pid"
 echo "lazer launched (pid $(cat "$WORK/lazer.pid")); logs in work/logs/"
 echo "screenshot: DISPLAY=$DISPLAY import -window root work/logs/lazer-screen.png"
