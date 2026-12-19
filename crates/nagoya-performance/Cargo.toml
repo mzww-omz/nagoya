@@ -1,0 +1,14 @@
+[package]
+name = "nagoya-performance"
+description = "Performance point and difficulty calculation for Nagoya, backed by a pinned rosu-pp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-domain = { path = "../nagoya-domain" }
+nagoya-scoring = { path = "../nagoya-scoring" }
+rosu-pp = { version = "=4.0.1", features = ["sync"] }
+sha2 = "0.10"
+thiserror.workspace = true
