@@ -1,0 +1,602 @@
+//! PostgreSQL implementation of the score repository port
+//! (`nagoya_core::ScoreRepository`), feature `postgres`.
+
+use async_trait::async_trait;
+use nagoya_core::ports::{ScoreRecord, ScoreRepository, StorageError};
+use nagoya_domain::{
+    AccuracySource, BeatmapId, ClientKind, Grade, HitCounts, ModConfiguration,
+    PerformanceAttributes, PlayerStatistics, RankingCategory, RankingPartition, ReplayFormat,
+    ReplayReference, Ruleset, Score, ScoreId, Timestamp, UnrankedReason, UserId,
+};
+use nagoya_ranking::{LeaderboardQuery, Page, PageRequest};
+use sqlx::Row;
+
+use crate::postgres::PostgresStorage;
+
+/// Serialize mods for storage.
+fn mods_to_storage(mods: &ModConfiguration) -> String {
+    match mods {
+        ModConfiguration::Stable { legacy_bits } => format!("stable:{legacy_bits:#x}"),
+        ModConfiguration::Lazer { acronyms } => format!("lazer:{}", acronyms.join(",")),
+    }
+}
+
+/// Parse stored mods back into the domain representation.
+fn mods_from_storage(s: &str) -> Option<ModConfiguration> {
+    if let Some(bits) = s.strip_prefix("stable:") {
+        let bits = u32::from_str_radix(bits.strip_prefix("0x")?, 16).ok()?;
+        Some(ModConfiguration::Stable { legacy_bits: bits })
+    } else {
+        let acronyms = s.strip_prefix("lazer:")?;
+        Some(ModConfiguration::Lazer {
+            acronyms: if acronyms.is_empty() {
+                Vec::new()
+            } else {
+                acronyms.split(',').map(str::to_owned).collect()
+            },
+        })
+    }
+}
+
+fn client_kind_to_storage(kind: &ClientKind) -> (&'static str, &str) {
+    match kind {
+        ClientKind::Stable { version } => ("stable", version.as_str()),
+        ClientKind::Lazer { version } => ("lazer", version.as_str()),
+    }
+}
+
+fn client_kind_from_storage(kind: &str, version: String) -> Option<ClientKind> {
+    match kind {
+        "stable" => Some(ClientKind::Stable { version }),
+        "lazer" => Some(ClientKind::Lazer { version }),
+        _ => None,
+    }
+}
+
+fn grade_to_storage(grade: Grade) -> &'static str {
+    grade.as_stable_str()
+}
+
+/// Read a non-negative INTEGER column as u32.
+fn read_u32(row: &sqlx::postgres::PgRow, column: &str) -> Result<u32, StorageError> {
+    let value: i32 = row
+        .try_get(column)
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    u32::try_from(value)
+        .map_err(|_| StorageError::Other(format!("invalid score row: negative {column}")))
+}
+
+fn map_score_row(row: &sqlx::postgres::PgRow) -> Result<Score, StorageError> {
+    let invalid = |msg: String| StorageError::Other(format!("invalid score row: {msg}"));
+    let id: i64 = row
+        .try_get("id")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let user_id: i32 = row
+        .try_get("user_id")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let beatmap_id: i64 = row
+        .try_get("beatmap_id")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let submission_key: String = row
+        .try_get("submission_key")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let ruleset_str: String = row
+        .try_get("ruleset")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let mods_repr: String = row
+        .try_get("mods_repr")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let category_str: String = row
+        .try_get("category")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let client_kind_str: String = row
+        .try_get("client_kind")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let client_version: String = row
+        .try_get("client_version")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let grade_str: String = row
+        .try_get("grade")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let accuracy_source_str: String = row
+        .try_get("accuracy_source")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let unranked_reason_str: Option<String> = row
+        .try_get("unranked_reason")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let replay_format_str: Option<String> = row
+        .try_get("replay_format")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let replay_key: Option<String> = row
+        .try_get("replay_key")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let replay_md5: Option<String> = row
+        .try_get("replay_md5")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+
+    let ruleset = Ruleset::from_lazer_short_name(&ruleset_str)
+        .ok_or_else(|| invalid(format!("ruleset {ruleset_str}")))?;
+    let mods = mods_from_storage(&mods_repr).ok_or_else(|| invalid(format!("mods {mods_repr}")))?;
+    let category = RankingCategory::parse(&category_str)
+        .ok_or_else(|| invalid(format!("category {category_str}")))?;
+    let client_kind = client_kind_from_storage(&client_kind_str, client_version)
+        .ok_or_else(|| invalid(format!("client_kind {client_kind_str}")))?;
+    let grade =
+        Grade::parse_stable(&grade_str).ok_or_else(|| invalid(format!("grade {grade_str}")))?;
+    let accuracy_source = AccuracySource::parse(&accuracy_source_str)
+        .ok_or_else(|| invalid(format!("accuracy_source {accuracy_source_str}")))?;
+    let unranked_reason = unranked_reason_str
+        .map(|s| UnrankedReason::parse(&s).ok_or_else(|| invalid(format!("unranked_reason {s}"))))
+        .transpose()?;
+
+    let pp: Option<f64> = row
+        .try_get("pp")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let algorithm_version: Option<String> = row
+        .try_get("algorithm_version")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let inputs_digest: Option<String> = row
+        .try_get("inputs_digest")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let performance = match (pp, algorithm_version, inputs_digest) {
+        (Some(pp), Some(version), Some(digest)) => Some(PerformanceAttributes {
+            pp,
+            algorithm_version: version,
+            inputs_digest: digest,
+        }),
+        (None, None, None) => None,
+        _ => return Err(invalid("partial performance columns".to_owned())),
+    };
+
+    let replay = match (replay_format_str, replay_key, replay_md5) {
+        (Some(format), Some(key), Some(md5)) => {
+            let format = match format.as_str() {
+                "stable_osr" => ReplayFormat::StableOsr,
+                "lazer_json" => ReplayFormat::LazerJson,
+                other => return Err(invalid(format!("replay_format {other}"))),
+            };
+            Some(ReplayReference {
+                score_id: ScoreId(id as u64),
+                format,
+                storage_key: key,
+                md5,
+            })
+        }
+        (None, None, None) => None,
+        _ => return Err(invalid("partial replay columns".to_owned())),
+    };
+
+    Ok(Score {
+        id: ScoreId(id as u64),
+        user_id: UserId::new_trusted(user_id),
+        beatmap_id: BeatmapId::new_trusted(beatmap_id as u64),
+        ruleset,
+        mods,
+        ranking_category: category,
+        client_kind,
+        submission_key,
+        counts: HitCounts {
+            n300: read_u32(row, "n300")?,
+            n100: read_u32(row, "n100")?,
+            n50: read_u32(row, "n50")?,
+            n_geki: read_u32(row, "n_geki")?,
+            n_katu: read_u32(row, "n_katu")?,
+            n_miss: read_u32(row, "n_miss")?,
+        },
+        grade,
+        passed: row
+            .try_get("passed")
+            .map_err(|e| StorageError::Other(e.to_string()))?,
+        perfect: row
+            .try_get("perfect")
+            .map_err(|e| StorageError::Other(e.to_string()))?,
+        client_total_score: row
+            .try_get("total_score")
+            .map_err(|e| StorageError::Other(e.to_string()))?,
+        client_accuracy: row
+            .try_get("client_accuracy")
+            .map_err(|e| StorageError::Other(e.to_string()))?,
+        client_max_combo: read_u32(row, "max_combo")?,
+        accuracy_percent: row
+            .try_get("accuracy_percent")
+            .map_err(|e| StorageError::Other(e.to_string()))?,
+        accuracy_source,
+        competitive: row
+            .try_get("competitive")
+            .map_err(|e| StorageError::Other(e.to_string()))?,
+        unranked_reason,
+        performance,
+        replay,
+        submitted_at: Timestamp::from_unix(
+            row.try_get("submitted_at")
+                .map_err(|e| StorageError::Other(e.to_string()))?,
+        ),
+    })
+}
+
+fn map_stats_row(row: &sqlx::postgres::PgRow) -> Result<PlayerStatistics, StorageError> {
+    let invalid = |msg: String| StorageError::Other(format!("invalid statistics row: {msg}"));
+    let user_id: i32 = row
+        .try_get("user_id")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let ruleset_str: String = row
+        .try_get("ruleset")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let category_str: String = row
+        .try_get("category")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let partition_str: String = row
+        .try_get("partition")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    Ok(PlayerStatistics {
+        user_id: UserId::new_trusted(user_id),
+        ruleset: Ruleset::from_lazer_short_name(&ruleset_str)
+            .ok_or_else(|| invalid(format!("ruleset {ruleset_str}")))?,
+        category: RankingCategory::parse(&category_str)
+            .ok_or_else(|| invalid(format!("category {category_str}")))?,
+        partition: RankingPartition::parse(&partition_str)
+            .ok_or_else(|| invalid(format!("partition {partition_str}")))?,
+        play_count: row
+            .try_get("play_count")
+            .map_err(|e| StorageError::Other(e.to_string()))?,
+        pass_count: row
+            .try_get("pass_count")
+            .map_err(|e| StorageError::Other(e.to_string()))?,
+        ranked_score: row
+            .try_get("ranked_score")
+            .map_err(|e| StorageError::Other(e.to_string()))?,
+        total_score: row
+            .try_get("total_score")
+            .map_err(|e| StorageError::Other(e.to_string()))?,
+        weighted_pp: row
+            .try_get("weighted_pp")
+            .map_err(|e| StorageError::Other(e.to_string()))?,
+        weighted_accuracy: row
+            .try_get("weighted_accuracy")
+            .map_err(|e| StorageError::Other(e.to_string()))?,
+        global_rank: row
+            .try_get::<Option<i32>, _>("global_rank")
+            .map_err(|e| StorageError::Other(e.to_string()))?
+            .map(|r| r as u32),
+        updated_at: Timestamp::from_unix(
+            row.try_get("updated_at")
+                .map_err(|e| StorageError::Other(e.to_string()))?,
+        ),
+    })
+}
+
+/// True when the error is a unique-constraint violation.
+fn is_unique_violation(err: &sqlx::Error) -> bool {
+    matches!(
+        err,
+        sqlx::Error::Database(db) if db.code().as_deref() == Some("23505")
+    )
+}
+
+#[async_trait]
+impl ScoreRepository for PostgresStorage {
+    async fn record_submission(&self, record: &ScoreRecord) -> Result<Score, StorageError> {
+        let score = &record.score;
+        let stats = &record.stats;
+        let mut tx = self
+            .pool()
+            .begin()
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+
+        let (kind, version) = client_kind_to_storage(&score.client_kind);
+        let (replay_format, replay_key, replay_md5) = match &score.replay {
+            Some(replay) => (
+                Some(
+                    match replay.format {
+                        ReplayFormat::StableOsr => "stable_osr",
+                        ReplayFormat::LazerJson => "lazer_json",
+                    }
+                    .to_owned(),
+                ),
+                Some(replay.storage_key.clone()),
+                Some(replay.md5.clone()),
+            ),
+            None => (None, None, None),
+        };
+        let perf = score.performance.as_ref();
+        let insert = sqlx::query(
+            "INSERT INTO scores
+                 (user_id, beatmap_id, submission_key, ruleset, mods_repr, category,
+                  client_kind, client_version, n300, n100, n50, n_geki, n_katu, n_miss,
+                  grade, passed, perfect, total_score, max_combo, client_accuracy,
+                  accuracy_percent, accuracy_source, competitive, unranked_reason,
+                  pp, algorithm_version, inputs_digest,
+                  replay_format, replay_key, replay_md5, submitted_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,
+                     $21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
+             RETURNING id",
+        )
+        .bind(score.user_id.get())
+        .bind(score.beatmap_id.get() as i64)
+        .bind(&score.submission_key)
+        .bind(score.ruleset.lazer_short_name())
+        .bind(mods_to_storage(&score.mods))
+        .bind(score.ranking_category.as_str())
+        .bind(kind)
+        .bind(version)
+        .bind(score.counts.n300 as i32)
+        .bind(score.counts.n100 as i32)
+        .bind(score.counts.n50 as i32)
+        .bind(score.counts.n_geki as i32)
+        .bind(score.counts.n_katu as i32)
+        .bind(score.counts.n_miss as i32)
+        .bind(grade_to_storage(score.grade))
+        .bind(score.passed)
+        .bind(score.perfect)
+        .bind(score.client_total_score)
+        .bind(score.client_max_combo as i32)
+        .bind(score.client_accuracy)
+        .bind(score.accuracy_percent)
+        .bind(score.accuracy_source.as_str())
+        .bind(score.competitive)
+        .bind(score.unranked_reason.map(|r| r.as_str()))
+        .bind(perf.map(|p| p.pp))
+        .bind(perf.map(|p| p.algorithm_version.as_str()))
+        .bind(perf.map(|p| p.inputs_digest.as_str()))
+        .bind(replay_format)
+        .bind(replay_key)
+        .bind(replay_md5)
+        .bind(score.submitted_at.unix())
+        .fetch_one(&mut *tx)
+        .await;
+
+        let row = match insert {
+            Ok(row) => row,
+            Err(err) if is_unique_violation(&err) => {
+                return Err(StorageError::DuplicateSubmission);
+            }
+            Err(err) => return Err(StorageError::Other(err.to_string())),
+        };
+        let id: i64 = row
+            .try_get("id")
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+
+        // Statistics upsert in the same transaction: counters accumulate,
+        // weighted totals are replaced when provided.
+        sqlx::query(
+            "INSERT INTO player_statistics
+                 (user_id, ruleset, category, partition, play_count, pass_count,
+                  ranked_score, total_score, weighted_pp, weighted_accuracy, updated_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9,0),COALESCE($10,0),$11)
+             ON CONFLICT (user_id, ruleset, category, partition) DO UPDATE SET
+                  play_count = player_statistics.play_count + EXCLUDED.play_count,
+                  pass_count = player_statistics.pass_count + EXCLUDED.pass_count,
+                  ranked_score = player_statistics.ranked_score + EXCLUDED.ranked_score,
+                  total_score = player_statistics.total_score + EXCLUDED.total_score,
+                  weighted_pp = COALESCE(EXCLUDED.weighted_pp, player_statistics.weighted_pp),
+                  weighted_accuracy = COALESCE(EXCLUDED.weighted_accuracy, player_statistics.weighted_accuracy),
+                  updated_at = EXCLUDED.updated_at",
+        )
+        .bind(stats.user_id.get())
+        .bind(stats.ruleset.lazer_short_name())
+        .bind(stats.category.as_str())
+        .bind(stats.partition.as_str())
+        .bind(stats.play_count_delta)
+        .bind(stats.pass_count_delta)
+        .bind(stats.ranked_score_delta)
+        .bind(stats.total_score_delta)
+        .bind(stats.weighted_pp)
+        .bind(stats.weighted_accuracy)
+        .bind(Timestamp::now().unix())
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+
+        // Refresh the global rank within the bucket when weighted totals
+        // were recomputed: 1 + players with a higher weighted pp.
+        if let Some(pp) = stats.weighted_pp {
+            sqlx::query(
+                "UPDATE player_statistics SET global_rank = 1 + (
+                     SELECT COUNT(*) FROM player_statistics
+                     WHERE ruleset = $2 AND category = $3 AND partition = $4
+                       AND weighted_pp > $5 AND user_id <> $1
+                 )
+                 WHERE user_id = $1 AND ruleset = $2 AND category = $3 AND partition = $4",
+            )
+            .bind(stats.user_id.get())
+            .bind(stats.ruleset.lazer_short_name())
+            .bind(stats.category.as_str())
+            .bind(stats.partition.as_str())
+            .bind(pp)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        }
+
+        tx.commit()
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+
+        let mut stored = score.clone();
+        stored.id = ScoreId(id as u64);
+        if let Some(replay) = stored.replay.as_mut() {
+            replay.score_id = stored.id;
+        }
+        Ok(stored)
+    }
+
+    async fn find_by_submission_key(
+        &self,
+        user_id: UserId,
+        key: &str,
+    ) -> Result<Option<Score>, StorageError> {
+        let row = sqlx::query("SELECT * FROM scores WHERE user_id = $1 AND submission_key = $2")
+            .bind(user_id.get())
+            .bind(key)
+            .fetch_optional(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        row.as_ref().map(map_score_row).transpose()
+    }
+
+    async fn find_score(&self, id: ScoreId) -> Result<Option<Score>, StorageError> {
+        let row = sqlx::query("SELECT * FROM scores WHERE id = $1")
+            .bind(id.0 as i64)
+            .fetch_optional(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        row.as_ref().map(map_score_row).transpose()
+    }
+
+    async fn leaderboard(&self, query: &LeaderboardQuery) -> Result<Page<Score>, StorageError> {
+        let category = query.category.as_str();
+        let partition = query.partition.as_str();
+        let rows = sqlx::query(
+            "SELECT * FROM scores
+             WHERE beatmap_id = $1 AND ruleset = $2 AND category = $3 AND competitive = TRUE
+               AND client_kind = $4
+             ORDER BY pp DESC NULLS LAST, total_score DESC, accuracy_percent DESC,
+                      submitted_at ASC, id ASC
+             LIMIT $5 OFFSET $6",
+        )
+        .bind(query.beatmap_id.get() as i64)
+        .bind(query.ruleset.lazer_short_name())
+        .bind(category)
+        .bind(partition)
+        .bind(i64::from(query.page.limit))
+        .bind(i64::from(query.page.offset))
+        .fetch_all(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        let total: i64 = sqlx::query(
+            "SELECT COUNT(*) AS n FROM scores
+             WHERE beatmap_id = $1 AND ruleset = $2 AND category = $3 AND competitive = TRUE
+               AND client_kind = $4",
+        )
+        .bind(query.beatmap_id.get() as i64)
+        .bind(query.ruleset.lazer_short_name())
+        .bind(category)
+        .bind(partition)
+        .fetch_one(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?
+        .try_get("n")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        let items = rows
+            .iter()
+            .map(map_score_row)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Page::of(items, total as u64, query.page))
+    }
+
+    async fn player_best(
+        &self,
+        user_id: UserId,
+        beatmap_id: BeatmapId,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+    ) -> Result<Option<Score>, StorageError> {
+        let row = sqlx::query(
+            "SELECT * FROM scores
+             WHERE user_id = $1 AND beatmap_id = $2 AND ruleset = $3 AND category = $4
+               AND client_kind = $5 AND competitive = TRUE
+             ORDER BY pp DESC NULLS LAST, total_score DESC, accuracy_percent DESC,
+                      submitted_at ASC, id ASC
+             LIMIT 1",
+        )
+        .bind(user_id.get())
+        .bind(beatmap_id.get() as i64)
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .fetch_optional(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        row.as_ref().map(map_score_row).transpose()
+    }
+
+    async fn player_bests(
+        &self,
+        user_id: UserId,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+        limit: u32,
+    ) -> Result<Vec<Score>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT * FROM scores
+             WHERE user_id = $1 AND ruleset = $2 AND category = $3 AND client_kind = $4
+               AND competitive = TRUE
+             ORDER BY pp DESC NULLS LAST, total_score DESC, accuracy_percent DESC,
+                      submitted_at ASC, id ASC
+             LIMIT $5",
+        )
+        .bind(user_id.get())
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .bind(i64::from(limit))
+        .fetch_all(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        rows.iter().map(map_score_row).collect()
+    }
+
+    async fn player_statistics(
+        &self,
+        user_id: UserId,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+    ) -> Result<Option<PlayerStatistics>, StorageError> {
+        let row = sqlx::query(
+            "SELECT * FROM player_statistics
+             WHERE user_id = $1 AND ruleset = $2 AND category = $3 AND partition = $4",
+        )
+        .bind(user_id.get())
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .fetch_optional(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        row.as_ref().map(map_stats_row).transpose()
+    }
+
+    async fn global_ranking(
+        &self,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+        page: PageRequest,
+    ) -> Result<Page<PlayerStatistics>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT * FROM player_statistics
+             WHERE ruleset = $1 AND category = $2 AND partition = $3 AND weighted_pp > 0
+             ORDER BY weighted_pp DESC, user_id ASC
+             LIMIT $4 OFFSET $5",
+        )
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .bind(i64::from(page.limit))
+        .bind(i64::from(page.offset))
+        .fetch_all(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        let total: i64 = sqlx::query(
+            "SELECT COUNT(*) AS n FROM player_statistics
+             WHERE ruleset = $1 AND category = $2 AND partition = $3 AND weighted_pp > 0",
+        )
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .fetch_one(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?
+        .try_get("n")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        let items = rows
+            .iter()
+            .map(map_stats_row)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Page::of(items, total as u64, page))
+    }
+}

@@ -33,4 +33,6 @@ mod query;
 
 pub use ordering::compare_scores;
 pub use page::{Page, PageError, PageRequest, MAX_PAGE_LIMIT};
-pub use query::{weighted_accuracy, weighted_pp, LeaderboardQuery, GLOBAL_BEST_LIMIT};
+pub use query::{
+    best_per_beatmap, weighted_accuracy, weighted_pp, LeaderboardQuery, GLOBAL_BEST_LIMIT,
+};

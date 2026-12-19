@@ -176,3 +176,78 @@ mod tests {
         .is_none());
     }
 }
+
+/// Reduce a player's competitive scores to their best per beatmap,
+/// ordered best first — the input to global aggregation (a beatmap
+/// contributes at most one performance to a player's totals).
+pub fn best_per_beatmap(
+    mut scores: Vec<nagoya_domain::Score>,
+    category: RankingCategory,
+) -> Vec<nagoya_domain::Score> {
+    scores.sort_by(|a, b| crate::ordering::compare_scores(a, b, category));
+    let mut seen = std::collections::HashSet::new();
+    scores
+        .into_iter()
+        .filter(|score| seen.insert(score.beatmap_id))
+        .take(GLOBAL_BEST_LIMIT)
+        .collect()
+}
+
+#[cfg(test)]
+mod best_per_beatmap_tests {
+    use super::*;
+    use nagoya_domain::{
+        AccuracySource, ClientKind, Grade, HitCounts, ModConfiguration, PerformanceAttributes,
+        Score, ScoreId, Timestamp, UserId,
+    };
+
+    fn score(id: u64, beatmap: u64, pp: f64) -> Score {
+        Score {
+            id: ScoreId(id),
+            user_id: UserId::new_trusted(3),
+            beatmap_id: BeatmapId::new_trusted(beatmap),
+            ruleset: Ruleset::Osu,
+            mods: ModConfiguration::stable_nomod(),
+            ranking_category: RankingCategory::Vanilla,
+            client_kind: ClientKind::Stable {
+                version: "b20240101".to_owned(),
+            },
+            submission_key: format!("key-{id}"),
+            counts: HitCounts::default(),
+            grade: Grade::S,
+            passed: true,
+            perfect: false,
+            client_total_score: 1000,
+            client_accuracy: None,
+            client_max_combo: 100,
+            accuracy_percent: 99.0,
+            accuracy_source: AccuracySource::ServerComputed,
+            competitive: true,
+            unranked_reason: None,
+            performance: Some(PerformanceAttributes {
+                pp,
+                algorithm_version: "rosu-pp/4.0.1".to_owned(),
+                inputs_digest: "d".to_owned(),
+            }),
+            replay: None,
+            submitted_at: Timestamp::from_unix(100),
+        }
+    }
+
+    #[test]
+    fn keeps_only_the_best_score_per_beatmap() {
+        let scores = vec![
+            score(1, 75, 100.0),
+            score(2, 75, 250.0), // better score on the same beatmap
+            score(3, 76, 150.0),
+        ];
+        let best = best_per_beatmap(scores, RankingCategory::Vanilla);
+        assert_eq!(best.len(), 2);
+        assert_eq!(
+            best[0].id,
+            ScoreId(2),
+            "best per beatmap, ordered best first"
+        );
+        assert_eq!(best[1].id, ScoreId(3));
+    }
+}

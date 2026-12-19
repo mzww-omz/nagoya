@@ -42,7 +42,19 @@ struct Inner {
     session_id_by_digest: HashMap<TokenDigest, u64>,
     session_id_by_refresh_digest: HashMap<TokenDigest, u64>,
     next_session_id: u64,
+    scores_by_id: HashMap<u64, nagoya_domain::Score>,
+    score_id_by_key: HashMap<(i32, String), u64>,
+    next_score_id: u64,
+    statistics: HashMap<StatsKey, nagoya_domain::PlayerStatistics>,
 }
+
+/// The statistics bucket key: (user, ruleset, category, partition).
+type StatsKey = (
+    i32,
+    nagoya_domain::Ruleset,
+    nagoya_domain::RankingCategory,
+    nagoya_domain::RankingPartition,
+);
 
 /// An in-memory adapter implementing both core ports.
 #[derive(Debug, Default)]
@@ -57,6 +69,7 @@ impl MemoryStorage {
             inner: Mutex::new(Inner {
                 next_user_id: FIRST_USER_ID,
                 next_session_id: 1,
+                next_score_id: 1,
                 ..Inner::default()
             }),
         }
@@ -269,5 +282,237 @@ impl SessionRepository for MemoryStorage {
             }
         }
         Ok(count)
+    }
+}
+
+#[async_trait]
+impl nagoya_core::ScoreRepository for MemoryStorage {
+    async fn record_submission(
+        &self,
+        record: &nagoya_core::ScoreRecord,
+    ) -> Result<nagoya_domain::Score, nagoya_core::StorageError> {
+        use nagoya_core::StorageError;
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (
+            record.score.user_id.get(),
+            record.score.submission_key.clone(),
+        );
+        if inner.score_id_by_key.contains_key(&key) {
+            return Err(StorageError::DuplicateSubmission);
+        }
+        let id = inner.next_score_id;
+        inner.next_score_id += 1;
+        let mut score = record.score.clone();
+        score.id = nagoya_domain::ScoreId(id);
+        inner.score_id_by_key.insert(key, id);
+        inner.scores_by_id.insert(id, score.clone());
+
+        // Apply the statistics update in the same critical section.
+        let stats = &record.stats;
+        let stats_key = (
+            stats.user_id.get(),
+            stats.ruleset,
+            stats.category,
+            stats.partition,
+        );
+        let entry =
+            inner
+                .statistics
+                .entry(stats_key)
+                .or_insert_with(|| nagoya_domain::PlayerStatistics {
+                    user_id: stats.user_id,
+                    ruleset: stats.ruleset,
+                    category: stats.category,
+                    partition: stats.partition,
+                    play_count: 0,
+                    pass_count: 0,
+                    ranked_score: 0,
+                    total_score: 0,
+                    weighted_pp: 0.0,
+                    weighted_accuracy: 0.0,
+                    global_rank: None,
+                    updated_at: nagoya_domain::Timestamp::now(),
+                });
+        entry.play_count += stats.play_count_delta;
+        entry.pass_count += stats.pass_count_delta;
+        entry.ranked_score += stats.ranked_score_delta;
+        entry.total_score += stats.total_score_delta;
+        if let Some(pp) = stats.weighted_pp {
+            entry.weighted_pp = pp;
+        }
+        if let Some(acc) = stats.weighted_accuracy {
+            entry.weighted_accuracy = acc;
+        }
+        entry.updated_at = nagoya_domain::Timestamp::now();
+        if stats.weighted_pp.is_some() {
+            // Refresh the global rank within the bucket: 1 + the number
+            // of players with a higher weighted pp.
+            let pp = entry.weighted_pp;
+            let higher = inner
+                .statistics
+                .values()
+                .filter(|other| {
+                    other.ruleset == stats.ruleset
+                        && other.category == stats.category
+                        && other.partition == stats.partition
+                        && other.user_id != stats.user_id
+                        && other.weighted_pp > pp
+                })
+                .count();
+            let entry = inner
+                .statistics
+                .get_mut(&stats_key)
+                .unwrap_or_else(|| unreachable!());
+            entry.global_rank = Some(higher as u32 + 1);
+        }
+        Ok(score)
+    }
+
+    async fn find_by_submission_key(
+        &self,
+        user_id: nagoya_domain::UserId,
+        key: &str,
+    ) -> Result<Option<nagoya_domain::Score>, nagoya_core::StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner
+            .score_id_by_key
+            .get(&(user_id.get(), key.to_owned()))
+            .and_then(|id| inner.scores_by_id.get(id))
+            .cloned())
+    }
+
+    async fn find_score(
+        &self,
+        id: nagoya_domain::ScoreId,
+    ) -> Result<Option<nagoya_domain::Score>, nagoya_core::StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner.scores_by_id.get(&id.0).cloned())
+    }
+
+    async fn leaderboard(
+        &self,
+        query: &nagoya_ranking::LeaderboardQuery,
+    ) -> Result<nagoya_ranking::Page<nagoya_domain::Score>, nagoya_core::StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matches: Vec<nagoya_domain::Score> = inner
+            .scores_by_id
+            .values()
+            .filter(|score| {
+                score.competitive
+                    && score.beatmap_id == query.beatmap_id
+                    && score.ruleset == query.ruleset
+                    && score.ranking_category == query.category
+                    && nagoya_domain::RankingPartition::of(&score.client_kind) == query.partition
+            })
+            .cloned()
+            .collect();
+        matches.sort_by(|a, b| nagoya_ranking::compare_scores(a, b, query.category));
+        let total = matches.len() as u64;
+        let items = matches
+            .into_iter()
+            .skip(query.page.offset as usize)
+            .take(query.page.limit as usize)
+            .collect();
+        Ok(nagoya_ranking::Page::of(items, total, query.page))
+    }
+
+    async fn player_best(
+        &self,
+        user_id: nagoya_domain::UserId,
+        beatmap_id: nagoya_domain::BeatmapId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Option<nagoya_domain::Score>, nagoya_core::StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matches: Vec<nagoya_domain::Score> = inner
+            .scores_by_id
+            .values()
+            .filter(|score| {
+                score.competitive
+                    && score.user_id == user_id
+                    && score.beatmap_id == beatmap_id
+                    && score.ruleset == ruleset
+                    && score.ranking_category == category
+                    && nagoya_domain::RankingPartition::of(&score.client_kind) == partition
+            })
+            .cloned()
+            .collect();
+        matches.sort_by(|a, b| nagoya_ranking::compare_scores(a, b, category));
+        Ok(matches.into_iter().next())
+    }
+
+    async fn player_bests(
+        &self,
+        user_id: nagoya_domain::UserId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        limit: u32,
+    ) -> Result<Vec<nagoya_domain::Score>, nagoya_core::StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matches: Vec<nagoya_domain::Score> = inner
+            .scores_by_id
+            .values()
+            .filter(|score| {
+                score.competitive
+                    && score.user_id == user_id
+                    && score.ruleset == ruleset
+                    && score.ranking_category == category
+                    && nagoya_domain::RankingPartition::of(&score.client_kind) == partition
+            })
+            .cloned()
+            .collect();
+        matches.sort_by(|a, b| nagoya_ranking::compare_scores(a, b, category));
+        Ok(matches.into_iter().take(limit as usize).collect())
+    }
+
+    async fn player_statistics(
+        &self,
+        user_id: nagoya_domain::UserId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Option<nagoya_domain::PlayerStatistics>, nagoya_core::StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner
+            .statistics
+            .get(&(user_id.get(), ruleset, category, partition))
+            .cloned())
+    }
+
+    async fn global_ranking(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        page: nagoya_ranking::PageRequest,
+    ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, nagoya_core::StorageError>
+    {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matches: Vec<nagoya_domain::PlayerStatistics> = inner
+            .statistics
+            .values()
+            .filter(|stats| {
+                stats.ruleset == ruleset
+                    && stats.category == category
+                    && stats.partition == partition
+                    && stats.weighted_pp > 0.0
+            })
+            .cloned()
+            .collect();
+        matches.sort_by(|a, b| {
+            b.weighted_pp
+                .partial_cmp(&a.weighted_pp)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.user_id.cmp(&b.user_id))
+        });
+        let total = matches.len() as u64;
+        let items = matches
+            .into_iter()
+            .skip(page.offset as usize)
+            .take(page.limit as usize)
+            .collect();
+        Ok(nagoya_ranking::Page::of(items, total, page))
     }
 }

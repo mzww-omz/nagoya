@@ -9,6 +9,10 @@ rust-version.workspace = true
 [dependencies]
 nagoya-domain = { path = "../nagoya-domain" }
 nagoya-auth = { path = "../nagoya-auth" }
+nagoya-ranking = { path = "../nagoya-ranking" }
+nagoya-beatmaps = { path = "../nagoya-beatmaps" }
+nagoya-scoring = { path = "../nagoya-scoring" }
+nagoya-performance = { path = "../nagoya-performance" }
 async-trait = "0.1"
 thiserror.workspace = true
 tracing = "0.1"

@@ -14,6 +14,8 @@ mod beatmap_cache;
 mod memory;
 #[cfg(feature = "postgres")]
 mod postgres;
+#[cfg(feature = "postgres")]
+mod scores;
 
 pub use memory::MemoryStorage;
 #[cfg(feature = "postgres")]

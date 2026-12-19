@@ -1380,7 +1380,11 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "nagoya-auth",
+ "nagoya-beatmaps",
  "nagoya-domain",
+ "nagoya-performance",
+ "nagoya-ranking",
+ "nagoya-scoring",
  "thiserror",
  "tokio",
  "tracing",
@@ -1459,10 +1463,14 @@ name = "nagoya-storage"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "md-5 0.11.0",
  "nagoya-auth",
  "nagoya-beatmaps",
  "nagoya-core",
  "nagoya-domain",
+ "nagoya-performance",
+ "nagoya-ranking",
+ "nagoya-scoring",
  "sqlx",
  "thiserror",
  "tokio",

@@ -304,3 +304,156 @@ async fn postgres_beatmap_cache_round_trip() {
         .unwrap()
         .is_none());
 }
+
+#[tokio::test]
+async fn postgres_score_record_and_leaderboard_round_trip() {
+    use nagoya_core::{ScoreRecord, ScoreRepository, StatsUpdate};
+    use nagoya_domain::{
+        AccuracySource, BeatmapId, ClientKind, Grade, HitCounts, ModConfiguration,
+        PerformanceAttributes, RankingCategory, RankingPartition, Ruleset, Score, ScoreId,
+        Timestamp,
+    };
+    use nagoya_ranking::{LeaderboardQuery, PageRequest};
+
+    let _guard = DB_LOCK.lock().await;
+    let storage = require_db!();
+    let storage = Arc::new(storage);
+    sqlx::query("TRUNCATE TABLE scores, player_statistics RESTART IDENTITY CASCADE")
+        .execute(storage.pool())
+        .await
+        .expect("truncate scores");
+
+    let accounts = AccountService::new(storage.clone(), AuthRateLimit::default());
+    let user = accounts
+        .register("alice", MD5_OF_PASSWORD, CredentialKind::StableMd5Hex)
+        .await
+        .unwrap();
+
+    let repo = storage.as_ref() as &dyn ScoreRepository;
+    let score = Score {
+        id: ScoreId(0),
+        user_id: user.id,
+        beatmap_id: BeatmapId::new_trusted(75),
+        ruleset: Ruleset::Osu,
+        mods: ModConfiguration::Stable {
+            legacy_bits: nagoya_domain::legacy_bits::HIDDEN,
+        },
+        ranking_category: RankingCategory::Vanilla,
+        client_kind: ClientKind::Stable {
+            version: "b20240101".to_owned(),
+        },
+        submission_key: "checksum-pg-1".to_owned(),
+        counts: HitCounts {
+            n300: 900,
+            n100: 80,
+            n50: 15,
+            n_geki: 0,
+            n_katu: 0,
+            n_miss: 5,
+        },
+        grade: Grade::S,
+        passed: true,
+        perfect: false,
+        client_total_score: 1_000_000,
+        client_accuracy: None,
+        client_max_combo: 500,
+        accuracy_percent: 92.91666666666667,
+        accuracy_source: AccuracySource::ServerComputed,
+        competitive: true,
+        unranked_reason: None,
+        performance: Some(PerformanceAttributes {
+            pp: 123.456,
+            algorithm_version: "rosu-pp/4.0.1".to_owned(),
+            inputs_digest: "abc123".to_owned(),
+        }),
+        replay: None,
+        submitted_at: Timestamp::from_unix(1_700_000_000),
+    };
+    let record = ScoreRecord {
+        score: score.clone(),
+        stats: StatsUpdate {
+            user_id: user.id,
+            ruleset: Ruleset::Osu,
+            category: RankingCategory::Vanilla,
+            partition: RankingPartition::Stable,
+            play_count_delta: 1,
+            pass_count_delta: 1,
+            ranked_score_delta: 1_000_000,
+            total_score_delta: 1_000_000,
+            weighted_pp: Some(123.7),
+            weighted_accuracy: Some(92.9),
+        },
+    };
+
+    let stored = repo.record_submission(&record).await.unwrap();
+    assert!(stored.id.0 > 0);
+
+    // Round-trip: every field survives storage.
+    let loaded = repo.find_score(stored.id).await.unwrap().unwrap();
+    assert_eq!(loaded.submission_key, "checksum-pg-1");
+    assert_eq!(loaded.counts.n300, 900);
+    assert_eq!(loaded.mods, score.mods);
+    assert_eq!(loaded.client_kind, score.client_kind);
+    assert_eq!(loaded.grade, Grade::S);
+    assert!((loaded.accuracy_percent - score.accuracy_percent).abs() < 1e-9);
+    let perf = loaded.performance.unwrap();
+    assert!((perf.pp - 123.456).abs() < 1e-9);
+    assert_eq!(perf.algorithm_version, "rosu-pp/4.0.1");
+
+    // Idempotency: the unique (user, submission key) index rejects
+    // duplicates at the database level.
+    let dup = repo.record_submission(&record).await;
+    assert!(matches!(
+        dup,
+        Err(nagoya_core::StorageError::DuplicateSubmission)
+    ));
+    let found = repo
+        .find_by_submission_key(user.id, "checksum-pg-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.id, stored.id);
+
+    // Statistics applied in the same transaction.
+    let stats = repo
+        .player_statistics(
+            user.id,
+            Ruleset::Osu,
+            RankingCategory::Vanilla,
+            RankingPartition::Stable,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stats.play_count, 1);
+    assert_eq!(stats.ranked_score, 1_000_000);
+    assert!((stats.weighted_pp - 123.7).abs() < 1e-9);
+    assert_eq!(stats.global_rank, Some(1));
+
+    // Leaderboard query returns the competitive score.
+    let page = repo
+        .leaderboard(&LeaderboardQuery {
+            beatmap_id: BeatmapId::new_trusted(75),
+            ruleset: Ruleset::Osu,
+            category: RankingCategory::Vanilla,
+            partition: RankingPartition::Stable,
+            page: PageRequest::first(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].id, stored.id);
+
+    // Global ranking includes the player.
+    let global = repo
+        .global_ranking(
+            Ruleset::Osu,
+            RankingCategory::Vanilla,
+            RankingPartition::Stable,
+            PageRequest::first(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(global.total, 1);
+    assert_eq!(global.items[0].user_id, user.id);
+}

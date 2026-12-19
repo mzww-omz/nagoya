@@ -16,11 +16,18 @@
 
 mod accounts;
 mod presence;
+mod ranking;
+mod scores;
 mod sessions;
 
 pub mod ports;
 
 pub use accounts::{AccountService, AuthError, AuthRateLimit, RegisterError};
-pub use ports::{NewSession, NewUser, SessionRepository, StorageError, StoredUser, UserRepository};
+pub use ports::{
+    NewSession, NewUser, ScoreRecord, ScoreRepository, SessionRepository, StatsUpdate,
+    StorageError, StoredUser, UserRepository,
+};
 pub use presence::{PresenceEvent, PresenceService, StatusCommand, MAXQUEUED_EVENTS};
+pub use ranking::{LeaderboardEntry, RankingError, RankingService};
+pub use scores::{ScoreService, SubmitError, SubmitOutcome};
 pub use sessions::{SessionError, SessionService};
