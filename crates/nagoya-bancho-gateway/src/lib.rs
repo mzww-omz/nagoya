@@ -21,18 +21,23 @@
 mod handler;
 mod login;
 mod translate;
+mod web;
 
 pub use handler::{BanchoGatewayConfig, BanchoGatewayState};
 pub use login::{LoginBody, LoginBodyError, OsuClientVersion, OsuStream};
 
 use std::sync::Arc;
 
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::Router;
 
-/// Build the gateway router (`POST /`).
+/// Build the gateway router (`POST /` plus the osu!stable web endpoints
+/// the actual client requests on startup; see `web` module docs).
 pub fn router(state: Arc<BanchoGatewayState>) -> Router {
     Router::new()
         .route("/", post(handler::handle_bancho_request))
+        .route("/menu-content.json", get(web::menu_content))
+        .route("/web/osu-getseasonal.php", get(web::seasonal_backgrounds))
+        .route("/web/osu-title-image.php", get(web::title_image))
         .with_state(state)
 }
