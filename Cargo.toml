@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/nagoya-bancho-protocol",
+    "crates/nagoya-domain",
 ]
 exclude = ["fuzz"]
 

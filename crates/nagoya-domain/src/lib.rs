@@ -1,0 +1,36 @@
+//! # nagoya-domain
+//!
+//! The transport-independent domain model of the Nagoya server.
+//!
+//! Rules (ADR-0001): this crate depends only on `std`. It knows nothing
+//! about Bancho packets, HTTP, databases or async runtimes. Client-specific
+//! wire representations are converted at the gateway boundaries; original
+//! client representations (e.g. legacy mod bitmasks vs lazer mod acronyms)
+//! are preserved in [`ModConfiguration`] rather than reduced to a single
+//! legacy bitmask.
+
+mod beatmap;
+mod channel;
+mod client;
+mod ids;
+mod mods;
+mod multiplayer;
+mod ranking;
+mod ruleset;
+mod score;
+mod session;
+mod time;
+mod user;
+
+pub use beatmap::{BeatmapIdentity, BeatmapStatus};
+pub use channel::{Channel, PrivateConversation};
+pub use client::{ClientKind, CredentialKind};
+pub use ids::{BeatmapId, BeatmapsetId, RoomId, ScoreId, SessionId, UserId, Username, UsernameError};
+pub use mods::ModConfiguration;
+pub use multiplayer::{MultiplayerRoom, RoomState};
+pub use ranking::RankingCategory;
+pub use ruleset::{GameMode, Ruleset};
+pub use score::{PerformanceAttributes, ReplayFormat, ReplayReference, Score};
+pub use session::{PlayerSession, SessionState};
+pub use time::Timestamp;
+pub use user::{ClientPrivileges, Presence, User, UserAction, UserStats};
