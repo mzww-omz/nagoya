@@ -28,6 +28,7 @@ mod chat;
 mod clients;
 mod me;
 mod misc;
+mod notifications_ws;
 mod oauth;
 pub mod scores;
 
@@ -73,6 +74,14 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // NotificationsController.
         .route("/api/v2/notifications", get(misc::notifications))
         .route("/api/v2/chat/ack", post(misc::chat_ack))
+        // The realtime socket the actual client connects to the URL
+        // advertised as notification_endpoint (observed 2026-12-19).
+        // Contract per ppy/osu @ 88a1332
+        // WebSocketNotificationsClientConnector/WebSocketChatClient.
+        .route(
+            "/api/v2/notifications/ws",
+            get(notifications_ws::ws_handler),
+        )
         .route(
             "/api/v2/beatmaps/{beatmap_id}/solo/scores",
             post(scores::create_token_endpoint),

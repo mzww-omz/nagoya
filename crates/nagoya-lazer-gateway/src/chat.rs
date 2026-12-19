@@ -133,32 +133,32 @@ fn social_error_response(err: &SocialError) -> Response {
 /// A chat message JSON shape (ppy/osu `Message` /
 /// osu-web `MessageTransformer` field names).
 #[derive(Debug, Serialize)]
-struct MessageJson {
-    message_id: u64,
-    channel_id: u64,
-    sender_id: i32,
-    content: String,
-    is_action: bool,
-    timestamp: String,
+pub(crate) struct MessageJson {
+    pub(crate) message_id: u64,
+    pub(crate) channel_id: u64,
+    pub(crate) sender_id: i32,
+    pub(crate) content: String,
+    pub(crate) is_action: bool,
+    pub(crate) timestamp: String,
     /// "plain" for normal messages, "action" for /me actions
     /// (osu-web `MessageTransformer`).
     #[serde(rename = "type")]
-    kind: &'static str,
+    pub(crate) kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    uuid: Option<String>,
-    sender: SenderJson,
+    pub(crate) uuid: Option<String>,
+    pub(crate) sender: SenderJson,
 }
 
 #[derive(Debug, Serialize)]
-struct SenderJson {
-    id: i32,
-    username: String,
+pub(crate) struct SenderJson {
+    pub(crate) id: i32,
+    pub(crate) username: String,
 }
 
 /// A channel JSON shape (ppy/osu `Channel` / osu-web
 /// `ChannelTransformer` field names; subset Nagoya honors).
 #[derive(Debug, Serialize)]
-struct ChannelJson {
+pub(crate) struct ChannelJson {
     channel_id: u64,
     name: String,
     description: String,
@@ -183,7 +183,7 @@ struct RelationJson {
     mutual: bool,
 }
 
-async fn message_json(
+pub(crate) async fn message_json(
     state: &LazerGatewayState,
     message: &ChatMessage,
     moderated_channel: bool,
@@ -216,7 +216,7 @@ async fn message_json(
     }
 }
 
-async fn channel_json(
+pub(crate) async fn channel_json(
     state: &LazerGatewayState,
     social: &SocialService,
     channel: &nagoya_social::SocialChannel,

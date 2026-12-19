@@ -1,0 +1,322 @@
+//! Integration tests for the lazer notifications WebSocket
+//! (`GET /api/v2/notifications/ws`).
+//!
+//! Contract evidence: ppy/osu @ `88a1332`
+//! `WebSocketNotificationsClientConnector` / `WebSocketNotificationsClient`
+//! / `WebSocketChatClient` / `NewChatMessageData`; observed against the
+//! actual lazer client 2026-12-19 (docs/verification/actual-client-report.md).
+//! These tests use a synthetic WebSocket client; actual-client
+//! verification status is tracked in the report.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use nagoya_core::{AccountService, AuthRateLimit, PresenceService, SessionService};
+use nagoya_domain::{CredentialKind, User};
+use nagoya_lazer_gateway::{router, LazerGatewayState};
+use nagoya_social::{ChannelKind, MessageRouter, SocialConfig, SocialService};
+use nagoya_storage::MemoryStorage;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::Message;
+
+struct TestServer {
+    addr: std::net::SocketAddr,
+    state: Arc<LazerGatewayState>,
+    shutdown: tokio::sync::oneshot::Sender<()>,
+}
+
+impl TestServer {
+    async fn start() -> Self {
+        let storage = Arc::new(MemoryStorage::new());
+        let accounts = Arc::new(AccountService::new(
+            storage.clone(),
+            AuthRateLimit {
+                capacity: 100,
+                refill_per_sec: 10.0,
+            },
+        ));
+        let sessions = Arc::new(SessionService::new(
+            storage.clone(),
+            Duration::from_secs(3600),
+        ));
+        let presence = Arc::new(PresenceService::new());
+        let social = Arc::new(SocialService::new(
+            storage.clone(),
+            storage.clone(),
+            Arc::new(MessageRouter::new()),
+            SocialConfig::default(),
+        ));
+        social
+            .create_channel(
+                "#osu",
+                "The default channel.",
+                ChannelKind::Public,
+                false,
+                true,
+            )
+            .await
+            .unwrap();
+        let state = Arc::new(
+            LazerGatewayState::new(accounts, sessions, presence, Duration::from_secs(3600))
+                .with_social(social)
+                .with_notifications_ws_url("ws://test/api/v2/notifications/ws".to_owned()),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let app = router(state.clone());
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
+                let _ = rx.await;
+            })
+            .await
+            .unwrap();
+        });
+        Self {
+            addr,
+            state,
+            shutdown: tx,
+        }
+    }
+
+    async fn register(&self, username: &str, password: &str) -> User {
+        self.state
+            .accounts
+            .register(username, password, CredentialKind::RawPassword)
+            .await
+            .unwrap()
+    }
+
+    /// Raw HTTP request; returns (status, body).
+    async fn http(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: &str,
+    ) -> (u16, String) {
+        let mut stream = TcpStream::connect(self.addr).await.unwrap();
+        let auth = token
+            .map(|t| format!("Authorization: Bearer {t}\r\n"))
+            .unwrap_or_default();
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{auth}Content-Length: {}\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n{body}",
+            body.len(),
+            addr = self.addr,
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        let mut parts = text.splitn(2, "\r\n\r\n");
+        let head = parts.next().unwrap_or("");
+        let status = head
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        (status, parts.next().unwrap_or("").to_owned())
+    }
+
+    /// Password-grant login; returns the access token.
+    async fn login(&self, username: &str, password: &str) -> String {
+        let body = format!(
+            "grant_type=password&client_id=5&client_secret=nagoya&scope=*&username={username}&password={password}"
+        );
+        let (status, text) = self.http("POST", "/oauth/token", None, &body).await;
+        assert_eq!(status, 200, "login failed: {text}");
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()["access_token"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// The public channel's ID, listed the way the client lists them.
+    async fn public_channel_id(&self, token: &str) -> u64 {
+        let (status, text) = self
+            .http("GET", "/api/v2/chat/channels", Some(token), "")
+            .await;
+        assert_eq!(status, 200, "channel listing failed: {text}");
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()[0]["channel_id"]
+            .as_u64()
+            .unwrap()
+    }
+
+    async fn join(&self, token: &str, channel_id: u64, user: &User) {
+        let (status, text) = self
+            .http(
+                "PUT",
+                &format!("/api/v2/chat/channels/{channel_id}/users/{}", user.id.get()),
+                Some(token),
+                "",
+            )
+            .await;
+        assert!(
+            status == 200 || status == 204,
+            "join failed: {status} {text}"
+        );
+    }
+
+    async fn post_message(&self, token: &str, channel_id: u64, content: &str) {
+        let (status, text) = self
+            .http(
+                "POST",
+                &format!("/api/v2/chat/channels/{channel_id}/messages"),
+                Some(token),
+                &format!("message={}", content.replace(' ', "+")),
+            )
+            .await;
+        assert_eq!(status, 200, "post failed: {text}");
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let shutdown = std::mem::replace(&mut self.shutdown, tx);
+        let _ = shutdown.send(());
+        drop(rx);
+    }
+}
+
+type WsStream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+
+/// Connect the notifications socket with a bearer token, mirroring
+/// `WebSocketNotificationsClientConnector` (Authorization header on
+/// the upgrade request).
+async fn connect_ws(
+    addr: std::net::SocketAddr,
+    token: Option<&str>,
+) -> Result<WsStream, tokio_tungstenite::tungstenite::Error> {
+    let url = format!("ws://{addr}/api/v2/notifications/ws");
+    let mut request = url.into_client_request().unwrap();
+    if let Some(token) = token {
+        request
+            .headers_mut()
+            .insert("Authorization", format!("Bearer {token}").parse().unwrap());
+    }
+    let (socket, _) = tokio_tungstenite::connect_async(request).await?;
+    Ok(socket)
+}
+
+async fn next_text(socket: &mut WsStream) -> String {
+    loop {
+        match socket.next().await {
+            Some(Ok(Message::Text(text))) => return text.to_string(),
+            Some(Ok(_)) => continue,
+            other => panic!("unexpected frame: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn socket_rejects_unauthenticated_upgrades() {
+    let server = TestServer::start().await;
+    let result = connect_ws(server.addr, None).await;
+    match result {
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+            assert_eq!(response.status(), 401);
+        }
+        other => panic!("expected HTTP 401 rejection, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn chat_start_receives_realtime_messages_with_sender_users() {
+    let server = TestServer::start().await;
+    let alice = server.register("alice", "hunter2").await;
+    let bob = server.register("bob", "hunter2").await;
+    let alice_token = server.login("alice", "hunter2").await;
+    let bob_token = server.login("bob", "hunter2").await;
+
+    let channel_id = server.public_channel_id(&alice_token).await;
+    server.join(&alice_token, channel_id, &alice).await;
+    server.join(&bob_token, channel_id, &bob).await;
+
+    // Alice connects the socket and starts chat (StartChatRequest).
+    let mut socket = connect_ws(server.addr, Some(&alice_token))
+        .await
+        .expect("ws connect");
+    socket
+        .send(Message::Text(
+            serde_json::json!({ "event": "chat.start" })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+
+    // Bob posts a channel message over REST (PostMessageRequest).
+    server
+        .post_message(&bob_token, channel_id, "hello from bob")
+        .await;
+
+    // Alice receives chat.message.new with the message and a users
+    // array resolving the sender (NewChatMessageData contract).
+    let frame = tokio::time::timeout(Duration::from_secs(5), next_text(&mut socket))
+        .await
+        .expect("timed out waiting for chat.message.new");
+
+    let payload: serde_json::Value = serde_json::from_str(&frame).unwrap();
+    assert_eq!(payload["event"].as_str(), Some("chat.message.new"));
+    let messages = payload["data"]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["content"].as_str(), Some("hello from bob"));
+    assert_eq!(messages[0]["channel_id"].as_u64(), Some(channel_id));
+    assert_eq!(messages[0]["sender_id"].as_i64(), Some(bob.id.get() as i64));
+    let users = payload["data"]["users"].as_array().unwrap();
+    assert!(
+        users.iter().any(|u| u["username"].as_str() == Some("bob")),
+        "sender must appear in users: {users:?}"
+    );
+}
+
+#[tokio::test]
+async fn messages_are_not_pushed_before_chat_start() {
+    let server = TestServer::start().await;
+    let alice = server.register("alice", "hunter2").await;
+    let bob = server.register("bob", "hunter2").await;
+    let alice_token = server.login("alice", "hunter2").await;
+    let bob_token = server.login("bob", "hunter2").await;
+
+    let channel_id = server.public_channel_id(&alice_token).await;
+    server.join(&alice_token, channel_id, &alice).await;
+    server.join(&bob_token, channel_id, &bob).await;
+
+    // Alice connects but never sends chat.start.
+    let mut socket = connect_ws(server.addr, Some(&alice_token))
+        .await
+        .expect("ws connect");
+
+    server
+        .post_message(&bob_token, channel_id, "early message")
+        .await;
+
+    // No frame within 500 ms.
+    let early = tokio::time::timeout(Duration::from_millis(500), socket.next()).await;
+    assert!(early.is_err(), "no frame expected before chat.start");
+
+    // After chat.start the queued event is delivered.
+    socket
+        .send(Message::Text(
+            serde_json::json!({ "event": "chat.start" })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let frame = tokio::time::timeout(Duration::from_secs(5), next_text(&mut socket))
+        .await
+        .expect("queued event should flush after chat.start");
+    let payload: serde_json::Value = serde_json::from_str(&frame).unwrap();
+    assert_eq!(payload["event"].as_str(), Some("chat.message.new"));
+}

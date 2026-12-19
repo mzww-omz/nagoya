@@ -45,11 +45,19 @@ HOP_BY_HOP = {
 
 class ProxyHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Unbuffered reads: the WebSocket tunnel takes over the raw socket
+    # after the upgrade handshake, and a buffered rfile could have
+    # read ahead into early frame bytes.
+    rbufsize = 0
 
     def _proxy(self):
         host = self.headers.get("Host", "").split(":")[0].lower()
         if not any(host == s or host.endswith("." + s) for s in ROUTE_SUFFIXES):
             self._respond(404, b"lab proxy: unknown host\n")
+            return
+
+        if self.headers.get("Upgrade", "").lower() == "websocket":
+            self._tunnel_websocket(host)
             return
 
         length = int(self.headers.get("Content-Length", 0) or 0)
@@ -93,6 +101,103 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
             self._respond(502, f"lab proxy: upstream error: {exc}\n".encode())
         finally:
             conn.close()
+
+    def _tunnel_websocket(self, host):
+        """Tunnel a WebSocket upgrade to the upstream and pipe bytes.
+
+        Lab tooling only: terminates TLS, forwards the upgrade request
+        verbatim (headers included, so the upstream still sees the
+        client's Authorization header), relays the 101 response, then
+        pipes the raw stream in both directions. Certificate
+        verification on the client side is unaffected.
+        """
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        body = self.rfile.read(length) if length else b""
+
+        try:
+            upstream = socket.create_connection((UPSTREAM_HOST, UPSTREAM_PORT), timeout=30)
+        except OSError as exc:
+            self._respond(502, f"lab proxy: upstream error: {exc}\n".encode())
+            return
+
+        try:
+            head = f"{self.command} {self.path} HTTP/1.1\r\n".encode("latin-1")
+            for k, v in self.headers.items():
+                if k.lower() == "host":
+                    v = f"{UPSTREAM_HOST}:{UPSTREAM_PORT}"
+                head += f"{k}: {v}\r\n".encode("latin-1")
+            head += f"X-Lab-Original-Host: {host}\r\n\r\n".encode("latin-1")
+            upstream.sendall(head + body)
+
+            # Read the upstream response head without consuming any
+            # early frame bytes.
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = upstream.recv(4096)
+                if not chunk:
+                    raise ConnectionError("upstream closed during upgrade")
+                buf += chunk
+                if len(buf) > 65536:
+                    raise ConnectionError("upstream response head too large")
+            head_bytes, _, rest = buf.partition(b"\r\n\r\n")
+            status = int(head_bytes.split(b"\r\n", 1)[0].split(b" ")[1])
+
+            if status != 101:
+                # Plain HTTP response (e.g. 401): relay it and close.
+                content_length = 0
+                for line in head_bytes.split(b"\r\n")[1:]:
+                    if line.lower().startswith(b"content-length:"):
+                        content_length = int(line.split(b":")[1].strip())
+                while len(rest) < content_length:
+                    chunk = upstream.recv(4096)
+                    if not chunk:
+                        break
+                    rest += chunk
+                self.connection.sendall(head_bytes + b"\r\n\r\n" + rest)
+                self.close_connection = True
+                return
+
+            sys.stderr.write(
+                "[proxy %s] websocket tunnel open %s\n"
+                % (time.strftime("%H:%M:%S", time.gmtime()), self.path)
+            )
+            sys.stderr.flush()
+            self.connection.sendall(head_bytes + b"\r\n\r\n" + rest)
+            self.close_connection = True
+            self.connection.settimeout(None)
+            upstream.settimeout(None)
+
+            def pump(src, dst):
+                try:
+                    while True:
+                        data = src.recv(65536)
+                        if not data:
+                            break
+                        dst.sendall(data)
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        dst.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
+
+            thread = threading.Thread(
+                target=pump, args=(self.connection, upstream), daemon=True
+            )
+            thread.start()
+            pump(upstream, self.connection)
+            thread.join(timeout=5)
+            sys.stderr.write(
+                "[proxy %s] websocket tunnel closed %s\n"
+                % (time.strftime("%H:%M:%S", time.gmtime()), self.path)
+            )
+            sys.stderr.flush()
+        except Exception as exc:
+            sys.stderr.write("[proxy] websocket tunnel error: %s\n" % exc)
+            sys.stderr.flush()
+        finally:
+            upstream.close()
 
     def _respond(self, status, body):
         self.send_response(status)
