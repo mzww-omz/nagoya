@@ -1,0 +1,736 @@
+//! Operator-configured local beatmap content provider (v0.4.0).
+//!
+//! Serves beatmapsets from a directory the operator populates with
+//! **their own authorized content** (original maps, appropriately
+//! licensed maps, or maps they have permission to redistribute to
+//! their users). The Nagoya project ships no beatmap content; this
+//! provider only reads what the operator places in the configured
+//! directory (`NAGOYA_BEATMAPS_DIR`).
+//!
+//! Directory layout:
+//!
+//! ```text
+//! <root>/
+//!   <set_id>/            directory name = the beatmapset ID
+//!     set.json           operator-declared set metadata (see below)
+//!     <diff_id>.osu      difficulty files; the file stem is the
+//!                        beatmap (difficulty) ID
+//!     audio.ogg          any other file is packaged into the .osz
+//!     ...
+//! ```
+//!
+//! `set.json` declares the metadata Nagoya cannot derive from the
+//! files themselves (the MD5 checksums ARE derived — computed from
+//! the actual .osu bytes at load time, so the checksums the API
+//! reports always match the served content):
+//!
+//! ```json
+//! {
+//!   "title": "...", "artist": "...", "creator": "...",
+//!   "creator_user_id": 4, "status": "ranked", "bpm": 180.0,
+//!   "source": "...", "tags": ["..."], "has_video": false,
+//!   "has_storyboard": false,
+//!   "beatmaps": [
+//!     { "id": 900101, "file": "900101.osu", "version": "Normal",
+//!       "ruleset": "osu", "difficulty_rating": 2.1 }
+//!   ]
+//! }
+//! ```
+//!
+//! The provider implements all three ports — [`BeatmapProvider`]
+//! (score-validation lookups), [`BeatmapFileProvider`] (.osu content
+//! for performance calculation) and [`BeatmapSetProvider`] (search,
+//! details, .osz download) — from one consistent scan, so the
+//! checksum a client verified at download time is the checksum the
+//! score pipeline validates at submission time.
+//!
+//! Content is loaded once at startup; operators restart the server
+//! after changing the directory. Misconfiguration (duplicate IDs,
+//! missing files, invalid JSON) fails startup with a clear error
+//! rather than serving inconsistent metadata.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use async_trait::async_trait;
+use md5::{Digest, Md5};
+
+/// Lowercase hex encoding of an MD5 digest (md-5 0.11's output type
+/// does not implement LowerHex).
+fn hex_digest(bytes: &[u8]) -> String {
+    Md5::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+use nagoya_domain::{
+    BeatmapId, BeatmapMetadata, BeatmapSetMetadata, BeatmapStatus, BeatmapsetId, Ruleset, UserId,
+};
+use serde::Deserialize;
+use thiserror::Error;
+
+use crate::provider::{
+    BeatmapFileProvider, BeatmapLookupError, BeatmapProvider, BeatmapSearchQuery,
+    BeatmapSearchResult, BeatmapSetProvider,
+};
+
+/// Maximum total bytes of a single assembled .osz archive.
+pub const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Maximum number of sets loaded from one directory.
+pub const MAX_SETS: usize = 4096;
+
+/// Local provider configuration/loading failures.
+#[derive(Debug, Error)]
+pub enum LocalProviderError {
+    #[error("beatmaps directory {0} does not exist or is not readable")]
+    MissingRoot(PathBuf),
+    #[error("invalid set directory name '{0}' (expected an integer beatmapset ID)")]
+    InvalidSetDir(String),
+    #[error("set {0}: {1}")]
+    InvalidSet(u64, String),
+    #[error("duplicate beatmap ID {0} across sets")]
+    DuplicateBeatmapId(u64),
+    #[error("duplicate beatmapset ID {0}")]
+    DuplicateSetId(u64),
+    #[error("too many sets (bound is {MAX_SETS})")]
+    TooManySets,
+    #[error("set {0} archive exceeds the {MAX_ARCHIVE_BYTES}-byte bound")]
+    ArchiveTooLarge(u64),
+}
+
+/// The operator-declared `set.json` shape.
+#[derive(Debug, Deserialize)]
+struct SetFile {
+    title: String,
+    artist: String,
+    creator: String,
+    creator_user_id: Option<i32>,
+    #[serde(default = "default_status")]
+    status: String,
+    #[serde(default)]
+    bpm: f64,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    has_video: bool,
+    #[serde(default)]
+    has_storyboard: bool,
+    #[serde(default)]
+    beatmaps: Vec<DiffFile>,
+}
+
+fn default_status() -> String {
+    "pending".to_owned()
+}
+
+#[derive(Debug, Deserialize)]
+struct DiffFile {
+    id: u64,
+    file: String,
+    version: String,
+    #[serde(default = "default_ruleset")]
+    ruleset: String,
+    #[serde(default)]
+    difficulty_rating: f64,
+}
+
+fn default_ruleset() -> String {
+    "osu".to_owned()
+}
+
+#[derive(Debug)]
+struct SetEntry {
+    metadata: BeatmapSetMetadata,
+    /// Files packaged into the .osz (relative names + absolute paths),
+    /// excluding `set.json`.
+    archive_files: Vec<(String, PathBuf)>,
+    /// The .osu file path per difficulty, for the file provider.
+    osu_files: HashMap<BeatmapId, PathBuf>,
+}
+
+/// The local directory provider.
+#[derive(Debug)]
+pub struct LocalDirectoryProvider {
+    sets: HashMap<BeatmapsetId, SetEntry>,
+    by_beatmap_id: HashMap<BeatmapId, BeatmapsetId>,
+    by_md5: HashMap<String, BeatmapId>,
+    /// Sets in deterministic (ID-ascending) order for search.
+    order: Vec<BeatmapsetId>,
+}
+
+impl LocalDirectoryProvider {
+    /// Load and validate a content directory. Failures are fatal and
+    /// descriptive (operator misconfiguration must not silently
+    /// serve inconsistent metadata).
+    pub fn load(root: &Path) -> Result<Self, LocalProviderError> {
+        if !root.is_dir() {
+            return Err(LocalProviderError::MissingRoot(root.to_path_buf()));
+        }
+        let mut sets: HashMap<BeatmapsetId, SetEntry> = HashMap::new();
+        let mut by_beatmap_id: HashMap<BeatmapId, BeatmapsetId> = HashMap::new();
+        let mut by_md5: HashMap<String, BeatmapId> = HashMap::new();
+        let mut order: Vec<BeatmapsetId> = Vec::new();
+
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(root)
+            .map_err(|_| LocalProviderError::MissingRoot(root.to_path_buf()))?
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| path.is_dir())
+            .collect();
+        entries.sort();
+
+        for dir in entries {
+            if sets.len() >= MAX_SETS {
+                return Err(LocalProviderError::TooManySets);
+            }
+            let Some(name) = dir.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let set_id_raw: u64 = name
+                .parse()
+                .map_err(|_| LocalProviderError::InvalidSetDir(name.to_owned()))?;
+            let Some(set_id) = BeatmapsetId::new(set_id_raw) else {
+                return Err(LocalProviderError::InvalidSetDir(name.to_owned()));
+            };
+            if sets.contains_key(&set_id) {
+                return Err(LocalProviderError::DuplicateSetId(set_id_raw));
+            }
+            let entry = load_set(&dir, set_id)?;
+            for beatmap in &entry.metadata.beatmaps {
+                if by_beatmap_id.contains_key(&beatmap.beatmap_id) {
+                    return Err(LocalProviderError::DuplicateBeatmapId(
+                        beatmap.beatmap_id.get(),
+                    ));
+                }
+                by_beatmap_id.insert(beatmap.beatmap_id, set_id);
+                by_md5.insert(beatmap.md5.clone(), beatmap.beatmap_id);
+            }
+            order.push(set_id);
+            sets.insert(set_id, entry);
+        }
+        order.sort_by_key(|id| id.get());
+
+        Ok(Self {
+            sets,
+            by_beatmap_id,
+            by_md5,
+            order,
+        })
+    }
+
+    fn set_entry(&self, id: BeatmapsetId) -> Result<&SetEntry, BeatmapLookupError> {
+        self.sets.get(&id).ok_or(BeatmapLookupError::Unknown)
+    }
+
+    fn metadata_for(&self, beatmap_id: BeatmapId) -> Result<BeatmapMetadata, BeatmapLookupError> {
+        let set_id = self
+            .by_beatmap_id
+            .get(&beatmap_id)
+            .ok_or(BeatmapLookupError::Unknown)?;
+        let entry = self.set_entry(*set_id)?;
+        entry
+            .metadata
+            .beatmaps
+            .iter()
+            .find(|b| b.beatmap_id == beatmap_id)
+            .cloned()
+            .ok_or(BeatmapLookupError::Unknown)
+    }
+}
+
+fn load_set(dir: &Path, set_id: BeatmapsetId) -> Result<SetEntry, LocalProviderError> {
+    let set_id_raw = set_id.get();
+    let json_path = dir.join("set.json");
+    let json_bytes = std::fs::read(&json_path)
+        .map_err(|e| LocalProviderError::InvalidSet(set_id_raw, format!("set.json: {e}")))?;
+    if json_bytes.len() > 1024 * 1024 {
+        return Err(LocalProviderError::InvalidSet(
+            set_id_raw,
+            "set.json exceeds 1 MiB".to_owned(),
+        ));
+    }
+    let file: SetFile = serde_json::from_slice(&json_bytes)
+        .map_err(|e| LocalProviderError::InvalidSet(set_id_raw, format!("set.json: {e}")))?;
+
+    let status = parse_status(&file.status).ok_or_else(|| {
+        LocalProviderError::InvalidSet(set_id_raw, format!("unknown status '{}'", file.status))
+    })?;
+
+    let mut beatmaps = Vec::with_capacity(file.beatmaps.len());
+    let mut osu_files = HashMap::new();
+    let mut archive_files: Vec<(String, PathBuf)> = Vec::new();
+    let mut archive_bytes: usize = 0;
+
+    // Package every file except set.json into the archive.
+    let mut file_entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| LocalProviderError::InvalidSet(set_id_raw, e.to_string()))?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| path.is_file())
+        .collect();
+    file_entries.sort();
+    for path in file_entries {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name == "set.json" {
+            continue;
+        }
+        let size = std::fs::metadata(&path)
+            .map(|m| m.len() as usize)
+            .unwrap_or(0);
+        archive_bytes += size;
+        if archive_bytes > MAX_ARCHIVE_BYTES {
+            return Err(LocalProviderError::ArchiveTooLarge(set_id_raw));
+        }
+        archive_files.push((name.to_owned(), path));
+    }
+
+    for diff in &file.beatmaps {
+        let Some(beatmap_id) = BeatmapId::new(diff.id) else {
+            return Err(LocalProviderError::InvalidSet(
+                set_id_raw,
+                format!("invalid beatmap id {}", diff.id),
+            ));
+        };
+        let ruleset = parse_ruleset(&diff.ruleset).ok_or_else(|| {
+            LocalProviderError::InvalidSet(
+                set_id_raw,
+                format!("unknown ruleset '{}'", diff.ruleset),
+            )
+        })?;
+        // The declared file name must be a plain file inside the set
+        // directory (no path traversal).
+        let file_name = Path::new(&diff.file)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|name| *name == diff.file)
+            .ok_or_else(|| {
+                LocalProviderError::InvalidSet(
+                    set_id_raw,
+                    format!("invalid difficulty file name '{}'", diff.file),
+                )
+            })?;
+        let path = dir.join(file_name);
+        let bytes = std::fs::read(&path)
+            .map_err(|e| LocalProviderError::InvalidSet(set_id_raw, format!("{file_name}: {e}")))?;
+        let md5 = hex_digest(&bytes);
+        osu_files.insert(beatmap_id, path);
+        beatmaps.push(BeatmapMetadata {
+            beatmap_id,
+            beatmapset_id: set_id,
+            md5,
+            status,
+            ruleset,
+            mapper: file.creator.clone(),
+            title: file.title.clone(),
+            artist: file.artist.clone(),
+            version: diff.version.clone(),
+            difficulty_rating: diff.difficulty_rating,
+            last_updated: None,
+            ranked_date: None,
+        });
+    }
+
+    if beatmaps.is_empty() {
+        return Err(LocalProviderError::InvalidSet(
+            set_id_raw,
+            "set declares no difficulties".to_owned(),
+        ));
+    }
+
+    let metadata = BeatmapSetMetadata {
+        beatmapset_id: set_id,
+        title: file.title,
+        artist: file.artist,
+        creator: file.creator,
+        creator_user_id: file.creator_user_id.and_then(UserId::new),
+        status,
+        bpm: file.bpm,
+        source: file.source,
+        tags: file.tags,
+        has_video: file.has_video,
+        has_storyboard: file.has_storyboard,
+        beatmaps,
+        last_updated: None,
+        ranked_date: None,
+        submitted_date: None,
+    };
+
+    Ok(SetEntry {
+        metadata,
+        archive_files,
+        osu_files,
+    })
+}
+
+fn parse_status(status: &str) -> Option<BeatmapStatus> {
+    match status.to_ascii_lowercase().as_str() {
+        "graveyard" => Some(BeatmapStatus::Graveyard),
+        "wip" => Some(BeatmapStatus::Wip),
+        "pending" => Some(BeatmapStatus::Pending),
+        "ranked" => Some(BeatmapStatus::Ranked),
+        "approved" => Some(BeatmapStatus::Approved),
+        "qualified" => Some(BeatmapStatus::Qualified),
+        "loved" => Some(BeatmapStatus::Loved),
+        _ => None,
+    }
+}
+
+fn parse_ruleset(ruleset: &str) -> Option<Ruleset> {
+    match ruleset.to_ascii_lowercase().as_str() {
+        "osu" => Some(Ruleset::Osu),
+        "taiko" => Some(Ruleset::Taiko),
+        "fruits" | "catch" => Some(Ruleset::Catch),
+        "mania" => Some(Ruleset::Mania),
+        _ => None,
+    }
+}
+
+#[async_trait]
+impl BeatmapProvider for LocalDirectoryProvider {
+    async fn beatmap_by_id(&self, id: BeatmapId) -> Result<BeatmapMetadata, BeatmapLookupError> {
+        self.metadata_for(id)
+    }
+
+    async fn beatmap_by_md5(&self, md5: &str) -> Result<BeatmapMetadata, BeatmapLookupError> {
+        let id = self
+            .by_md5
+            .get(&md5.to_ascii_lowercase())
+            .ok_or(BeatmapLookupError::Unknown)?;
+        self.metadata_for(*id)
+    }
+}
+
+#[async_trait]
+impl BeatmapFileProvider for LocalDirectoryProvider {
+    async fn file_for(&self, beatmap: &BeatmapMetadata) -> Result<Vec<u8>, BeatmapLookupError> {
+        let set_id = self
+            .by_beatmap_id
+            .get(&beatmap.beatmap_id)
+            .ok_or(BeatmapLookupError::Unknown)?;
+        let entry = self.set_entry(*set_id)?;
+        let path = entry
+            .osu_files
+            .get(&beatmap.beatmap_id)
+            .ok_or(BeatmapLookupError::Unknown)?;
+        std::fs::read(path).map_err(|e| BeatmapLookupError::Unavailable(e.to_string()))
+    }
+}
+
+#[async_trait]
+impl BeatmapSetProvider for LocalDirectoryProvider {
+    async fn search(
+        &self,
+        query: &BeatmapSearchQuery,
+    ) -> Result<BeatmapSearchResult, BeatmapLookupError> {
+        let needle = query.query.to_ascii_lowercase();
+        let limit = query.limit.clamp(1, 100);
+        let matched: Vec<&BeatmapSetMetadata> = self
+            .order
+            .iter()
+            .filter_map(|id| self.sets.get(id))
+            .map(|entry| &entry.metadata)
+            .filter(|set| {
+                if let Some(ruleset) = query.ruleset {
+                    if !set.beatmaps.iter().any(|b| b.ruleset == ruleset) {
+                        return false;
+                    }
+                }
+                needle.is_empty()
+                    || set.title.to_ascii_lowercase().contains(&needle)
+                    || set.artist.to_ascii_lowercase().contains(&needle)
+                    || set.creator.to_ascii_lowercase().contains(&needle)
+                    || set
+                        .tags
+                        .iter()
+                        .any(|tag| tag.to_ascii_lowercase().contains(&needle))
+            })
+            .collect();
+        let total = matched.len();
+        let sets = matched
+            .into_iter()
+            .skip(query.offset)
+            .take(limit)
+            .cloned()
+            .collect();
+        Ok(BeatmapSearchResult { sets, total })
+    }
+
+    async fn set_by_id(&self, id: BeatmapsetId) -> Result<BeatmapSetMetadata, BeatmapLookupError> {
+        Ok(self.set_entry(id)?.metadata.clone())
+    }
+
+    async fn download(&self, id: BeatmapsetId) -> Result<Vec<u8>, BeatmapLookupError> {
+        let entry = self.set_entry(id)?;
+        let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(entry.archive_files.len());
+        let mut total: usize = 0;
+        for (name, path) in &entry.archive_files {
+            let bytes =
+                std::fs::read(path).map_err(|e| BeatmapLookupError::Unavailable(e.to_string()))?;
+            total += bytes.len();
+            if total > MAX_ARCHIVE_BYTES {
+                return Err(BeatmapLookupError::Unavailable(
+                    "archive exceeds the size bound".to_owned(),
+                ));
+            }
+            files.push((name.clone(), bytes));
+        }
+        Ok(build_zip(&files))
+    }
+}
+
+/// Assemble a .osz (zip) archive with stored (uncompressed) entries.
+///
+/// osu! archives are plain zip files; stored entries keep the
+/// assembly dependency-free (CRC-32 via the `crc` crate) and are
+/// read by every zip implementation, including the client's.
+fn build_zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    use crc::{Crc, CRC_32_ISO_HDLC};
+    const CRC: Crc<u32> = Crc::<u32>::new(&CRC_32_ISO_HDLC);
+
+    let mut out: Vec<u8> = Vec::new();
+    let mut central: Vec<u8> = Vec::new();
+    let mut offset: u32 = 0;
+
+    for (name, data) in files {
+        let name_bytes = name.as_bytes();
+        let crc = CRC.checksum(data);
+        let size = data.len() as u32;
+
+        // Local file header.
+        let local_start = out.len() as u32;
+        out.extend_from_slice(&0x04034b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method: stored
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        out.extend_from_slice(&0x21u16.to_le_bytes()); // mod date (1980-01-01)
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes()); // compressed size
+        out.extend_from_slice(&size.to_le_bytes()); // uncompressed size
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+
+        // Central directory entry.
+        central.extend_from_slice(&0x02014b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        central.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        central.extend_from_slice(&0u16.to_le_bytes()); // flags
+        central.extend_from_slice(&0u16.to_le_bytes()); // method
+        central.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        central.extend_from_slice(&0x21u16.to_le_bytes()); // mod date
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        central.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        central.extend_from_slice(&0u16.to_le_bytes()); // disk number
+        central.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        central.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        central.extend_from_slice(&local_start.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+
+        offset = out.len() as u32;
+    }
+
+    let central_start = out.len() as u32;
+    out.extend_from_slice(&central);
+    let central_size = out.len() as u32 - central_start;
+
+    // End of central directory.
+    out.extend_from_slice(&0x06054b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk number
+    out.extend_from_slice(&0u16.to_le_bytes()); // central dir disk
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&central_size.to_le_bytes());
+    out.extend_from_slice(&central_start.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+
+    let _ = offset;
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_test_set(root: &Path, set_id: u64, title: &str, diff_id: u64) -> PathBuf {
+        let dir = root.join(set_id.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let osu = format!(
+            "osu file format v14\n\n[General]\nAudioFilename: audio.wav\nMode: 0\n\n[Metadata]\nTitle:{title}\nArtist:Tester\nCreator:Mapper\nVersion:Normal\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0\n256,192,2000,1,0\n"
+        );
+        std::fs::write(dir.join(format!("{diff_id}.osu")), &osu).unwrap();
+        std::fs::write(dir.join("audio.wav"), b"RIFF....WAVEfmt ").unwrap();
+        let set_json = format!(
+            r#"{{"title":"{title}","artist":"Tester","creator":"Mapper","status":"ranked","bpm":120.0,"tags":["test"],"beatmaps":[{{"id":{diff_id},"file":"{diff_id}.osu","version":"Normal","ruleset":"osu","difficulty_rating":1.5}}]}}"#
+        );
+        std::fs::write(dir.join("set.json"), set_json).unwrap();
+        dir
+    }
+
+    #[test]
+    fn loads_sets_and_derives_checksums_from_content() {
+        let root = std::env::temp_dir().join(format!("nagoya-local-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        write_test_set(&root, 9001, "First Song", 90011);
+        write_test_set(&root, 9002, "Second Song", 90021);
+
+        let provider = LocalDirectoryProvider::load(&root).unwrap();
+
+        let set = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(provider.set_by_id(BeatmapsetId::new(9001).unwrap()))
+            .unwrap();
+        assert_eq!(set.title, "First Song");
+        assert_eq!(set.status, BeatmapStatus::Ranked);
+        assert_eq!(set.beatmaps.len(), 1);
+        let diff = &set.beatmaps[0];
+        assert_eq!(diff.beatmap_id.get(), 90011);
+        // The checksum is derived from the actual file bytes.
+        let expected = hex_digest(&std::fs::read(root.join("9001/90011.osu")).unwrap());
+        assert_eq!(diff.md5, expected);
+
+        // Search finds by title, artist, creator and tag.
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt
+            .block_on(provider.search(&BeatmapSearchQuery {
+                query: "first".to_owned(),
+                ruleset: None,
+                limit: 50,
+                offset: 0,
+            }))
+            .unwrap();
+        assert_eq!(result.total, 1);
+        assert_eq!(result.sets[0].beatmapset_id.get(), 9001);
+
+        let result = rt
+            .block_on(provider.search(&BeatmapSearchQuery {
+                query: "test".to_owned(),
+                ruleset: Some(Ruleset::Osu),
+                limit: 50,
+                offset: 0,
+            }))
+            .unwrap();
+        assert_eq!(result.total, 2, "tag match across both sets");
+
+        let result = rt
+            .block_on(provider.search(&BeatmapSearchQuery {
+                query: String::new(),
+                ruleset: Some(Ruleset::Mania),
+                limit: 50,
+                offset: 0,
+            }))
+            .unwrap();
+        assert_eq!(result.total, 0, "ruleset filter excludes osu! sets");
+
+        // Lookup ports agree with the set metadata.
+        let by_id = rt
+            .block_on(provider.beatmap_by_id(BeatmapId::new(90011).unwrap()))
+            .unwrap();
+        assert_eq!(by_id.md5, diff.md5);
+        let by_md5 = rt.block_on(provider.beatmap_by_md5(&diff.md5)).unwrap();
+        assert_eq!(by_md5.beatmap_id.get(), 90011);
+        let file = rt.block_on(provider.file_for(&by_id)).unwrap();
+        assert!(file.starts_with(b"osu file format v14"));
+
+        // The download is a valid zip containing the .osu and audio.
+        let archive = rt
+            .block_on(provider.download(BeatmapsetId::new(9001).unwrap()))
+            .unwrap();
+        assert_eq!(&archive[0..4], &0x04034b50u32.to_le_bytes());
+        let names = zip_entry_names(&archive);
+        assert!(names.contains(&"90011.osu".to_owned()));
+        assert!(names.contains(&"audio.wav".to_owned()));
+        assert!(!names.contains(&"set.json".to_owned()));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Minimal zip central-directory reader for test assertions.
+    fn zip_entry_names(archive: &[u8]) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut pos = 0;
+        while pos + 4 <= archive.len() {
+            let sig = u32::from_le_bytes([
+                archive[pos],
+                archive[pos + 1],
+                archive[pos + 2],
+                archive[pos + 3],
+            ]);
+            match sig {
+                0x04034b50 => {
+                    let name_len =
+                        u16::from_le_bytes([archive[pos + 26], archive[pos + 27]]) as usize;
+                    let extra_len =
+                        u16::from_le_bytes([archive[pos + 28], archive[pos + 29]]) as usize;
+                    let size = u32::from_le_bytes([
+                        archive[pos + 18],
+                        archive[pos + 19],
+                        archive[pos + 20],
+                        archive[pos + 21],
+                    ]) as usize;
+                    let name_start = pos + 30;
+                    names.push(
+                        String::from_utf8_lossy(&archive[name_start..name_start + name_len])
+                            .into_owned(),
+                    );
+                    pos = name_start + name_len + extra_len + size;
+                }
+                0x02014b50 => break,
+                _ => break,
+            }
+        }
+        names
+    }
+
+    #[test]
+    fn misconfiguration_fails_load() {
+        let root = std::env::temp_dir().join(format!("nagoya-local-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        // Non-integer directory name.
+        std::fs::create_dir_all(root.join("notanumber")).unwrap();
+        assert!(matches!(
+            LocalDirectoryProvider::load(&root),
+            Err(LocalProviderError::InvalidSetDir(_))
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Missing set.json.
+        std::fs::create_dir_all(root.join("9001")).unwrap();
+        assert!(matches!(
+            LocalDirectoryProvider::load(&root),
+            Err(LocalProviderError::InvalidSet(9001, _))
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Missing root.
+        assert!(matches!(
+            LocalDirectoryProvider::load(Path::new("/nonexistent/nagoya")),
+            Err(LocalProviderError::MissingRoot(_))
+        ));
+    }
+
+    #[test]
+    fn duplicate_beatmap_ids_fail_load() {
+        let root = std::env::temp_dir().join(format!("nagoya-local-dup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        write_test_set(&root, 9001, "A", 90011);
+        write_test_set(&root, 9002, "B", 90011);
+        assert!(matches!(
+            LocalDirectoryProvider::load(&root),
+            Err(LocalProviderError::DuplicateBeatmapId(90011))
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

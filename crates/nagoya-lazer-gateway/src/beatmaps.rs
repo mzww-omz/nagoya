@@ -1,0 +1,613 @@
+//! Lazer beatmap discovery and leaderboard endpoints (v0.4.0).
+//!
+//! Contracts evidenced against the primary references (ppy/osu @
+//! `88a1332` request/response classes; ppy/osu-web @ `110e9d0`
+//! routes, controllers and transformers — see
+//! `docs/protocol/lazer.md`):
+//!
+//! - `GET /api/v2/beatmapsets/search` (`SearchBeatmapSetsRequest` →
+//!   `BeatmapsetsController@search`): envelope `{beatmapsets, total,
+//!   cursor, ...}`. Nagoya honors the text query (`q`), the ruleset
+//!   filter (`m`) and cursor pagination (`cursor[offset]`); filter
+//!   parameters it cannot honor honestly (genre, language, category,
+//!   extra, ranks, played) fail closed with an empty result set rather
+//!   than returning content that might violate the filter.
+//! - `GET /api/v2/beatmapsets/{id}` (`GetBeatmapSetRequest` →
+//!   `BeatmapsetsController@show`): the bare set object with its
+//!   `beatmaps` (each carrying the MD5 `checksum` the client verifies
+//!   against the downloaded files).
+//! - `GET /api/v2/beatmapsets/{id}/download`
+//!   (`DownloadBeatmapSetRequest`): the .osz archive assembled from the
+//!   provider's own content files. osu-web 302-redirects to a mirror;
+//!   serving the bytes directly is equivalent for the client.
+//! - `GET /api/v2/beatmaps/{id}/scores` (`GetScoresRequest` →
+//!   `BeatmapsController@scores`): the leaderboard envelope
+//!   `{scores, score_count, user_score?}` in the **current**
+//!   (x-api-version ≥ 20220705) score format — the pinned client always
+//!   sends a current version. `user_score` carries the caller's
+//!   personal best with its position. Scopes and filters Nagoya cannot
+//!   honor (non-global `type`, `mods[]`) are rejected with 400 rather
+//!   than answered with unfiltered data.
+//!
+//! Cover art is not served in v0.4.0: the `covers` object is omitted
+//! and the client renders panels without artwork (its
+//! `OnlineBeatmapSetCover` null-checks the URLs). Documented gap.
+
+use std::sync::Arc;
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use nagoya_beatmaps::{BeatmapLookupError, BeatmapSearchQuery, BeatmapSetProvider};
+use nagoya_core::RankingService;
+use nagoya_domain::{
+    BeatmapId, BeatmapSetMetadata, BeatmapStatus, BeatmapsetId, ModConfiguration, RankingCategory,
+    RankingPartition, Ruleset, Score,
+};
+use nagoya_ranking::PageRequest;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tracing::debug;
+
+use crate::oauth::LazerGatewayState;
+
+/// The minimum `x-api-version` for the current score format
+/// (osu-web `ScoreTransformer`: versions ≥ 20220705 use theSoloScore
+/// shape the pinned client deserializes).
+pub const CURRENT_SCORE_API_VERSION: i64 = 20_220_705;
+
+/// Attach the beatmapset provider and ranking service to the gateway
+/// state (done in `nagoya-server` wiring; kept here for the router).
+pub fn beatmap_services(
+    state: &LazerGatewayState,
+) -> Result<(&Arc<dyn BeatmapSetProvider>, &Arc<RankingService>), Response> {
+    let sets = state.beatmap_sets.as_ref().ok_or_else(|| {
+        error_response(StatusCode::NOT_FOUND, "beatmap discovery is not configured")
+    })?;
+    let ranking = state
+        .ranking
+        .as_ref()
+        .ok_or_else(|| error_response(StatusCode::NOT_FOUND, "leaderboards are not configured"))?;
+    Ok((sets, ranking))
+}
+
+fn error_response(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "error": message }))).into_response()
+}
+
+fn lookup_error(err: BeatmapLookupError) -> Response {
+    match err {
+        BeatmapLookupError::Unknown => error_response(StatusCode::NOT_FOUND, "beatmap not found"),
+        BeatmapLookupError::Unavailable(message) => {
+            debug!(%message, "beatmap provider unavailable");
+            error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "beatmap provider unavailable",
+            )
+        }
+    }
+}
+
+/// The lazer ruleset short name (`mode` parameter values).
+fn ruleset_short_name(ruleset: Ruleset) -> &'static str {
+    match ruleset {
+        Ruleset::Osu => "osu",
+        Ruleset::Taiko => "taiko",
+        Ruleset::Catch => "fruits",
+        Ruleset::Mania => "mania",
+    }
+}
+
+fn ruleset_from_short_name(name: &str) -> Option<Ruleset> {
+    match name {
+        "osu" => Some(Ruleset::Osu),
+        "taiko" => Some(Ruleset::Taiko),
+        "fruits" | "catch" => Some(Ruleset::Catch),
+        "mania" => Some(Ruleset::Mania),
+        _ => None,
+    }
+}
+
+fn status_string(status: BeatmapStatus) -> &'static str {
+    match status {
+        BeatmapStatus::Graveyard => "graveyard",
+        BeatmapStatus::Wip => "wip",
+        BeatmapStatus::Pending => "pending",
+        BeatmapStatus::Ranked => "ranked",
+        BeatmapStatus::Approved => "approved",
+        BeatmapStatus::Qualified => "qualified",
+        BeatmapStatus::Loved => "loved",
+    }
+}
+
+/// A difficulty object (`BeatmapTransformer` subset Nagoya honors).
+/// `checksum` is the MD5 of the .osu file — the client verifies the
+/// downloaded files against it.
+fn beatmap_json(beatmap: &nagoya_domain::BeatmapMetadata) -> Value {
+    json!({
+        "id": beatmap.beatmap_id.get(),
+        "beatmapset_id": beatmap.beatmapset_id.get(),
+        "mode": ruleset_short_name(beatmap.ruleset),
+        "mode_int": beatmap.ruleset.stable_mode_byte(),
+        "status": status_string(beatmap.status),
+        "ranked": beatmap.status.official_code(),
+        "checksum": beatmap.md5,
+        "user_id": Value::Null,
+        "version": beatmap.version,
+        "difficulty_rating": beatmap.difficulty_rating,
+        "convert": false,
+        "is_scoreable": beatmap.status.is_ranked_like(),
+        "url": format!("/beatmaps/{}", beatmap.beatmap_id.get()),
+    })
+}
+
+/// A beatmapset object (`BeatmapsetTransformer` subset). The search
+/// context and the show context emit the same honored subset; fields
+/// Nagoya cannot honor (covers, ratings, hype, nominations, …) are
+/// omitted and default client-side.
+fn beatmap_set_json(set: &BeatmapSetMetadata) -> Value {
+    let beatmaps: Vec<Value> = set.beatmaps.iter().map(beatmap_json).collect();
+    json!({
+        "id": set.beatmapset_id.get(),
+        "title": set.title,
+        "title_unicode": set.title,
+        "artist": set.artist,
+        "artist_unicode": set.artist,
+        "creator": set.creator,
+        "user_id": set.creator_user_id.map(|id| id.get()),
+        "status": status_string(set.status),
+        "ranked": set.status.official_code(),
+        "bpm": set.bpm,
+        "source": set.source,
+        "tags": set.tags,
+        "video": set.has_video,
+        "storyboard": set.has_storyboard,
+        "nsfw": false,
+        "spotlight": false,
+        "play_count": 0,
+        "favourite_count": 0,
+        "is_scoreable": set.is_ranked_like(),
+        "beatmaps": beatmaps,
+        "converts": [],
+        "ranked_date": set.ranked_date.map(|t| format!("{}+00:00", crate::me::unix_to_iso(t.unix()))),
+        "submitted_date": set.submitted_date.map(|t| format!("{}+00:00", crate::me::unix_to_iso(t.unix()))),
+        "last_updated": set.last_updated.map(|t| format!("{}+00:00", crate::me::unix_to_iso(t.unix()))),
+        "availability": { "download_disabled": false, "more_information": Value::Null },
+        "has_favourited": false,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchParams {
+    q: Option<String>,
+    m: Option<i64>,
+    s: Option<String>,
+    sort: Option<String>,
+    g: Option<String>,
+    l: Option<String>,
+    c: Option<String>,
+    e: Option<String>,
+    r: Option<String>,
+    played: Option<String>,
+    #[allow(dead_code)]
+    nsfw: Option<String>,
+}
+
+/// Extract the `cursor[offset]` pagination parameter from the raw
+/// query string (the client echoes cursor properties back as
+/// `cursor[<key>]` pairs; serde_urlencoded cannot bind arbitrary
+/// bracketed keys into a struct field).
+fn cursor_offset(raw_query: Option<&str>) -> usize {
+    let Some(raw) = raw_query else { return 0 };
+    for pair in raw.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        if key == "cursor[offset]" || key == "cursor%5Boffset%5D" {
+            return value.parse().unwrap_or(0);
+        }
+    }
+    0
+}
+
+/// `GET /api/v2/beatmapsets/search`.
+pub async fn search_beatmapsets(
+    State(state): State<Arc<LazerGatewayState>>,
+    axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
+) -> Response {
+    let params: SearchParams = match raw_query.as_deref() {
+        Some(raw) => match serde_urlencoded::from_str(raw) {
+            Ok(params) => params,
+            Err(_) => SearchParams {
+                q: None,
+                m: None,
+                s: None,
+                sort: None,
+                g: None,
+                l: None,
+                c: None,
+                e: None,
+                r: None,
+                played: None,
+                nsfw: None,
+            },
+        },
+        None => SearchParams {
+            q: None,
+            m: None,
+            s: None,
+            sort: None,
+            g: None,
+            l: None,
+            c: None,
+            e: None,
+            r: None,
+            played: None,
+            nsfw: None,
+        },
+    };
+    let (sets, _) = match beatmap_services(&state) {
+        Ok(services) => services,
+        Err(response) => return response,
+    };
+
+    // Filters Nagoya cannot honor fail closed: an empty result set
+    // never claims content matches a filter that was not applied.
+    let unsupported = (params.s.as_deref().map(|s| s != "any").unwrap_or(false))
+        || (params.g.is_some())
+        || (params.l.is_some())
+        || (params.c.is_some())
+        || (params.e.is_some())
+        || (params.r.is_some())
+        || (params
+            .played
+            .as_deref()
+            .map(|p| p != "any")
+            .unwrap_or(false));
+    if unsupported {
+        debug!("search with unsupported filters; failing closed with an empty result");
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "beatmapsets": [],
+                "total": 0,
+                "cursor": Value::Null,
+                "cursor_string": Value::Null,
+                "search": { "sort": params.sort },
+                "recommended_difficulty": Value::Null,
+                "error": Value::Null,
+            })),
+        )
+            .into_response();
+    }
+
+    let ruleset = match params.m {
+        None | Some(-1) => None,
+        Some(id) => match id {
+            0 => Some(Ruleset::Osu),
+            1 => Some(Ruleset::Taiko),
+            2 => Some(Ruleset::Catch),
+            3 => Some(Ruleset::Mania),
+            _ => {
+                return error_response(StatusCode::UNPROCESSABLE_ENTITY, "unknown ruleset");
+            }
+        },
+    };
+    let offset = cursor_offset(raw_query.as_deref());
+
+    let query = BeatmapSearchQuery {
+        query: params.q.unwrap_or_default(),
+        ruleset,
+        limit: 50,
+        offset,
+    };
+    let result = match sets.search(&query).await {
+        Ok(result) => result,
+        Err(err) => return lookup_error(err),
+    };
+
+    let body: Vec<Value> = result.sets.iter().map(beatmap_set_json).collect();
+    // Cursor pagination: the client echoes cursor properties back as
+    // `cursor[<key>]` query parameters (`WebRequestExtensions.AddCursor`).
+    let next_offset = offset + body.len();
+    let cursor = if next_offset < result.total {
+        json!({ "offset": next_offset })
+    } else {
+        Value::Null
+    };
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "beatmapsets": body,
+            "total": result.total,
+            "cursor": cursor,
+            "cursor_string": Value::Null,
+            "search": { "sort": params.sort },
+            "recommended_difficulty": Value::Null,
+            "error": Value::Null,
+        })),
+    )
+        .into_response()
+}
+
+/// `GET /api/v2/beatmapsets/{id}`.
+pub async fn get_beatmapset(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(set_id): Path<u64>,
+) -> Response {
+    let (sets, _) = match beatmap_services(&state) {
+        Ok(services) => services,
+        Err(response) => return response,
+    };
+    let Some(set_id) = BeatmapsetId::new(set_id) else {
+        return error_response(StatusCode::NOT_FOUND, "beatmapset not found");
+    };
+    match sets.set_by_id(set_id).await {
+        Ok(set) => (StatusCode::OK, Json(beatmap_set_json(&set))).into_response(),
+        Err(err) => lookup_error(err),
+    }
+}
+
+/// `GET /api/v2/beatmapsets/{id}/download` — the .osz archive.
+pub async fn download_beatmapset(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(set_id): Path<u64>,
+) -> Response {
+    let (sets, _) = match beatmap_services(&state) {
+        Ok(services) => services,
+        Err(response) => return response,
+    };
+    let Some(set_id) = BeatmapsetId::new(set_id) else {
+        return error_response(StatusCode::NOT_FOUND, "beatmapset not found");
+    };
+    match sets.download(set_id).await {
+        Ok(bytes) => {
+            let mut response = (StatusCode::OK, bytes).into_response();
+            response.headers_mut().insert(
+                axum::http::header::CONTENT_TYPE,
+                axum::http::HeaderValue::from_static("application/octet-stream"),
+            );
+            response.headers_mut().insert(
+                axum::http::header::CONTENT_DISPOSITION,
+                axum::http::HeaderValue::from_str(&format!(
+                    "attachment; filename=\"{set_id}.osz\""
+                ))
+                .unwrap_or_else(|_| axum::http::HeaderValue::from_static("attachment")),
+            );
+            response
+        }
+        Err(err) => lookup_error(err),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ScoresParams {
+    #[serde(rename = "type")]
+    scope: Option<String>,
+    mode: Option<String>,
+    #[serde(rename = "mods[]", default)]
+    mods: Vec<String>,
+    limit: Option<u32>,
+    #[allow(dead_code)]
+    legacy_only: Option<String>,
+}
+
+/// `GET /api/v2/beatmaps/{id}/scores` — the beatmap leaderboard with
+/// the caller's personal best (`user_score`).
+pub async fn get_beatmap_scores(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(beatmap_id): Path<u64>,
+    Query(params): Query<ScoresParams>,
+    headers: HeaderMap,
+) -> Response {
+    let user_id = match crate::scores::authenticate(&state, &headers).await {
+        Ok(user_id) => user_id,
+        Err(response) => return response,
+    };
+    let (sets, ranking) = match beatmap_services(&state) {
+        Ok(services) => services,
+        Err(response) => return response,
+    };
+    let _ = sets;
+
+    // The pinned client always sends a current x-api-version; older or
+    // absent versions would need the legacy score shape, which Nagoya
+    // does not emit — fail honestly instead of sending a shape the
+    // client cannot read.
+    let api_version = headers
+        .get("x-api-version")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<i64>().ok());
+    if api_version
+        .map(|v| v < CURRENT_SCORE_API_VERSION)
+        .unwrap_or(true)
+    {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "legacy score format (x-api-version < 20220705) is not supported",
+        );
+    }
+
+    // Scopes and filters Nagoya cannot honor honestly are rejected
+    // rather than answered with unfiltered data.
+    if params
+        .scope
+        .as_deref()
+        .map(|s| s != "global")
+        .unwrap_or(false)
+    {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "only the global leaderboard scope is supported",
+        );
+    }
+    if !params.mods.is_empty() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "mod-filtered leaderboards are not supported",
+        );
+    }
+
+    let Some(beatmap_id) = BeatmapId::new(beatmap_id) else {
+        return error_response(StatusCode::NOT_FOUND, "beatmap not found");
+    };
+    let score_services = match state.score_services.as_ref() {
+        Some(services) => services,
+        None => return error_response(StatusCode::NOT_FOUND, "score submission is not configured"),
+    };
+    let metadata = match score_services.beatmaps.beatmap_by_id(beatmap_id).await {
+        Ok(metadata) => metadata,
+        Err(err) => return lookup_error(err),
+    };
+
+    // Convert leaderboards are not supported (exact-ruleset policy,
+    // documented): a mismatched mode has no scores.
+    if let Some(mode) = params.mode.as_deref() {
+        match ruleset_from_short_name(mode) {
+            Some(ruleset) if ruleset == metadata.ruleset => {}
+            Some(_) => {
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "scores": [], "score_count": 0 })),
+                )
+                    .into_response()
+            }
+            None => return error_response(StatusCode::UNPROCESSABLE_ENTITY, "unknown mode"),
+        }
+    }
+
+    // Unranked beatmaps have no leaderboard (osu-web early response).
+    if !metadata.status.is_ranked_like() {
+        return (StatusCode::OK, Json(json!({ "scores": [] }))).into_response();
+    }
+
+    let limit = params.limit.unwrap_or(50).clamp(1, 100);
+    let page = match ranking
+        .leaderboard(
+            beatmap_id,
+            metadata.ruleset,
+            RankingCategory::Vanilla,
+            RankingPartition::Lazer,
+            PageRequest { offset: 0, limit },
+        )
+        .await
+    {
+        Ok(page) => page,
+        Err(err) => {
+            debug!(%err, "leaderboard query failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+
+    let mut scores_json = Vec::with_capacity(page.items.len());
+    for entry in &page.items {
+        scores_json.push(score_json(&state, &entry.score, Some(entry.position)).await);
+    }
+
+    // The caller's personal best with its position (`user_score`).
+    let user_score = match ranking
+        .player_best(
+            user_id,
+            beatmap_id,
+            metadata.ruleset,
+            RankingCategory::Vanilla,
+            RankingPartition::Lazer,
+        )
+        .await
+    {
+        Ok(Some(best)) => {
+            let position = page
+                .items
+                .iter()
+                .find(|entry| entry.score.id == best.id)
+                .map(|entry| entry.position);
+            Some(json!({
+                "position": position,
+                "score": score_json(&state, &best, position).await,
+            }))
+        }
+        Ok(None) => None,
+        Err(err) => {
+            debug!(%err, "player best query failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+
+    let mut body = json!({
+        "scores": scores_json,
+        "score_count": page.total,
+    });
+    if let Some(user_score) = user_score {
+        body["user_score"] = user_score;
+    }
+    (StatusCode::OK, Json(body)).into_response()
+}
+
+/// A score object in the **current** (x-api-version ≥ 20220705)
+/// format — the shape the pinned client deserializes
+/// (`SoloScoreInfo`/`MultiplayerScore`).
+async fn score_json(state: &LazerGatewayState, score: &Score, position: Option<u32>) -> Value {
+    let mods: Vec<Value> = match &score.mods {
+        ModConfiguration::Lazer { acronyms } => {
+            acronyms.iter().map(|a| json!({ "acronym": a })).collect()
+        }
+        ModConfiguration::Stable { legacy_bits } => {
+            vec![json!({ "acronym": format!("legacy:{legacy_bits:#x}") })]
+        }
+    };
+    let mut body = json!({
+        "id": score.id.0,
+        "user_id": score.user_id.get(),
+        "beatmap_id": score.beatmap_id.get(),
+        "ruleset_id": score.ruleset.stable_mode_byte(),
+        "accuracy": score.accuracy_percent / 100.0,
+        "max_combo": score.client_max_combo,
+        "total_score": score.client_total_score,
+        "mods": mods,
+        "statistics": crate::scores::statistics_response(score),
+        "passed": score.passed,
+        "rank": score.grade.as_lazer_str(),
+        "ranked": score.competitive,
+        "preserve": false,
+        "processed": true,
+        "type": "solo",
+        "has_replay": score.replay.is_some(),
+        "replay": score.replay.is_some(),
+        "is_perfect_combo": score.perfect,
+        "legacy_perfect": score.perfect,
+        "started_at": format!("{}+00:00", crate::me::unix_to_iso(score.submitted_at.unix())),
+        "ended_at": format!("{}+00:00", crate::me::unix_to_iso(score.submitted_at.unix())),
+        "current_user_attributes": { "pin": Value::Null },
+        "position": position,
+    });
+    if let Some(perf) = &score.performance {
+        body["pp"] = json!(perf.pp);
+    }
+    // The `user` include the leaderboard requests
+    // (`BeatmapsController@scores` includes user, user.country,
+    // user.cover, user.team). Nagoya honors the compact subset;
+    // country/team/cover are omitted (no geolocation or team data).
+    if let Ok(Some(user)) = state.accounts.find_user(score.user_id).await {
+        body["user"] = json!({
+            "id": user.id.get(),
+            "username": user.username.as_str(),
+            "avatar_url": format!("https://a.ppy.sh/{}", user.id.get()),
+            "is_active": true,
+            "is_bot": false,
+            "is_deleted": false,
+            "is_online": state.presence.get(user.id).is_some(),
+            "is_supporter": user
+                .privileges
+                .contains(nagoya_domain::ClientPrivileges::SUPPORTER),
+            "pm_friends_only": false,
+            "profile_colour": Value::Null,
+            "last_visit": Value::Null,
+            "country": Value::Null,
+            "cover": { "custom_url": Value::Null, "url": Value::Null, "id": Value::Null },
+            "team": Value::Null,
+        });
+    }
+    body
+}

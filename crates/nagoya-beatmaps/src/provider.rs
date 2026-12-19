@@ -1,7 +1,7 @@
 //! Provider ports and lookup errors.
 
 use async_trait::async_trait;
-use nagoya_domain::{BeatmapId, BeatmapMetadata};
+use nagoya_domain::{BeatmapId, BeatmapMetadata, BeatmapSetMetadata, BeatmapsetId, Ruleset};
 use thiserror::Error;
 
 /// Beatmap lookup failure with explicit unknown/unavailable states.
@@ -68,5 +68,77 @@ where
 {
     async fn file_for(&self, beatmap: &BeatmapMetadata) -> Result<Vec<u8>, BeatmapLookupError> {
         (**self).file_for(beatmap).await
+    }
+}
+
+/// A beatmapset search request (lazer `SearchBeatmapSetsRequest`
+/// subset Nagoya honors: text query, ruleset filter, pagination).
+/// Filters the server cannot honor honestly are rejected by the
+/// gateway rather than silently ignored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BeatmapSearchQuery {
+    /// Free-text query matched against title, artist, creator and
+    /// tags (case-insensitive substring).
+    pub query: String,
+    /// Optional ruleset filter (lazer `mode` parameter).
+    pub ruleset: Option<Ruleset>,
+    /// Maximum number of sets to return (bounded by the provider).
+    pub limit: usize,
+    /// Offset into the result list (cursor pagination).
+    pub offset: usize,
+}
+
+/// A page of beatmapset search results.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeatmapSearchResult {
+    /// The matching sets (at most `limit`).
+    pub sets: Vec<BeatmapSetMetadata>,
+    /// The total number of matching sets (before pagination).
+    pub total: usize,
+}
+
+/// Beatmapset-level provider port: search, set details and archive
+/// download for the lazer discovery endpoints (v0.4.0).
+///
+/// Implementations: the operator-configured local directory provider
+/// ([`crate::LocalDirectoryProvider`]) and the deterministic mock
+/// ([`crate::MockSetProvider`]). The official API does not expose a
+/// set-search mirror Nagoya may redistribute from, so no official
+/// implementation exists — operators serve their own authorized
+/// content.
+#[async_trait]
+pub trait BeatmapSetProvider: Send + Sync {
+    /// Search beatmapsets.
+    async fn search(
+        &self,
+        query: &BeatmapSearchQuery,
+    ) -> Result<BeatmapSearchResult, BeatmapLookupError>;
+
+    /// Resolve a beatmapset by its official set ID.
+    async fn set_by_id(&self, id: BeatmapsetId) -> Result<BeatmapSetMetadata, BeatmapLookupError>;
+
+    /// The downloadable archive (.osz) for a set, assembled from the
+    /// provider's own content files.
+    async fn download(&self, id: BeatmapsetId) -> Result<Vec<u8>, BeatmapLookupError>;
+}
+
+#[async_trait]
+impl<P> BeatmapSetProvider for std::sync::Arc<P>
+where
+    P: BeatmapSetProvider + ?Sized,
+{
+    async fn search(
+        &self,
+        query: &BeatmapSearchQuery,
+    ) -> Result<BeatmapSearchResult, BeatmapLookupError> {
+        (**self).search(query).await
+    }
+
+    async fn set_by_id(&self, id: BeatmapsetId) -> Result<BeatmapSetMetadata, BeatmapLookupError> {
+        (**self).set_by_id(id).await
+    }
+
+    async fn download(&self, id: BeatmapsetId) -> Result<Vec<u8>, BeatmapLookupError> {
+        (**self).download(id).await
     }
 }

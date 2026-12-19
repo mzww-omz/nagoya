@@ -65,6 +65,12 @@ pub struct LazerGatewayState {
     /// SignalR hub state (v0.4.0); `None` disables the `/signalr/*`
     /// endpoints (they respond 404).
     pub signalr: Option<Arc<crate::signalr::SignalrState>>,
+    /// Beatmapset provider for the discovery endpoints (v0.4.0);
+    /// `None` disables search/show/download (they respond 404).
+    pub beatmap_sets: Option<Arc<dyn nagoya_beatmaps::BeatmapSetProvider>>,
+    /// Ranking service for the leaderboard endpoint (v0.4.0); `None`
+    /// disables `GET /api/v2/beatmaps/{id}/scores` (404).
+    pub ranking: Option<Arc<nagoya_core::RankingService>>,
 }
 
 impl LazerGatewayState {
@@ -90,6 +96,8 @@ impl LazerGatewayState {
             social: None,
             notifications_ws_url: None,
             signalr: None,
+            beatmap_sets: None,
+            ranking: None,
         }
     }
 
@@ -97,6 +105,20 @@ impl LazerGatewayState {
     /// negotiate and WebSocket endpoints, v0.4.0).
     pub fn with_signalr(mut self, signalr: Arc<crate::signalr::SignalrState>) -> Self {
         self.signalr = Some(signalr);
+        self
+    }
+
+    /// Attach the beatmapset provider (enables the discovery
+    /// endpoints, v0.4.0).
+    pub fn with_beatmap_sets(mut self, sets: Arc<dyn nagoya_beatmaps::BeatmapSetProvider>) -> Self {
+        self.beatmap_sets = Some(sets);
+        self
+    }
+
+    /// Attach the ranking service (enables the leaderboard endpoint,
+    /// v0.4.0).
+    pub fn with_ranking(mut self, ranking: Arc<nagoya_core::RankingService>) -> Self {
+        self.ranking = Some(ranking);
         self
     }
 

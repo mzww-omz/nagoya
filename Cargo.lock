@@ -1436,6 +1436,7 @@ name = "nagoya-beatmaps"
 version = "0.3.1"
 dependencies = [
  "async-trait",
+ "crc",
  "md-5 0.11.0",
  "nagoya-domain",
  "reqwest",
@@ -1483,6 +1484,7 @@ dependencies = [
  "nagoya-core",
  "nagoya-domain",
  "nagoya-performance",
+ "nagoya-ranking",
  "nagoya-scoring",
  "nagoya-signalr",
  "nagoya-social",

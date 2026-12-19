@@ -708,12 +708,31 @@ async fn create_user(args: CreateUserArgs) -> anyhow::Result<()> {
     }
 }
 
+/// Build the operator-configured local content provider
+/// (`NAGOYA_BEATMAP_PROVIDER=local` + `NAGOYA_BEATMAPS_DIR`).
+///
+/// The directory holds the operator's own authorized beatmap content
+/// (see `nagoya_beatmaps::LocalDirectoryProvider` for the layout); the
+/// Nagoya project ships no beatmap content. One provider instance
+/// serves all three ports (metadata, files, sets) from a single
+/// consistent scan.
+fn build_local_provider() -> anyhow::Result<Arc<nagoya_beatmaps::LocalDirectoryProvider>> {
+    let dir = std::env::var("NAGOYA_BEATMAPS_DIR").map_err(|_| {
+        anyhow::anyhow!("NAGOYA_BEATMAPS_DIR is required for the local beatmap provider")
+    })?;
+    let provider = nagoya_beatmaps::LocalDirectoryProvider::load(std::path::Path::new(&dir))
+        .map_err(|e| anyhow::anyhow!("invalid local beatmaps directory: {e}"))?;
+    info!(%dir, "using the local beatmap content provider");
+    Ok(Arc::new(provider))
+}
+
 /// Build the beatmap metadata provider from the environment.
 ///
 /// `NAGOYA_BEATMAP_PROVIDER=mock` (default) uses the deterministic mock
 /// provider (development; no official metadata). `official` uses the
 /// osu! API v2 with the operator's own OAuth client credentials and
-/// requires the `official-api` cargo feature.
+/// requires the `official-api` cargo feature. `local` serves the
+/// operator's own content directory (v0.4.0).
 fn build_beatmap_provider(storage: &Storage) -> anyhow::Result<Arc<dyn BeatmapProvider>> {
     let ttl = Duration::from_secs(
         std::env::var("NAGOYA_BEATMAP_CACHE_TTL_SECS")
@@ -723,6 +742,10 @@ fn build_beatmap_provider(storage: &Storage) -> anyhow::Result<Arc<dyn BeatmapPr
     );
     let cache = storage.beatmap_cache();
     match std::env::var("NAGOYA_BEATMAP_PROVIDER").as_deref() {
+        Ok("local") => {
+            let local = build_local_provider()?;
+            Ok(local)
+        }
         Ok("official") => {
             #[cfg(feature = "official-api")]
             {
@@ -772,6 +795,15 @@ fn client_id_placeholder() {}
 /// calculation is unavailable (scores are recorded as unranked with
 /// `performance_unavailable`).
 fn build_file_provider() -> Arc<dyn BeatmapFileProvider> {
+    if std::env::var("NAGOYA_BEATMAP_PROVIDER").as_deref() == Ok("local") {
+        match build_local_provider() {
+            Ok(local) => return local,
+            Err(err) => {
+                warn!(%err, "local beatmap provider unavailable for files");
+                return Arc::new(MockFileProvider::new(Vec::new()));
+            }
+        }
+    }
     match std::env::var("NAGOYA_BEATMAP_FILE_BASE_URL") {
         Ok(base) => {
             #[cfg(feature = "official-api")]
@@ -888,6 +920,23 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         file_provider,
         PerformanceCalculator::new(),
     ));
+    // Ranking service for the lazer leaderboard endpoint (v0.4.0).
+    let ranking_service = Arc::new(nagoya_core::RankingService::new(storage.score_repository()));
+    // Beatmapset provider for the discovery endpoints (v0.4.0): only
+    // the local content provider serves sets; other modes leave
+    // discovery disabled (the endpoints answer 404).
+    let beatmap_sets: Option<Arc<dyn nagoya_beatmaps::BeatmapSetProvider>> =
+        if std::env::var("NAGOYA_BEATMAP_PROVIDER").as_deref() == Ok("local") {
+            match build_local_provider() {
+                Ok(local) => Some(local),
+                Err(err) => {
+                    warn!(%err, "local beatmap provider unavailable for discovery");
+                    None
+                }
+            }
+        } else {
+            None
+        };
 
     // SignalR hubs (v0.4.0): the metadata hub presence contracts.
     // The shutdown watch is flipped when the server stops so live
@@ -922,6 +971,11 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             })
             .with_social(social);
         let state = state.with_signalr(Arc::new(signalr_state));
+        let state = state.with_ranking(ranking_service);
+        let state = match beatmap_sets {
+            Some(sets) => state.with_beatmap_sets(sets),
+            None => state,
+        };
         // Public URL of the notifications WebSocket advertised to lazer
         // clients as `notification_endpoint` (their realtime chat
         // socket). Unset = field omitted from the bundle.

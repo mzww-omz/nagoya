@@ -208,7 +208,10 @@ pub struct ApiMod {
 }
 
 /// Authenticate the bearer token and return the session user.
-async fn authenticate(state: &LazerGatewayState, headers: &HeaderMap) -> Result<UserId, Response> {
+pub(crate) async fn authenticate(
+    state: &LazerGatewayState,
+    headers: &HeaderMap,
+) -> Result<UserId, Response> {
     let Some(token) = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -564,7 +567,7 @@ fn score_response(score: &Score) -> Value {
 }
 
 /// Reconstruct the statistics object from domain counts.
-fn statistics_response(score: &Score) -> Value {
+pub(crate) fn statistics_response(score: &Score) -> Value {
     let c = &score.counts;
     match score.ruleset {
         Ruleset::Osu => json!({

@@ -24,6 +24,7 @@
 //! Both gateways share the same core services: accounts, sessions and
 //! presence are common infrastructure (project requirements §8, §13).
 
+mod beatmaps;
 mod chat;
 mod clients;
 mod me;
@@ -83,6 +84,25 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         .route(
             "/api/v2/notifications/ws",
             get(notifications_ws::ws_handler),
+        )
+        // Beatmap discovery + leaderboards (v0.4.0). Contracts per
+        // ppy/osu @ 88a1332 request classes and ppy/osu-web @ 110e9d0
+        // routes/transformers (docs/protocol/lazer.md).
+        .route(
+            "/api/v2/beatmapsets/search",
+            get(beatmaps::search_beatmapsets),
+        )
+        .route(
+            "/api/v2/beatmapsets/{set_id}",
+            get(beatmaps::get_beatmapset),
+        )
+        .route(
+            "/api/v2/beatmapsets/{set_id}/download",
+            get(beatmaps::download_beatmapset),
+        )
+        .route(
+            "/api/v2/beatmaps/{beatmap_id}/scores",
+            get(beatmaps::get_beatmap_scores),
         )
         .route(
             "/api/v2/beatmaps/{beatmap_id}/solo/scores",

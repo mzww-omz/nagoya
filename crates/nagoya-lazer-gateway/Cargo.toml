@@ -12,6 +12,7 @@ nagoya-domain = { path = "../nagoya-domain" }
 nagoya-core = { path = "../nagoya-core" }
 nagoya-auth = { path = "../nagoya-auth" }
 nagoya-beatmaps = { path = "../nagoya-beatmaps" }
+nagoya-ranking = { path = "../nagoya-ranking" }
 nagoya-scoring = { path = "../nagoya-scoring" }
 nagoya-signalr = { path = "../nagoya-signalr" }
 nagoya-social = { path = "../nagoya-social" }

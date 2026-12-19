@@ -5,7 +5,7 @@
 //! (project requirements §11). Nagoya never mints its own IDs and never
 //! operates an independent ranking approval team.
 
-use crate::ids::{BeatmapId, BeatmapsetId};
+use crate::ids::{BeatmapId, BeatmapsetId, UserId};
 use crate::ruleset::Ruleset;
 use crate::time::Timestamp;
 
@@ -108,6 +108,56 @@ pub struct BeatmapMetadata {
 
 impl BeatmapMetadata {
     /// True when scores on this beatmap count toward ranked statistics.
+    pub fn is_ranked_like(&self) -> bool {
+        self.status.is_ranked_like()
+    }
+}
+
+/// Beatmapset-level metadata for the lazer discovery endpoints
+/// (v0.4.0): search, set details and archive download.
+///
+/// Like [`BeatmapMetadata`], every field originates from the official
+/// ecosystem or an operator-approved content source (the local
+/// directory provider reads operator-declared `set.json` files); Nagoya
+/// never mints identities itself. Fields the server cannot honor
+/// honestly are simply absent from the type — gateways omit them from
+/// responses and clients default them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeatmapSetMetadata {
+    /// Official beatmapset ID.
+    pub beatmapset_id: BeatmapsetId,
+    /// Song title.
+    pub title: String,
+    /// Song artist.
+    pub artist: String,
+    /// Mapper (creator) username, for attribution.
+    pub creator: String,
+    /// The creator's user ID, when the creator is a local account.
+    pub creator_user_id: Option<UserId>,
+    /// Official ranking status (operator-declared for local content).
+    pub status: BeatmapStatus,
+    /// Beats per minute (informational).
+    pub bpm: f64,
+    /// Source of the song (e.g. the game/anime it originates from).
+    pub source: String,
+    /// Search tags.
+    pub tags: Vec<String>,
+    /// Whether the set contains a video.
+    pub has_video: bool,
+    /// Whether the set contains a storyboard.
+    pub has_storyboard: bool,
+    /// The difficulties in this set.
+    pub beatmaps: Vec<BeatmapMetadata>,
+    /// Official `last_updated` timestamp, when known.
+    pub last_updated: Option<Timestamp>,
+    /// Official ranked/approved date, when the status implies one.
+    pub ranked_date: Option<Timestamp>,
+    /// Official submission date, when known.
+    pub submitted_date: Option<Timestamp>,
+}
+
+impl BeatmapSetMetadata {
+    /// True when every difficulty in the set is ranked-like.
     pub fn is_ranked_like(&self) -> bool {
         self.status.is_ranked_like()
     }
