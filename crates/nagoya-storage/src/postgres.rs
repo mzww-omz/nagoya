@@ -217,14 +217,15 @@ impl SessionRepository for PostgresStorage {
     async fn create_session(&self, new: &NewSession) -> Result<PlayerSession, StorageError> {
         let (kind, version) = client_kind_columns(&new.client_kind);
         let row = sqlx::query(
-            "INSERT INTO sessions (user_id, client_kind, client_version, token_digest, state, created_at, last_seen_at, expires_at)
-             VALUES ($1, $2, $3, $4, 'active', $5, $5, $6)
+            "INSERT INTO sessions (user_id, client_kind, client_version, token_digest, refresh_token_digest, state, created_at, last_seen_at, expires_at)
+             VALUES ($1, $2, $3, $4, $5, 'active', $6, $6, $7)
              RETURNING id, user_id, client_kind, client_version, state, created_at, last_seen_at, expires_at",
         )
         .bind(new.user_id.get())
         .bind(kind)
         .bind(version)
         .bind(new.token_digest.0.as_slice())
+        .bind(new.refresh_token_digest.map(|d| d.0.to_vec()))
         .bind(new.created_at.unix())
         .bind(new.expires_at.unix())
         .fetch_one(&self.pool)
@@ -249,6 +250,46 @@ impl SessionRepository for PostgresStorage {
             .map(map_session_row)
             .transpose()
             .map_err(StorageError::from)
+    }
+
+    async fn find_session_by_refresh_digest(
+        &self,
+        digest: &TokenDigest,
+    ) -> Result<Option<PlayerSession>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id, user_id, client_kind, client_version, state, created_at, last_seen_at, expires_at
+             FROM sessions WHERE refresh_token_digest = $1",
+        )
+        .bind(digest.0.as_slice())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        row.as_ref()
+            .map(map_session_row)
+            .transpose()
+            .map_err(StorageError::from)
+    }
+
+    async fn rotate_session_tokens(
+        &self,
+        id: SessionId,
+        access_digest: TokenDigest,
+        refresh_digest: Option<TokenDigest>,
+        expires_at: Timestamp,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            "UPDATE sessions SET token_digest = $2, refresh_token_digest = $3, expires_at = $4, last_seen_at = $5
+             WHERE id = $1",
+        )
+        .bind(id.0 as i64)
+        .bind(access_digest.0.as_slice())
+        .bind(refresh_digest.map(|d| d.0.to_vec()))
+        .bind(expires_at.unix())
+        .bind(Timestamp::now().unix())
+        .execute(&self.pool)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(())
     }
 
     async fn touch_session(&self, id: SessionId, at: Timestamp) -> Result<(), StorageError> {

@@ -102,10 +102,7 @@ impl RateLimiter {
 
     /// Number of currently tracked keys (bounded by `max_entries`).
     pub fn tracked_keys(&self) -> usize {
-        self.buckets
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.buckets.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 }
 

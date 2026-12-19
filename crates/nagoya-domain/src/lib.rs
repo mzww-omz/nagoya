@@ -25,8 +25,10 @@ mod user;
 pub use beatmap::{BeatmapIdentity, BeatmapStatus};
 pub use channel::{Channel, PrivateConversation};
 pub use client::{ClientKind, CredentialKind};
-pub use ids::{BeatmapId, BeatmapsetId, RoomId, ScoreId, SessionId, UserId, Username, UsernameError};
-pub use mods::ModConfiguration;
+pub use ids::{
+    BeatmapId, BeatmapsetId, RoomId, ScoreId, SessionId, UserId, Username, UsernameError,
+};
+pub use mods::{legacy_bits, ModConfiguration};
 pub use multiplayer::{MultiplayerRoom, RoomState};
 pub use ranking::RankingCategory;
 pub use ruleset::{GameMode, Ruleset};

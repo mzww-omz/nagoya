@@ -1,0 +1,22 @@
+[package]
+name = "nagoya-lazer-gateway"
+description = "osu!lazer gateway foundation for Nagoya: OAuth token endpoint and API v2 subset"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-domain = { path = "../nagoya-domain" }
+nagoya-core = { path = "../nagoya-core" }
+nagoya-auth = { path = "../nagoya-auth" }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "macros", "form", "json", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "net", "rt"] }
+tracing = "0.1"
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
+nagoya-storage = { path = "../nagoya-storage" }

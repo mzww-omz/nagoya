@@ -145,7 +145,10 @@ mod tests {
 
     #[test]
     fn unsupported_combinations_are_rejected() {
-        assert_eq!(GameMode::compose(Ruleset::Mania, RankingCategory::Relax), None);
+        assert_eq!(
+            GameMode::compose(Ruleset::Mania, RankingCategory::Relax),
+            None
+        );
         assert_eq!(
             GameMode::compose(Ruleset::Taiko, RankingCategory::Autopilot),
             None

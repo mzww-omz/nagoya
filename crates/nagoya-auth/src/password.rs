@@ -39,11 +39,7 @@ impl PasswordHasher {
     ///
     /// Returns `Ok(false)` on mismatch; `Err` only when the stored hash
     /// itself is malformed.
-    pub fn verify(
-        &self,
-        credential: &str,
-        stored_phc: &str,
-    ) -> Result<bool, PasswordHasherError> {
+    pub fn verify(&self, credential: &str, stored_phc: &str) -> Result<bool, PasswordHasherError> {
         let parsed = PasswordHash::new(stored_phc)
             .map_err(|e| PasswordHasherError::MalformedStoredHash(e.to_string()))?;
         Ok(Argon2::default()

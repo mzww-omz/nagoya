@@ -23,6 +23,7 @@ use clap::{Parser, Subcommand};
 use nagoya_bancho_gateway::{router as bancho_router, BanchoGatewayConfig, BanchoGatewayState};
 use nagoya_core::{AccountService, AuthRateLimit, PresenceService, SessionService};
 use nagoya_domain::CredentialKind;
+use nagoya_lazer_gateway::{router as lazer_router, LazerGatewayState};
 use nagoya_storage::MemoryStorage;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
@@ -180,6 +181,14 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             .unwrap_or(86_400),
     );
 
+    let bancho_config = BanchoGatewayConfig {
+        session_ttl,
+        welcome_message: std::env::var("NAGOYA_WELCOME_MESSAGE")
+            .unwrap_or_else(|_| "Welcome to Nagoya.".to_owned()),
+        ..BanchoGatewayConfig::default()
+    };
+    // Both gateways share the same core services (accounts, sessions,
+    // presence) — the crossplay foundation (project requirements §8, §13).
     let accounts = Arc::new(AccountService::new(
         storage.user_repository(),
         AuthRateLimit::default(),
@@ -190,22 +199,24 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     ));
     let presence = Arc::new(PresenceService::new());
 
-    let bancho_config = BanchoGatewayConfig {
-        session_ttl,
-        welcome_message: std::env::var("NAGOYA_WELCOME_MESSAGE")
-            .unwrap_or_else(|_| "Welcome to Nagoya.".to_owned()),
-        ..BanchoGatewayConfig::default()
-    };
     let bancho_state = Arc::new(BanchoGatewayState::new(
+        accounts.clone(),
+        sessions.clone(),
+        presence.clone(),
+        bancho_config,
+    ));
+    let lazer_state = Arc::new(LazerGatewayState::new(
         accounts,
         sessions,
         presence,
-        bancho_config,
+        session_ttl,
     ));
 
-    let app = bancho_router(bancho_state);
+    let app = axum::Router::new()
+        .merge(bancho_router(bancho_state))
+        .merge(lazer_router(lazer_state));
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
-    info!(%args.bind, "nagoya server listening (bancho gateway)");
+    info!(%args.bind, "nagoya server listening (bancho + lazer gateways)");
 
     axum::serve(
         listener,

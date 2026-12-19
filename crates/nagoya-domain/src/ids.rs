@@ -18,9 +18,10 @@ impl UserId {
         (raw > 0).then_some(Self(raw))
     }
 
-    /// Construct without validation. Only for trusted internal use
-    /// (e.g. database rows already known to be valid).
-    pub(crate) fn new_trusted(raw: i32) -> Self {
+    /// Construct without validation. Intended for storage adapters
+    /// reconstructing already-validated rows; never use with untrusted
+    /// input.
+    pub fn new_trusted(raw: i32) -> Self {
         Self(raw)
     }
 
@@ -59,16 +60,19 @@ impl Username {
         if raw.starts_with(' ') || raw.ends_with(' ') {
             return Err(UsernameError::LeadingOrTrailingSpace);
         }
-        if raw.chars().any(|c| {
-            !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '[' | ']' | ' '))
-        }) {
+        if raw
+            .chars()
+            .any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '[' | ']' | ' ')))
+        {
             return Err(UsernameError::InvalidCharacters);
         }
         Ok(Self(raw.to_owned()))
     }
 
-    /// Construct without validation. Only for trusted internal use.
-    pub(crate) fn new_trusted(raw: String) -> Self {
+    /// Construct without validation. Intended for storage adapters
+    /// reconstructing already-validated rows; never use with untrusted
+    /// input.
+    pub fn new_trusted(raw: String) -> Self {
         Self(raw)
     }
 
@@ -122,7 +126,10 @@ impl BeatmapId {
         (raw > 0).then_some(Self(raw))
     }
 
-    pub(crate) fn new_trusted(raw: u64) -> Self {
+    /// Construct without validation. Intended for storage adapters
+    /// reconstructing already-validated rows; never use with untrusted
+    /// input.
+    pub fn new_trusted(raw: u64) -> Self {
         Self(raw)
     }
 
@@ -146,7 +153,10 @@ impl BeatmapsetId {
         (raw > 0).then_some(Self(raw))
     }
 
-    pub(crate) fn new_trusted(raw: u64) -> Self {
+    /// Construct without validation. Intended for storage adapters
+    /// reconstructing already-validated rows; never use with untrusted
+    /// input.
+    pub fn new_trusted(raw: u64) -> Self {
         Self(raw)
     }
 

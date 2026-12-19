@@ -30,6 +30,7 @@ struct UserRow {
 struct SessionRow {
     session: PlayerSession,
     token_digest: TokenDigest,
+    refresh_token_digest: Option<TokenDigest>,
 }
 
 #[derive(Debug, Default)]
@@ -39,6 +40,7 @@ struct Inner {
     next_user_id: i32,
     sessions_by_id: HashMap<u64, SessionRow>,
     session_id_by_digest: HashMap<TokenDigest, u64>,
+    session_id_by_refresh_digest: HashMap<TokenDigest, u64>,
     next_session_id: u64,
 }
 
@@ -157,9 +159,13 @@ impl SessionRepository for MemoryStorage {
             SessionRow {
                 session: session.clone(),
                 token_digest: new.token_digest,
+                refresh_token_digest: new.refresh_token_digest,
             },
         );
         inner.session_id_by_digest.insert(new.token_digest, id);
+        if let Some(refresh) = new.refresh_token_digest {
+            inner.session_id_by_refresh_digest.insert(refresh, id);
+        }
         Ok(session)
     }
 
@@ -173,6 +179,45 @@ impl SessionRepository for MemoryStorage {
             .get(digest)
             .and_then(|id| inner.sessions_by_id.get(id))
             .map(|row| row.session.clone()))
+    }
+
+    async fn find_session_by_refresh_digest(
+        &self,
+        digest: &TokenDigest,
+    ) -> Result<Option<PlayerSession>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner
+            .session_id_by_refresh_digest
+            .get(digest)
+            .and_then(|id| inner.sessions_by_id.get(id))
+            .map(|row| row.session.clone()))
+    }
+
+    async fn rotate_session_tokens(
+        &self,
+        id: SessionId,
+        access_digest: TokenDigest,
+        refresh_digest: Option<TokenDigest>,
+        expires_at: Timestamp,
+    ) -> Result<(), StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mut row) = inner.sessions_by_id.remove(&id.0) else {
+            return Ok(());
+        };
+        inner.session_id_by_digest.remove(&row.token_digest);
+        if let Some(old_refresh) = row.refresh_token_digest {
+            inner.session_id_by_refresh_digest.remove(&old_refresh);
+        }
+        row.token_digest = access_digest;
+        row.refresh_token_digest = refresh_digest;
+        row.session.expires_at = expires_at;
+        row.session.last_seen_at = Timestamp::now();
+        inner.session_id_by_digest.insert(access_digest, id.0);
+        if let Some(refresh) = refresh_digest {
+            inner.session_id_by_refresh_digest.insert(refresh, id.0);
+        }
+        inner.sessions_by_id.insert(id.0, row);
+        Ok(())
     }
 
     async fn touch_session(&self, id: SessionId, at: Timestamp) -> Result<(), StorageError> {
@@ -207,6 +252,9 @@ impl SessionRepository for MemoryStorage {
         for id in expired {
             if let Some(row) = inner.sessions_by_id.remove(&id) {
                 inner.session_id_by_digest.remove(&row.token_digest);
+                if let Some(refresh) = row.refresh_token_digest {
+                    inner.session_id_by_refresh_digest.remove(&refresh);
+                }
             }
         }
         Ok(count)

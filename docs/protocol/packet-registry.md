@@ -16,7 +16,7 @@ round-trip/malformed tests in `nagoya-bancho-protocol`.
 |---|---|---|---|
 | 0 | CHANGE_ACTION | u8 action, string info_text, string map_md5, u32 mods, u8 mode, i32 map_id (`ChangeAction.__init__`) | Documented |
 | 1 | SEND_PUBLIC_MESSAGE | message (`SendMessage.__init__`) | Documented |
-| 2 | LOGOUT | — | Documented |
+| 2 | LOGOUT | i32 reserved (`Logout.__init__` reads and ignores an i32) | Documented |
 | 3 | REQUEST_STATUS_UPDATE | — | Documented |
 | 4 | PING | — (`Ping.handle`) | Documented |
 | 16 | START_SPECTATING | i32 user_id | Uninvestigated |
@@ -59,7 +59,7 @@ round-trip/malformed tests in `nagoya-bancho-protocol`.
 | 90 | MATCH_CHANGE_PASSWORD | match structure | Uninvestigated |
 | 93 | TOURNAMENT_MATCH_INFO_REQUEST | i32 match_id | Uninvestigated |
 | 97 | USER_PRESENCE_REQUEST | i32_list (i16 length) of user IDs | Documented |
-| 98 | USER_PRESENCE_REQUEST_ALL | — | Documented |
+| 98 | USER_PRESENCE_REQUEST_ALL | i32 ingame_time (`UserPresenceRequestAll.__init__`; only used when >256 players visible) | Documented |
 | 99 | TOGGLE_BLOCK_NON_FRIEND_DMS | — | Uninvestigated |
 | 108 | TOURNAMENT_JOIN_MATCH_CHANNEL | i32 match_id | Uninvestigated |
 | 109 | TOURNAMENT_LEAVE_MATCH_CHANNEL | i32 match_id | Uninvestigated |

@@ -1,0 +1,275 @@
+//! OAuth2 token endpoint (`POST /oauth/token`).
+//!
+//! Client contract verified against ppy/osu @ `88a1332`
+//! `osu.Game/Online/API/OAuth.cs` (primary evidence, MIT):
+//!
+//! - Request: form parameters `grant_type` ("password" | "refresh_token"),
+//!   `client_id`, `client_secret`, `scope` ("*"), plus `username` +
+//!   `password` (password grant) or `refresh_token` (refresh grant).
+//! - Response: JSON `access_token`, `expires_in`, `refresh_token`
+//!   (`osu.Game/Online/API/OAuthToken.cs`).
+//! - Error: JSON `error`, `message`, `hint` (`OAuthError` in OAuth.cs).
+//!
+//! Nagoya issues its own opaque tokens backed by the shared session
+//! service; only SHA-256 digests are persisted (ADR-0005). `client_id` /
+//! `client_secret` are accepted but not validated — Nagoya is not the
+//! issuer of ppy's official client credentials (docs/security.md).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Form;
+use nagoya_auth::SessionToken;
+use nagoya_core::{AccountService, AuthError, PresenceService, SessionService};
+use nagoya_domain::{ClientKind, CredentialKind};
+use serde::{Deserialize, Serialize};
+use tracing::{debug, info, warn};
+
+/// Shared state for the lazer gateway.
+pub struct LazerGatewayState {
+    pub accounts: Arc<AccountService>,
+    pub sessions: Arc<SessionService>,
+    pub presence: Arc<PresenceService>,
+    /// Access token TTL (also the session TTL used at login).
+    pub access_token_ttl: Duration,
+    /// Lazily reported client version for sessions created through this
+    /// gateway (lazer does not send a version at token time).
+    pub client_version: String,
+}
+
+impl LazerGatewayState {
+    /// Create the gateway state.
+    pub fn new(
+        accounts: Arc<AccountService>,
+        sessions: Arc<SessionService>,
+        presence: Arc<PresenceService>,
+        access_token_ttl: Duration,
+    ) -> Self {
+        Self {
+            accounts,
+            sessions,
+            presence,
+            access_token_ttl,
+            client_version: "unknown".to_owned(),
+        }
+    }
+}
+
+/// Form-encoded token request (pp y/osu `AccessTokenRequest.PrePerform`).
+#[derive(Debug, Deserialize)]
+pub struct TokenRequest {
+    grant_type: String,
+    #[allow(dead_code)]
+    client_id: Option<String>,
+    #[allow(dead_code)]
+    client_secret: Option<String>,
+    #[allow(dead_code)]
+    scope: Option<String>,
+    username: Option<String>,
+    password: Option<String>,
+    refresh_token: Option<String>,
+}
+
+/// Token success response (ppy/osu `OAuthToken` JSON shape).
+#[derive(Debug, Serialize)]
+struct TokenResponse {
+    access_token: String,
+    token_type: &'static str,
+    expires_in: u64,
+    refresh_token: String,
+}
+
+/// Token error response (ppy/osu `OAuthError` JSON shape).
+#[derive(Debug, Serialize)]
+struct OAuthErrorBody {
+    error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint: Option<String>,
+}
+
+fn oauth_error(status: StatusCode, error: &str, message: &str, hint: Option<&str>) -> Response {
+    (
+        status,
+        axum::Json(OAuthErrorBody {
+            error: error.to_owned(),
+            message: Some(message.to_owned()),
+            hint: hint.map(str::to_owned),
+        }),
+    )
+        .into_response()
+}
+
+/// `POST /oauth/token`.
+pub async fn token_endpoint(
+    State(state): State<Arc<LazerGatewayState>>,
+    Form(request): Form<TokenRequest>,
+) -> Response {
+    match request.grant_type.as_str() {
+        "password" => password_grant(state, request).await,
+        "refresh_token" => refresh_grant(state, request).await,
+        other => {
+            debug!(grant_type = %other, "unsupported grant type");
+            oauth_error(
+                StatusCode::BAD_REQUEST,
+                "unsupported_grant_type",
+                "Supported grant types: password, refresh_token.",
+                None,
+            )
+        }
+    }
+}
+
+async fn password_grant(state: Arc<LazerGatewayState>, request: TokenRequest) -> Response {
+    let (Some(username), Some(password)) = (request.username, request.password) else {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "username and password are required for the password grant.",
+            None,
+        );
+    };
+
+    // Client IP is not available at this layer in v0.1.0; the account
+    // service still rate-limits per username (documented limitation,
+    // docs/security.md).
+    let user = match state
+        .accounts
+        .authenticate(&username, &password, CredentialKind::RawPassword, "lazer")
+        .await
+    {
+        Ok(user) => user,
+        Err(AuthError::RateLimited(_)) => {
+            return oauth_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "invalid_client",
+                "Too many authentication attempts. Please wait and try again.",
+                None,
+            );
+        }
+        Err(err) => {
+            debug!(%err, "lazer password grant failed");
+            return oauth_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_grant",
+                "Authentication failed.",
+                Some("Check your username and password."),
+            );
+        }
+    };
+
+    issue_tokens(state, user.id, &user.username).await
+}
+
+async fn refresh_grant(state: Arc<LazerGatewayState>, request: TokenRequest) -> Response {
+    let Some(refresh_raw) = request.refresh_token else {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "refresh_token is required for the refresh_token grant.",
+            None,
+        );
+    };
+    let Some(refresh_token) = SessionToken::parse(&refresh_raw) else {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_grant",
+            "The refresh token is invalid.",
+            None,
+        );
+    };
+
+    match state.sessions.refresh(&refresh_token).await {
+        Ok(Some((session, access, refresh))) => {
+            let user = match state.accounts.find_user(session.user_id).await {
+                Ok(Some(user)) => user,
+                _ => {
+                    return oauth_error(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_grant",
+                        "The refresh token is invalid.",
+                        None,
+                    );
+                }
+            };
+            info!(%session.user_id, username = %user.username, "lazer token refreshed");
+            token_response(&state, access, refresh)
+        }
+        Ok(None) => oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_grant",
+            "The refresh token is invalid or expired.",
+            None,
+        ),
+        Err(err) => {
+            warn!(%err, "refresh flow failed");
+            oauth_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "The authorization server encountered an error.",
+                None,
+            )
+        }
+    }
+}
+
+async fn issue_tokens(
+    state: Arc<LazerGatewayState>,
+    user_id: nagoya_domain::UserId,
+    username: &nagoya_domain::Username,
+) -> Response {
+    let client_kind = ClientKind::Lazer {
+        version: state.client_version.clone(),
+    };
+    match state
+        .sessions
+        .login_with_refresh(user_id, client_kind)
+        .await
+    {
+        Ok((session, access, refresh)) => {
+            // Presence is shared with the stable gateway (crossplay
+            // foundation, project requirements §13).
+            if let Ok(Some(user)) = state.accounts.find_user(user_id).await {
+                state.presence.sign_in(
+                    session.id,
+                    &user,
+                    &ClientKind::Lazer {
+                        version: state.client_version.clone(),
+                    },
+                );
+            }
+            info!(%user_id, %username, "lazer login (password grant)");
+            token_response(&state, access, refresh)
+        }
+        Err(err) => {
+            warn!(%err, "lazer session creation failed");
+            oauth_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "The authorization server encountered an error.",
+                None,
+            )
+        }
+    }
+}
+
+fn token_response(
+    state: &LazerGatewayState,
+    access: SessionToken,
+    refresh: SessionToken,
+) -> Response {
+    (
+        StatusCode::OK,
+        axum::Json(TokenResponse {
+            access_token: access.reveal().to_owned(),
+            token_type: "Bearer",
+            expires_in: state.access_token_ttl.as_secs(),
+            refresh_token: refresh.reveal().to_owned(),
+        }),
+    )
+        .into_response()
+}

@@ -49,7 +49,31 @@ impl SessionService {
         client_kind: ClientKind,
         ttl: Duration,
     ) -> Result<(PlayerSession, SessionToken), SessionError> {
+        let (session, token, _) = self.login_inner(user_id, client_kind, ttl, false).await?;
+        Ok((session, token))
+    }
+
+    /// Log in issuing an OAuth refresh token alongside the access token
+    /// (lazer gateway token lifecycle).
+    pub async fn login_with_refresh(
+        &self,
+        user_id: UserId,
+        client_kind: ClientKind,
+    ) -> Result<(PlayerSession, SessionToken, SessionToken), SessionError> {
+        self.login_inner(user_id, client_kind, self.ttl, true)
+            .await
+            .map(|(s, a, r)| (s, a, r.expect("refresh requested")))
+    }
+
+    async fn login_inner(
+        &self,
+        user_id: UserId,
+        client_kind: ClientKind,
+        ttl: Duration,
+        with_refresh: bool,
+    ) -> Result<(PlayerSession, SessionToken, Option<SessionToken>), SessionError> {
         let token = SessionToken::generate();
+        let refresh = with_refresh.then(SessionToken::generate);
         let now = Timestamp::now();
         let expires_at = now.add_seconds(ttl.as_secs() as i64);
         let session = self
@@ -58,11 +82,55 @@ impl SessionService {
                 user_id,
                 client_kind,
                 token_digest: token.digest(),
+                refresh_token_digest: refresh.as_ref().map(SessionToken::digest),
                 created_at: now,
                 expires_at,
             })
             .await?;
-        Ok((session, token))
+        Ok((session, token, refresh))
+    }
+
+    /// OAuth refresh flow: exchange a refresh token for a new access
+    /// token (and a rotated refresh token). Returns `Ok(None)` when the
+    /// refresh token is unknown, revoked or expired.
+    pub async fn refresh(
+        &self,
+        refresh_token: &SessionToken,
+    ) -> Result<Option<(PlayerSession, SessionToken, SessionToken)>, SessionError> {
+        let digest = refresh_token.digest();
+        let Some(session) = self
+            .sessions
+            .find_session_by_refresh_digest(&digest)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let now = Timestamp::now();
+        if !session.is_usable_at(now) {
+            if session.state == SessionState::Active {
+                self.sessions
+                    .set_session_state(session.id, SessionState::Expired)
+                    .await?;
+            }
+            return Ok(None);
+        }
+        let new_access = SessionToken::generate();
+        let new_refresh = SessionToken::generate();
+        let expires_at = now.add_seconds(self.ttl.as_secs() as i64);
+        self.sessions
+            .rotate_session_tokens(
+                session.id,
+                new_access.digest(),
+                Some(new_refresh.digest()),
+                expires_at,
+            )
+            .await?;
+        let rotated = PlayerSession {
+            expires_at,
+            last_seen_at: now,
+            ..session
+        };
+        Ok(Some((rotated, new_access, new_refresh)))
     }
 
     /// Resolve a bearer token to a usable session.

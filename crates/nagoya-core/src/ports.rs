@@ -37,12 +37,15 @@ pub struct NewUser {
 }
 
 /// The data required to create a session. The ID is assigned by the
-/// adapter. Only the token digest is stored.
+/// adapter. Only token digests are stored, never bearer tokens.
 #[derive(Debug, Clone)]
 pub struct NewSession {
     pub user_id: UserId,
     pub client_kind: ClientKind,
     pub token_digest: TokenDigest,
+    /// OAuth refresh token digest (lazer gateway); `None` for stable
+    /// Bancho sessions.
+    pub refresh_token_digest: Option<TokenDigest>,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
 }
@@ -69,11 +72,27 @@ pub trait SessionRepository: Send + Sync {
     /// Create a session, assigning the next session ID.
     async fn create_session(&self, new: &NewSession) -> Result<PlayerSession, StorageError>;
 
-    /// Find a session by its token digest.
+    /// Find a session by its access token digest.
     async fn find_session_by_digest(
         &self,
         digest: &TokenDigest,
     ) -> Result<Option<PlayerSession>, StorageError>;
+
+    /// Find a session by its OAuth refresh token digest (lazer gateway).
+    async fn find_session_by_refresh_digest(
+        &self,
+        digest: &TokenDigest,
+    ) -> Result<Option<PlayerSession>, StorageError>;
+
+    /// Rotate a session's token digests (OAuth refresh flow) and extend
+    /// its expiry. The session ID and user stay the same.
+    async fn rotate_session_tokens(
+        &self,
+        id: SessionId,
+        access_digest: TokenDigest,
+        refresh_digest: Option<TokenDigest>,
+        expires_at: Timestamp,
+    ) -> Result<(), StorageError>;
 
     /// Update the last-seen timestamp.
     async fn touch_session(&self, id: SessionId, at: Timestamp) -> Result<(), StorageError>;

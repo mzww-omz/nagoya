@@ -17,6 +17,7 @@ nagoya-auth = { path = "../nagoya-auth" }
 nagoya-storage = { path = "../nagoya-storage", features = ["postgres"] }
 nagoya-bancho-protocol = { path = "../nagoya-bancho-protocol" }
 nagoya-bancho-gateway = { path = "../nagoya-bancho-gateway" }
+nagoya-lazer-gateway = { path = "../nagoya-lazer-gateway" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "sync"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "macros"] }
 clap = { version = "4", features = ["derive", "env"] }

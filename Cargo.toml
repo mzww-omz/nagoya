@@ -7,6 +7,7 @@ members = [
     "crates/nagoya-core",
     "crates/nagoya-domain",
     "crates/nagoya-storage",
+    "crates/nagoya-lazer-gateway",
     "crates/nagoya-server",
 ]
 exclude = ["fuzz"]

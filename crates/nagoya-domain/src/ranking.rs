@@ -27,7 +27,7 @@ impl RankingCategory {
         }
     }
 
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
             "vanilla" => Some(Self::Vanilla),
             "relax" => Some(Self::Relax),

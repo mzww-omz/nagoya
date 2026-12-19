@@ -60,6 +60,9 @@ impl BeatmapStatus {
 
     /// True when scores on this beatmap count toward ranked statistics.
     pub fn is_ranked_like(self) -> bool {
-        matches!(self, Self::Ranked | Self::Approved | Self::Qualified | Self::Loved)
+        matches!(
+            self,
+            Self::Ranked | Self::Approved | Self::Qualified | Self::Loved
+        )
     }
 }

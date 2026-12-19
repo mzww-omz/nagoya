@@ -95,10 +95,7 @@ impl PresenceService {
             sessions: HashMap::new(),
         });
         let first_session = entry.sessions.is_empty();
-        entry
-            .sessions
-            .entry(session_id)
-            .or_default();
+        entry.sessions.entry(session_id).or_default();
         let presence = entry.presence.clone();
 
         if first_session {
