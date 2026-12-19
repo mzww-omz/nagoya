@@ -174,7 +174,7 @@ fn beatmap_set_json(set: &BeatmapSetMetadata) -> Value {
         "ranked": set.status.official_code(),
         "bpm": set.bpm,
         "source": set.source,
-        "tags": set.tags,
+        "tags": set.tags.join(" "),
         "video": set.has_video,
         "storyboard": set.has_storyboard,
         "nsfw": false,
