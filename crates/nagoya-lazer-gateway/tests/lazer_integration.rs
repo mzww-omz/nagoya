@@ -263,6 +263,21 @@ async fn password_grant_issues_working_token_pair() {
     .await;
     assert_eq!(me_osu.status, 200);
 
+    // Trailing-slash variant: the actual client requests "me/" when no
+    // ruleset is given (GetMeRequest `Target => $"me/{Ruleset?.ShortName}"`,
+    // observed 2026-12-19: GET /api/v2/me/ -> 404 before the route existed).
+    let me_slash = request(
+        server.addr,
+        "GET",
+        "/api/v2/me/",
+        &[("Authorization", &format!("Bearer {access}"))],
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(me_slash.status, 200);
+    assert_eq!(me_slash.json()["username"].as_str(), Some("alice"));
+
     // Unknown ruleset is a 404.
     let me_bad = request(
         server.addr,

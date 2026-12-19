@@ -53,6 +53,11 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
     Router::new()
         .route("/oauth/token", post(oauth::token_endpoint))
         .route("/api/v2/me", get(me::me_endpoint))
+        // The actual client requests "me/" (trailing slash) when no
+        // ruleset is given: ppy/osu @ 88a1332 GetMeRequest
+        // `Target => $"me/{Ruleset?.ShortName}"` (observed 2026-12-19:
+        // GET /api/v2/me/ -> 404 before this route existed).
+        .route("/api/v2/me/", get(me::me_endpoint))
         .route("/api/v2/me/{*ruleset}", get(me::me_endpoint))
         // Requested by the actual lazer client before login; contract per
         // ppy/osu @ 88a1332 GetSeasonalBackgroundsRequest/APISeasonalBackgrounds.
