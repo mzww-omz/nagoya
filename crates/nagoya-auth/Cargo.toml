@@ -1,0 +1,15 @@
+[package]
+name = "nagoya-auth"
+description = "Credential hashing, session tokens and authentication rate limiting for Nagoya"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-domain = { path = "../nagoya-domain" }
+argon2 = "0.5"
+rand = "0.8"
+sha2 = "0.10"
+subtle = "2"
+thiserror.workspace = true
