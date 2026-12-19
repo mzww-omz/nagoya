@@ -24,11 +24,11 @@ echo "== [2/6] PostgreSQL (docker, lab database) =="
 if ! docker ps --format '{{.Names}}' | grep -q '^nagoya-lab-pg$'; then
   docker rm -f nagoya-lab-pg >/dev/null 2>&1 || true
   docker run -d --name nagoya-lab-pg \
-    -e POSTGRES_PASSWORD=nagoya -e POSTGRES_DB=nagoya_lab \
+    -e POSTGRES_PASSWORD="${LAB_PG_PASSWORD:-postgres}" -e POSTGRES_DB=nagoya_lab \
     -p 127.0.0.1:55433:5432 postgres:18-alpine >/dev/null
   sleep 3
 fi
-export NAGOYA_DATABASE_URL="postgres://postgres:nagoya@127.0.0.1:55433/nagoya_lab"
+export NAGOYA_DATABASE_URL="postgres://postgres:${LAB_PG_PASSWORD:-postgres}@127.0.0.1:55433/nagoya_lab"
 echo "database: $NAGOYA_DATABASE_URL"
 
 echo "== [3/6] lab certificates =="

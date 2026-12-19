@@ -6,7 +6,7 @@
 //! tests must not run concurrently (DB_LOCK).
 //!
 //! ```sh
-//! NAGOYA_TEST_DATABASE_URL=postgres://postgres:nagoya@127.0.0.1:55432/nagoya_test \
+//! NAGOYA_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/nagoya_test \
 //!   cargo test -p nagoya-storage --features postgres --test social_postgres
 //! ```
 

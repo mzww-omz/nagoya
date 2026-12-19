@@ -1,20 +1,30 @@
 #!/usr/bin/env bash
-# Create isolated lab test accounts (v0.3.1). Test credentials only;
-# never production osu! accounts. Idempotent-ish: skips existing names.
+# Create isolated lab test accounts (v0.3.1).
+#
+# Credentials are NOT stored in this script or the repository: they
+# must be provided via environment variables for the local lab only.
+# Never use production osu! accounts or credentials.
+#
+# Required environment:
+#   LAB_STABLE_PASSWORD  password for the stable-format (MD5) accounts
+#   LAB_LAZER_PASSWORD   password for the lazer-format (raw) account
+# Optional environment:
+#   NAGOYA_DATABASE_URL  defaults to the local lab database
 set -euo pipefail
+
+: "${LAB_STABLE_PASSWORD:?set LAB_STABLE_PASSWORD for the local lab only}"
+: "${LAB_LAZER_PASSWORD:?set LAB_LAZER_PASSWORD for the local lab only}"
 
 LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OSS_DIR="$(cd "$LAB_DIR/../.." && pwd)"
 WORK="$LAB_DIR/work"
 cd "$OSS_DIR"
 
-export NAGOYA_DATABASE_URL="${NAGOYA_DATABASE_URL:-postgres://postgres:nagoya@127.0.0.1:55433/nagoya_lab}"
+export NAGOYA_DATABASE_URL="${NAGOYA_DATABASE_URL:-postgres://postgres:postgres@127.0.0.1:55433/nagoya_lab}"
 
 # Stable-format account: credential is the MD5 hex the stable client
-# sends. Lab password: "labstable" (MD5 below, computed at runtime).
-STABLE_MD5="$(printf 'labstable' | md5sum | cut -d' ' -f1)"
-# Lazer-format account: raw password (OAuth password grant).
-LAZER_PASSWORD="lablazer"
+# sends, computed at runtime from the provided password.
+STABLE_MD5="$(printf '%s' "$LAB_STABLE_PASSWORD" | md5sum | cut -d' ' -f1)"
 
 create() {
   local username="$1" kind="$2" credential="$3"
@@ -27,11 +37,10 @@ create() {
 }
 
 create "labstable" "stable-md5-hex" "$STABLE_MD5"
-create "lablazer" "raw-password" "$LAZER_PASSWORD"
+create "lablazer" "raw-password" "$LAB_LAZER_PASSWORD"
 create "labpeer" "stable-md5-hex" "$STABLE_MD5"
 
 echo
-echo "lab accounts (test credentials, not for production):"
-echo "  stable:  labstable / labstable   (also labpeer / labstable)"
-echo "  lazer:   lablazer  / lablazer"
-echo "  stable MD5 credential: $STABLE_MD5"
+echo "lab accounts created (credentials provided via environment, not stored):"
+echo "  stable-format: labstable, labpeer"
+echo "  lazer-format:  lablazer"
