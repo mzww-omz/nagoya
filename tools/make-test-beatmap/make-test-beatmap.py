@@ -91,11 +91,16 @@ def generate_osu(path: str, title: str, artist: str, creator: str,
         "[HitObjects]",
     ]
     # A gentle zig-zag of circles, well inside the playfield.
+    # The osu! playfield is 512x384; with CS4 the circle radius is
+    # ~36.5px, so positions stay within [64, 448] x [64, 320] to keep
+    # every circle fully inside the border (the previous scheme
+    # 128 + (i%4)*256 reached x=896, far outside the 512-wide
+    # playfield — actual-client evidence 2026-12-19).
     start = 3000
     for i in range(objects):
         t = start + i * interval_ms
-        x = 128 + (i % 4) * 256
-        y = 192 + (i % 3) * 128
+        x = 64 + (i % 4) * 128
+        y = 64 + (i % 3) * 128
         lines.append(f"{x},{y},{t},1,0,0:0:0:0:")
     with open(path, "w", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
@@ -113,6 +118,8 @@ def main() -> int:
     parser.add_argument("--artist", default="Nagoya Lab")
     parser.add_argument("--creator", default="nagoya-lab")
     parser.add_argument("--version", default="Circuits")
+    parser.add_argument("--creator-user-id", type=int, default=4,
+                        help="user id attributed as the set creator (default: 4, the lab account)")
     parser.add_argument("--featured-artist", action="store_true",
                         help="declare the set as a featured-artist set "
                              "(operator-declared metadata)")
@@ -137,6 +144,10 @@ def main() -> int:
         "title": args.title,
         "artist": args.artist,
         "creator": args.creator,
+        # The lab mapper account (lablazer, user_id 4) authors the
+        # synthetic set; the lazer lookup response carries this as the
+        # difficulty's user_id (APIBeatmap.AuthorID, non-nullable).
+        "creator_user_id": args.creator_user_id,
         "status": args.status,
         "bpm": args.bpm,
         "source": "Nagoya laboratory (original synthetic content)",
