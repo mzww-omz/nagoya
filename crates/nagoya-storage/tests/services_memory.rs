@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use nagoya_auth::SessionToken;
 use nagoya_core::{AccountService, AuthError, AuthRateLimit, RegisterError, SessionService};
-use nagoya_domain::{CredentialKind, SessionState};
+use nagoya_domain::{ClientKind, CredentialKind, SessionState};
 use nagoya_storage::MemoryStorage;
 
 const MD5_OF_PASSWORD: &str = "5f4dcc3b5aa765d61d8327deb882cf99";
@@ -253,4 +253,138 @@ async fn purge_removes_expired_sessions() {
     let purged = sessions.purge_expired().await.unwrap();
     assert_eq!(purged, 1);
     assert_eq!(storage.session_count(), 1);
+}
+
+#[tokio::test]
+async fn refresh_rotation_is_compare_and_swap() {
+    use nagoya_core::SessionRepository;
+    use nagoya_domain::Timestamp;
+
+    let (storage, _accounts, sessions) = services();
+    let user = nagoya_domain::UserId::new_trusted(3);
+    let (session, _access, refresh) = sessions
+        .login_with_refresh(
+            user,
+            ClientKind::Lazer {
+                version: "test".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let repo = storage.as_ref() as &dyn SessionRepository;
+    let presented = refresh.digest();
+    let new_access = SessionToken::generate();
+    let new_refresh = SessionToken::generate();
+    let expires_at = Timestamp::now().add_seconds(3600);
+
+    // First rotation with the presented digest succeeds.
+    let ok = repo
+        .rotate_session_tokens(
+            session.id,
+            Some(presented),
+            new_access.digest(),
+            Some(new_refresh.digest()),
+            expires_at,
+        )
+        .await
+        .unwrap();
+    assert!(ok);
+
+    // Replaying the same presented digest (concurrent reuse) fails and
+    // leaves the rotated row untouched.
+    let replay = repo
+        .rotate_session_tokens(
+            session.id,
+            Some(presented),
+            SessionToken::generate().digest(),
+            Some(SessionToken::generate().digest()),
+            expires_at,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+    let current = repo
+        .find_session_by_refresh_digest(&new_refresh.digest())
+        .await
+        .unwrap()
+        .expect("rotated refresh token resolves");
+    assert_eq!(current.id, session.id);
+
+    // A wrong expected digest also fails.
+    let wrong = repo
+        .rotate_session_tokens(
+            session.id,
+            Some(SessionToken::generate().digest()),
+            SessionToken::generate().digest(),
+            None,
+            expires_at,
+        )
+        .await
+        .unwrap();
+    assert!(!wrong);
+
+    // Rotation on a revoked session fails.
+    repo.set_session_state(session.id, SessionState::Revoked)
+        .await
+        .unwrap();
+    let revoked = repo
+        .rotate_session_tokens(
+            session.id,
+            Some(new_refresh.digest()),
+            SessionToken::generate().digest(),
+            Some(SessionToken::generate().digest()),
+            expires_at,
+        )
+        .await
+        .unwrap();
+    assert!(!revoked);
+}
+
+#[tokio::test]
+async fn concurrent_refresh_tokens_are_detected_and_revoked() {
+    let (_storage, accounts, sessions) = services();
+    let user = accounts
+        .register("alice", MD5_OF_PASSWORD, CredentialKind::StableMd5Hex)
+        .await
+        .unwrap();
+    let (_session, _access, refresh) = sessions
+        .login_with_refresh(
+            user.id,
+            ClientKind::Lazer {
+                version: "test".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+    // Two concurrent refreshes of the same token: exactly one may win.
+    let (a, b) = tokio::join!(sessions.refresh(&refresh), sessions.refresh(&refresh));
+    let outcomes = [a, b];
+    let winners = outcomes.iter().filter(|r| matches!(r, Ok(Some(_)))).count();
+    assert_eq!(winners, 1, "exactly one concurrent refresh may succeed");
+
+    // The presented token never resolves again.
+    assert!(matches!(
+        sessions.refresh(&refresh).await,
+        Ok(None) | Err(_)
+    ));
+
+    // If the loser detected the race, the session was revoked; either way
+    // no second token pair can ever be minted from the presented token.
+    let reuse_detected = outcomes
+        .iter()
+        .any(|r| matches!(r, Err(nagoya_core::SessionError::RefreshTokenReuse)));
+    if reuse_detected {
+        // Revocation response: the winner's fresh refresh token is dead too.
+        let winner = outcomes
+            .iter()
+            .find_map(|r| r.as_ref().ok().and_then(|o| o.as_ref()))
+            .expect("one winner");
+        let winner_refresh = &winner.2;
+        assert!(matches!(
+            sessions.refresh(winner_refresh).await,
+            Ok(None) | Err(_)
+        ));
+    }
 }

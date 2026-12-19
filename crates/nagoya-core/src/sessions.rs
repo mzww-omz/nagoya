@@ -6,6 +6,7 @@ use std::time::Duration;
 use nagoya_auth::{SessionToken, TokenDigest};
 use nagoya_domain::{ClientKind, PlayerSession, SessionId, SessionState, Timestamp, UserId};
 use thiserror::Error;
+use tracing::warn;
 
 use crate::ports::{NewSession, SessionRepository, StorageError};
 
@@ -14,6 +15,8 @@ use crate::ports::{NewSession, SessionRepository, StorageError};
 pub enum SessionError {
     #[error("storage failure: {0}")]
     Storage(#[from] StorageError),
+    #[error("concurrent refresh token use detected; session revoked")]
+    RefreshTokenReuse,
 }
 
 /// Manages player sessions over a [`SessionRepository`].
@@ -93,6 +96,11 @@ impl SessionService {
     /// OAuth refresh flow: exchange a refresh token for a new access
     /// token (and a rotated refresh token). Returns `Ok(None)` when the
     /// refresh token is unknown, revoked or expired.
+    ///
+    /// Concurrent use of the same refresh token is detected via the
+    /// compare-and-swap rotation: the loser of the race gets
+    /// [`SessionError::RefreshTokenReuse`] and the session is revoked
+    /// (OAuth 2.0 Security BCP refresh-token-reuse response).
     pub async fn refresh(
         &self,
         refresh_token: &SessionToken,
@@ -117,14 +125,26 @@ impl SessionService {
         let new_access = SessionToken::generate();
         let new_refresh = SessionToken::generate();
         let expires_at = now.add_seconds(self.ttl.as_secs() as i64);
-        self.sessions
+        let rotated = self
+            .sessions
             .rotate_session_tokens(
                 session.id,
+                Some(digest),
                 new_access.digest(),
                 Some(new_refresh.digest()),
                 expires_at,
             )
             .await?;
+        if !rotated {
+            // Another rotation consumed the presented refresh token first
+            // (or the session was revoked meanwhile). Treat the token as
+            // compromised and revoke the session.
+            warn!(session_id = ?session.id, %session.user_id, "concurrent refresh token use detected; revoking session");
+            self.sessions
+                .set_session_state(session.id, SessionState::Revoked)
+                .await?;
+            return Err(SessionError::RefreshTokenReuse);
+        }
         let rotated = PlayerSession {
             expires_at,
             last_seen_at: now,

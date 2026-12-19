@@ -153,3 +153,81 @@ async fn postgres_ping_and_migrations_are_idempotent() {
     let again = PostgresStorage::connect(&url).await.unwrap();
     again.ping().await.unwrap();
 }
+
+#[tokio::test]
+async fn postgres_refresh_rotation_is_compare_and_swap() {
+    use nagoya_auth::SessionToken;
+    use nagoya_core::SessionRepository;
+    use nagoya_domain::{ClientKind, Timestamp, UserId};
+
+    let _guard = DB_LOCK.lock().await;
+    let storage = require_db!();
+    let storage = Arc::new(storage);
+    let sessions = SessionService::new(storage.clone(), Duration::from_secs(3600));
+
+    let user = UserId::new_trusted(3);
+    let (session, _access, refresh) = sessions
+        .login_with_refresh(
+            user,
+            ClientKind::Lazer {
+                version: "test".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let repo = storage.as_ref() as &dyn SessionRepository;
+    let presented = refresh.digest();
+    let new_refresh = SessionToken::generate();
+    let expires_at = Timestamp::now().add_seconds(3600);
+
+    // First rotation with the presented digest succeeds.
+    let ok = repo
+        .rotate_session_tokens(
+            session.id,
+            Some(presented),
+            SessionToken::generate().digest(),
+            Some(new_refresh.digest()),
+            expires_at,
+        )
+        .await
+        .unwrap();
+    assert!(ok);
+
+    // Replaying the same presented digest fails (concurrent reuse).
+    let replay = repo
+        .rotate_session_tokens(
+            session.id,
+            Some(presented),
+            SessionToken::generate().digest(),
+            Some(SessionToken::generate().digest()),
+            expires_at,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+
+    // The rotated refresh token still resolves.
+    let current = repo
+        .find_session_by_refresh_digest(&new_refresh.digest())
+        .await
+        .unwrap()
+        .expect("rotated refresh token resolves");
+    assert_eq!(current.id, session.id);
+
+    // Rotation on a revoked session fails.
+    repo.set_session_state(session.id, SessionState::Revoked)
+        .await
+        .unwrap();
+    let revoked = repo
+        .rotate_session_tokens(
+            session.id,
+            Some(new_refresh.digest()),
+            SessionToken::generate().digest(),
+            Some(SessionToken::generate().digest()),
+            expires_at,
+        )
+        .await
+        .unwrap();
+    assert!(!revoked);
+}

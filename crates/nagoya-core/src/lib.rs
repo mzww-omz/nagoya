@@ -23,4 +23,4 @@ pub mod ports;
 pub use accounts::{AccountService, AuthError, AuthRateLimit, RegisterError};
 pub use ports::{NewSession, NewUser, SessionRepository, StorageError, StoredUser, UserRepository};
 pub use presence::{PresenceEvent, PresenceService, StatusCommand, MAXQUEUED_EVENTS};
-pub use sessions::SessionService;
+pub use sessions::{SessionError, SessionService};

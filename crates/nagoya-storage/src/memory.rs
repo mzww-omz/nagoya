@@ -196,13 +196,24 @@ impl SessionRepository for MemoryStorage {
     async fn rotate_session_tokens(
         &self,
         id: SessionId,
+        expected_refresh_digest: Option<TokenDigest>,
         access_digest: TokenDigest,
         refresh_digest: Option<TokenDigest>,
         expires_at: Timestamp,
-    ) -> Result<(), StorageError> {
+    ) -> Result<bool, StorageError> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(row) = inner.sessions_by_id.get(&id.0) else {
+            return Ok(false);
+        };
+        // Compare-and-swap: only rotate while the session is active and
+        // the presented refresh digest still matches.
+        if row.session.state != SessionState::Active
+            || row.refresh_token_digest != expected_refresh_digest
+        {
+            return Ok(false);
+        }
         let Some(mut row) = inner.sessions_by_id.remove(&id.0) else {
-            return Ok(());
+            return Ok(false);
         };
         inner.session_id_by_digest.remove(&row.token_digest);
         if let Some(old_refresh) = row.refresh_token_digest {
@@ -217,7 +228,7 @@ impl SessionRepository for MemoryStorage {
             inner.session_id_by_refresh_digest.insert(refresh, id.0);
         }
         inner.sessions_by_id.insert(id.0, row);
-        Ok(())
+        Ok(true)
     }
 
     async fn touch_session(&self, id: SessionId, at: Timestamp) -> Result<(), StorageError> {

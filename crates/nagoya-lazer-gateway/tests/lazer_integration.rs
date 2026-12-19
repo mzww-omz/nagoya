@@ -455,3 +455,51 @@ async fn enforcing_registry_allowlists_grants_per_client() {
         Some("unauthorized_client")
     );
 }
+
+#[tokio::test]
+async fn concurrent_refresh_token_use_never_mints_two_pairs() {
+    let server = TestServer::start().await;
+    server.register_raw_password_user("alice", "hunter2").await;
+
+    let login = post_form(
+        server.addr,
+        "/oauth/token",
+        "grant_type=password&client_id=5&client_secret=nagoya&scope=*&username=alice&password=hunter2",
+    )
+    .await;
+    assert_eq!(login.status, 200);
+    let refresh = login.json()["refresh_token"].as_str().unwrap().to_owned();
+
+    // Fire several concurrent refresh attempts with the same token.
+    // Regardless of interleaving, at most one may succeed: the rotation
+    // is compare-and-swap on the presented digest.
+    let body = format!(
+        "grant_type=refresh_token&client_id=5&client_secret=nagoya&scope=*&refresh_token={refresh}"
+    );
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let addr = server.addr;
+        let body = body.clone();
+        handles.push(tokio::spawn(async move {
+            post_form(addr, "/oauth/token", &body).await
+        }));
+    }
+    let mut successes = 0;
+    for handle in handles {
+        let response = handle.await.unwrap();
+        if response.status == 200 {
+            successes += 1;
+        } else {
+            assert_eq!(response.status, 400);
+            assert_eq!(response.json()["error"].as_str(), Some("invalid_grant"));
+        }
+    }
+    assert!(
+        successes <= 1,
+        "at most one concurrent refresh may succeed, got {successes}"
+    );
+
+    // The presented token is dead either way.
+    let reuse = post_form(server.addr, "/oauth/token", &body).await;
+    assert_eq!(reuse.status, 400);
+}

@@ -273,23 +273,30 @@ impl SessionRepository for PostgresStorage {
     async fn rotate_session_tokens(
         &self,
         id: SessionId,
+        expected_refresh_digest: Option<TokenDigest>,
         access_digest: TokenDigest,
         refresh_digest: Option<TokenDigest>,
         expires_at: Timestamp,
-    ) -> Result<(), StorageError> {
-        sqlx::query(
+    ) -> Result<bool, StorageError> {
+        // Compare-and-swap: rotate only while the session is active and
+        // the presented refresh digest still matches, so concurrent use
+        // of the same refresh token is detected (exactly one rotation
+        // wins).
+        let result = sqlx::query(
             "UPDATE sessions SET token_digest = $2, refresh_token_digest = $3, expires_at = $4, last_seen_at = $5
-             WHERE id = $1",
+             WHERE id = $1 AND state = 'active'
+               AND refresh_token_digest IS NOT DISTINCT FROM $6",
         )
         .bind(id.0 as i64)
         .bind(access_digest.0.as_slice())
         .bind(refresh_digest.map(|d| d.0.to_vec()))
         .bind(expires_at.unix())
         .bind(Timestamp::now().unix())
+        .bind(expected_refresh_digest.map(|d| d.0.to_vec()))
         .execute(&self.pool)
         .await
         .map_err(|e| StorageError::Other(e.to_string()))?;
-        Ok(())
+        Ok(result.rows_affected() == 1)
     }
 
     async fn touch_session(&self, id: SessionId, at: Timestamp) -> Result<(), StorageError> {

@@ -248,6 +248,17 @@ async fn refresh_grant(state: Arc<LazerGatewayState>, request: TokenRequest) -> 
             "The refresh token is invalid or expired.",
             None,
         ),
+        Err(nagoya_core::SessionError::RefreshTokenReuse) => {
+            // Concurrent use of the same refresh token: the session was
+            // revoked by the core service (OAuth 2.0 Security BCP).
+            warn!("refresh token reuse detected; session revoked");
+            oauth_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_grant",
+                "The refresh token is invalid or expired.",
+                None,
+            )
+        }
         Err(err) => {
             warn!(%err, "refresh flow failed");
             oauth_error(

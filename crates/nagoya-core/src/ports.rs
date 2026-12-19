@@ -86,13 +86,21 @@ pub trait SessionRepository: Send + Sync {
 
     /// Rotate a session's token digests (OAuth refresh flow) and extend
     /// its expiry. The session ID and user stay the same.
+    ///
+    /// Compare-and-swap: the rotation only applies while the session is
+    /// active and its current refresh token digest still equals
+    /// `expected_refresh_digest` (the digest the client presented).
+    /// Returns `Ok(false)` when the session no longer matches — another
+    /// rotation won the race (concurrent refresh-token use) or the session
+    /// was revoked meanwhile — and the caller must not issue tokens.
     async fn rotate_session_tokens(
         &self,
         id: SessionId,
+        expected_refresh_digest: Option<TokenDigest>,
         access_digest: TokenDigest,
         refresh_digest: Option<TokenDigest>,
         expires_at: Timestamp,
-    ) -> Result<(), StorageError>;
+    ) -> Result<bool, StorageError>;
 
     /// Update the last-seen timestamp.
     async fn touch_session(&self, id: SessionId, at: Timestamp) -> Result<(), StorageError>;
