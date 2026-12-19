@@ -85,19 +85,30 @@ Contract (bancho.py @ `f10c03a3` `app/api/domains/osu.py:626-702`,
 
 ### Blocker (honest status)
 
-Nagoya v0.2.0 does **not** implement the stable submission endpoint.
-The blocker is cryptographic, not architectural:
+Nagoya v0.2.0/v0.3.0 does **not** implement the stable submission
+endpoint. The blocker is cryptographic, not architectural:
 
 - The stable client encrypts submissions with Rijndael-256-CBC
   (256-bit blocks). No maintained, audited Rust crate implements
-  Rijndael with 256-bit blocks (the `rijndael` crate is a WIP stub;
-  the `aes` crate family is 128-bit blocks only — verified against
-  crates.io in this environment).
+  Rijndael with 256-bit blocks.
 - ADR-0005 prohibits implementing cryptographic primitives from
   scratch, so Nagoya will not hand-roll the cipher.
 - An endpoint that no real stable client can use (e.g. accepting
   unencrypted submissions) would deviate from the verified contract and
   is deliberately not provided.
+
+### Re-investigation (v0.3.0 milestone §2)
+
+Re-examined during the v0.3.0 milestone; the limitation is retained.
+Evidence gathered:
+
+| Option | Finding | Verdict |
+|---|---|---|
+| `rijndael` crate (crates.io, v0.1.1, Jan 2025, BSD-3-Clause, author ericlagergren) | Downloaded and inspected the published crate: `src/lib.rs` is a **5-line WIP stub containing only doc comments** — no cipher implementation at all. The linked GitHub repository contains only `README.md`/`LICENSE` (no source), 1 star, a single commit. | Rejected: not an implementation, no maintenance or security evidence. |
+| RustCrypto `aes` crate family | AES is Rijndael restricted to 128-bit blocks; the API cannot express 32-byte blocks. | Rejected: wrong block size. |
+| RustCrypto/block-ciphers Rijndael PR (all block/key lengths 16–32 bytes) | Exists as an **unmerged pull request**; not published on crates.io. NIST's SP 800-197 work on wider-block AES may accelerate upstream adoption. | Not available; re-check at future milestones. |
+| FFI binding to a C library (e.g. libmcrypt) | libmcrypt is ancient and unmaintained; adds `unsafe` FFI and a non-Rust trust boundary against the project's Rust-first policy. | Rejected for now; documented as a possible future route if a maintained, audited C implementation appears. |
+| Hand-rolled Rust implementation | Prohibited by ADR-0005 (no hand-written production cryptography). | Rejected by policy. |
 
 The complete score lifecycle is instead verified end-to-end through
 the lazer gateway and through client-agnostic service-level tests that
