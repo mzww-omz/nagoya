@@ -104,6 +104,13 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/beatmaps/{beatmap_id}/scores",
             get(beatmaps::get_beatmap_scores),
         )
+        // Beatmap lookup by online ID / .osu MD5 (v0.4.0). Actual-client
+        // evidence 2026-12-19: issued by the pinned client during .osz
+        // import (APIBeatmapMetadataSource.TryLookup); without it
+        // imported difficulties keep no online ID and no score token is
+        // ever requested. Contract per ppy/osu @ 88a1332
+        // GetBeatmapRequest/APIBeatmap (docs/protocol/lazer.md).
+        .route("/api/v2/beatmaps/lookup", get(beatmaps::lookup_beatmap))
         .route(
             "/api/v2/beatmaps/{beatmap_id}/solo/scores",
             post(scores::create_token_endpoint),

@@ -966,9 +966,10 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         let state = state
             .with_score_services(ScoreServices {
                 scores: score_service,
-                beatmaps: beatmap_provider,
+                beatmaps: beatmap_provider.clone(),
                 tokens: ScoreTokenStore::default(),
             })
+            .with_beatmaps(beatmap_provider)
             .with_social(social);
         let state = state.with_signalr(Arc::new(signalr_state));
         let state = state.with_ranking(ranking_service);

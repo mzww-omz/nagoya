@@ -174,6 +174,9 @@ fn beatmap_set_json(set: &BeatmapSetMetadata) -> Value {
         "ranked": set.status.official_code(),
         "bpm": set.bpm,
         "source": set.source,
+        // APIBeatmapSet.Tags is a plain string (osu-web emits the
+        // space-joined tag list), not an array — actual-client
+        // evidence 2026-12-19.
         "tags": set.tags.join(" "),
         "video": set.has_video,
         "storyboard": set.has_storyboard,
@@ -422,6 +425,116 @@ pub async fn get_beatmapset(
         Ok(set) => (StatusCode::OK, Json(beatmap_set_json(&set))).into_response(),
         Err(err) => lookup_error(err),
     }
+}
+
+/// Query parameters for `GET /api/v2/beatmaps/lookup`
+/// (ppy/osu @ `88a1332` `GetBeatmapRequest`: `id`, `checksum`,
+/// `filename`). `filename` is accepted for contract compatibility but
+/// not honored: the MD5 checksum is the strong identifier (osu-web
+/// `BeatmapsController@lookup` prefers it as well).
+#[derive(Debug, Deserialize)]
+pub struct LookupParams {
+    id: Option<u64>,
+    checksum: Option<String>,
+    #[allow(dead_code)]
+    filename: Option<String>,
+}
+
+/// The nested `beatmapset` object of the lookup response: the fields
+/// `APIBeatmapMetadataSource.TryLookup` reads (`status`, `ranked_date`,
+/// `submitted_date`, `online_offset`) plus identity. Non-nullable
+/// client fields (`submitted_date`, `online_offset`) are omitted or
+/// zero — never null.
+fn lookup_set_json(set: &BeatmapSetMetadata) -> Value {
+    let mut body = json!({
+        "id": set.beatmapset_id.get(),
+        "status": status_string(set.status),
+        "online_offset": 0,
+    });
+    if let Some(submitted) = set.submitted_date {
+        body["submitted_date"] = json!(format!(
+            "{}+00:00",
+            crate::me::unix_to_iso(submitted.unix())
+        ));
+    }
+    body["ranked_date"] = set
+        .ranked_date
+        .map(|t| json!(format!("{}+00:00", crate::me::unix_to_iso(t.unix()))))
+        .unwrap_or(Value::Null);
+    body
+}
+
+/// `GET /api/v2/beatmaps/lookup` — resolve one beatmap by online ID or
+/// the MD5 checksum of its .osu file.
+///
+/// Actual-client evidence 2026-12-19: during .osz import the pinned
+/// client issues `GET /api/v2/beatmaps/lookup?checksum=<md5>&filename=...`
+/// (`APIBeatmapMetadataSource.TryLookup` → `GetBeatmapRequest`) and maps
+/// the response onto the imported difficulty (online ID, set ID, author,
+/// status, checksum, timestamps). Without a successful lookup the
+/// imported beatmap keeps no online ID, `SoloPlayer.CreateTokenRequest`
+/// returns null (`OnlineID <= 0`), and no score token is ever requested
+/// — observed live: "No token, skipping score submission".
+///
+/// Response: the `APIBeatmap` subset Nagoya can honor, plus the nested
+/// `beatmapset` object when the set provider knows the set (the client
+/// null-conditionals it, so it may be omitted). Non-nullable client
+/// fields are omitted — never null — when unknown.
+pub async fn lookup_beatmap(
+    State(state): State<Arc<LazerGatewayState>>,
+    Query(params): Query<LookupParams>,
+) -> Response {
+    let Some(provider) = state.beatmaps.as_ref() else {
+        return error_response(StatusCode::NOT_FOUND, "beatmap lookup is not configured");
+    };
+
+    let metadata = if let Some(id) = params.id {
+        let Some(beatmap_id) = BeatmapId::new(id) else {
+            return error_response(StatusCode::NOT_FOUND, "beatmap not found");
+        };
+        match provider.beatmap_by_id(beatmap_id).await {
+            Ok(metadata) => metadata,
+            Err(err) => return lookup_error(err),
+        }
+    } else if let Some(checksum) = params.checksum.as_deref() {
+        // Bounded parse: an MD5 is exactly 32 hex chars. Anything else
+        // cannot name a beatmap; answer not-found like osu-web.
+        if checksum.len() != 32 || !checksum.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return error_response(StatusCode::NOT_FOUND, "beatmap not found");
+        }
+        match provider
+            .beatmap_by_md5(&checksum.to_ascii_lowercase())
+            .await
+        {
+            Ok(metadata) => metadata,
+            Err(err) => return lookup_error(err),
+        }
+    } else {
+        return error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "id or checksum is required",
+        );
+    };
+
+    let mut body = beatmap_json(&metadata);
+    // `last_updated` is a non-nullable DateTimeOffset on the client
+    // (APIBeatmap.LastUpdated): omit when unknown, never emit null.
+    if let Some(updated) = metadata.last_updated {
+        body["last_updated"] = json!(format!("{}+00:00", crate::me::unix_to_iso(updated.unix())));
+    }
+
+    // Nested set object and difficulty author, when the set provider
+    // knows the set.
+    if let Some(sets) = state.beatmap_sets.as_ref() {
+        if let Ok(set) = sets.set_by_id(metadata.beatmapset_id).await {
+            if let Some(creator) = set.creator_user_id {
+                body["user_id"] = json!(creator.get());
+            }
+            body["beatmapset"] = lookup_set_json(&set);
+        }
+    }
+
+    (StatusCode::OK, Json(body)).into_response()
 }
 
 /// `GET /api/v2/beatmapsets/{id}/download` — the .osz archive.

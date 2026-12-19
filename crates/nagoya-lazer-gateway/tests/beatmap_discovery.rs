@@ -99,7 +99,7 @@ impl TestServer {
         std::fs::write(set_dir.join(format!("{BEATMAP_ID}.osu")), &map_bytes).unwrap();
         std::fs::write(set_dir.join("audio.wav"), b"RIFF....WAVEfmt ").unwrap();
         let set_json = format!(
-            r#"{{"title":"Discovery Test","artist":"Synthetic","creator":"Mapper","status":"ranked","featured_artist":true,"bpm":120.0,"tags":["synthetic"],"beatmaps":[{{"id":{BEATMAP_ID},"file":"{BEATMAP_ID}.osu","version":"Normal","ruleset":"osu","difficulty_rating":4.6}}]}}"#
+            r#"{{"title":"Discovery Test","artist":"Synthetic","creator":"Mapper","creator_user_id":7,"status":"ranked","featured_artist":true,"bpm":120.0,"tags":["synthetic"],"beatmaps":[{{"id":{BEATMAP_ID},"file":"{BEATMAP_ID}.osu","version":"Normal","ruleset":"osu","difficulty_rating":4.6}}]}}"#
         );
         std::fs::write(set_dir.join("set.json"), set_json).unwrap();
 
@@ -132,7 +132,8 @@ impl TestServer {
                 beatmaps: local.clone(),
                 tokens: ScoreTokenStore::default(),
             })
-            .with_beatmap_sets(local)
+            .with_beatmap_sets(local.clone())
+            .with_beatmaps(local)
             .with_ranking(ranking);
         let state = Arc::new(state);
 
@@ -540,4 +541,95 @@ async fn leaderboard_rejects_unsupported_versions_scopes_and_auth() {
         )
         .await;
     assert_eq!(missing.status, 404);
+}
+
+/// `GET /api/v2/beatmaps/lookup` resolves a difficulty by its .osu MD5
+/// (the actual-client import flow, 2026-12-19) and by online ID, and
+/// fails closed for unknown/malformed identifiers.
+#[tokio::test]
+async fn lookup_resolves_by_checksum_and_id() {
+    let server = TestServer::start().await;
+
+    // The exact request shape the pinned client issues during import
+    // (APIBeatmapMetadataSource.TryLookup -> GetBeatmapRequest).
+    let by_md5 = server
+        .get(
+            &format!(
+                "/api/v2/beatmaps/lookup?checksum={}&filename={BEATMAP_ID}.osu",
+                server.map_md5
+            ),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(by_md5.status, 200);
+    let body = by_md5.json();
+    assert_eq!(body["id"].as_u64(), Some(BEATMAP_ID));
+    assert_eq!(body["beatmapset_id"].as_u64(), Some(SET_ID));
+    assert_eq!(body["checksum"].as_str(), Some(server.map_md5.as_str()));
+    assert_eq!(body["status"].as_str(), Some("ranked"));
+    assert_eq!(body["mode_int"].as_u64(), Some(0));
+    // The nested set object carries what TryLookup reads.
+    assert_eq!(body["beatmapset"]["id"].as_u64(), Some(SET_ID));
+    assert_eq!(body["beatmapset"]["status"].as_str(), Some("ranked"));
+    assert_eq!(body["beatmapset"]["online_offset"].as_i64(), Some(0));
+    // Non-nullable client fields are present, never null.
+    assert!(body["user_id"].is_number());
+    assert!(
+        body.get("last_updated")
+            .map(|v| !v.is_null())
+            .unwrap_or(false)
+            || body.get("last_updated").is_none()
+    );
+
+    // Uppercase hex resolves too (checksums are case-insensitive hex).
+    let upper = server
+        .get(
+            &format!(
+                "/api/v2/beatmaps/lookup?checksum={}",
+                server.map_md5.to_ascii_uppercase()
+            ),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(upper.status, 200);
+
+    // By online ID.
+    let by_id = server
+        .get(
+            &format!("/api/v2/beatmaps/lookup?id={BEATMAP_ID}"),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(by_id.status, 200);
+    assert_eq!(
+        by_id.json()["checksum"].as_str(),
+        Some(server.map_md5.as_str())
+    );
+
+    // Unknown checksum / ID, malformed checksum, and missing parameters
+    // all fail closed.
+    let unknown_md5 = server
+        .get(
+            "/api/v2/beatmaps/lookup?checksum=00000000000000000000000000000000",
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(unknown_md5.status, 404);
+
+    let unknown_id = server
+        .get("/api/v2/beatmaps/lookup?id=424242", None, &[])
+        .await;
+    assert_eq!(unknown_id.status, 404);
+
+    let malformed = server
+        .get("/api/v2/beatmaps/lookup?checksum=not-a-md5", None, &[])
+        .await;
+    assert_eq!(malformed.status, 404);
+
+    let no_params = server.get("/api/v2/beatmaps/lookup", None, &[]).await;
+    assert_eq!(no_params.status, 422);
 }
