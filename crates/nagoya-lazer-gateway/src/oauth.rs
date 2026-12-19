@@ -12,8 +12,9 @@
 //!
 //! Nagoya issues its own opaque tokens backed by the shared session
 //! service; only SHA-256 digests are persisted (ADR-0005). `client_id` /
-//! `client_secret` are accepted but not validated — Nagoya is not the
-//! issuer of ppy's official client credentials (docs/security.md).
+//! `client_secret` are validated against the operator-configured
+//! [`ClientRegistry`] when one is configured (v0.2.0 hardening); without a
+//! registry the gateway runs in open development mode and logs a warning.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +29,8 @@ use nagoya_domain::{ClientKind, CredentialKind};
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 
+use crate::clients::{ClientAuthError, ClientRegistry, OAuthGrant};
+
 /// Shared state for the lazer gateway.
 pub struct LazerGatewayState {
     pub accounts: Arc<AccountService>,
@@ -38,10 +41,17 @@ pub struct LazerGatewayState {
     /// Lazily reported client version for sessions created through this
     /// gateway (lazer does not send a version at token time).
     pub client_version: String,
+    /// OAuth2 client registry. [`ClientRegistry::OpenDevelopment`] accepts
+    /// any client identity (v0.1.0 behavior, development only).
+    pub clients: ClientRegistry,
 }
 
 impl LazerGatewayState {
     /// Create the gateway state.
+    ///
+    /// Defaults to [`ClientRegistry::OpenDevelopment`]; use
+    /// [`LazerGatewayState::with_client_registry`] to enforce registered
+    /// clients.
     pub fn new(
         accounts: Arc<AccountService>,
         sessions: Arc<SessionService>,
@@ -54,7 +64,14 @@ impl LazerGatewayState {
             presence,
             access_token_ttl,
             client_version: "unknown".to_owned(),
+            clients: ClientRegistry::OpenDevelopment,
         }
+    }
+
+    /// Set the OAuth2 client registry (enforcing mode).
+    pub fn with_client_registry(mut self, registry: ClientRegistry) -> Self {
+        self.clients = registry;
+        self
     }
 }
 
@@ -62,9 +79,7 @@ impl LazerGatewayState {
 #[derive(Debug, Deserialize)]
 pub struct TokenRequest {
     grant_type: String,
-    #[allow(dead_code)]
     client_id: Option<String>,
-    #[allow(dead_code)]
     client_secret: Option<String>,
     #[allow(dead_code)]
     scope: Option<String>,
@@ -109,18 +124,46 @@ pub async fn token_endpoint(
     State(state): State<Arc<LazerGatewayState>>,
     Form(request): Form<TokenRequest>,
 ) -> Response {
-    match request.grant_type.as_str() {
-        "password" => password_grant(state, request).await,
-        "refresh_token" => refresh_grant(state, request).await,
-        other => {
-            debug!(grant_type = %other, "unsupported grant type");
-            oauth_error(
+    let grant = match OAuthGrant::parse(&request.grant_type) {
+        Some(grant) => grant,
+        None => {
+            debug!(grant_type = %request.grant_type, "unsupported grant type");
+            return oauth_error(
                 StatusCode::BAD_REQUEST,
                 "unsupported_grant_type",
                 "Supported grant types: password, refresh_token.",
                 None,
-            )
+            );
         }
+    };
+
+    // Client authentication and grant authorization (v0.2.0 hardening).
+    // In open development mode this is a no-op.
+    if let Err(err) = state.clients.verify(
+        request.client_id.as_deref(),
+        request.client_secret.as_deref(),
+        grant,
+    ) {
+        debug!(%err, grant = grant.as_str(), "OAuth client validation failed");
+        return match err {
+            ClientAuthError::UnknownClient | ClientAuthError::InvalidSecret => oauth_error(
+                StatusCode::UNAUTHORIZED,
+                "invalid_client",
+                "Client authentication failed.",
+                None,
+            ),
+            ClientAuthError::UnauthorizedGrant => oauth_error(
+                StatusCode::BAD_REQUEST,
+                "unauthorized_client",
+                "The client is not authorized to use this grant type.",
+                None,
+            ),
+        };
+    }
+
+    match grant {
+        OAuthGrant::Password => password_grant(state, request).await,
+        OAuthGrant::RefreshToken => refresh_grant(state, request).await,
     }
 }
 

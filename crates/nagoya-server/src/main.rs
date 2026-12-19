@@ -14,6 +14,7 @@
 //! | `NAGOYA_DATABASE_URL` | unset | PostgreSQL URL; unset = in-memory storage (dev) |
 //! | `NAGOYA_LOG` | `info` | tracing filter |
 //! | `NAGOYA_SESSION_TTL_SECS` | `86400` | session TTL |
+//! | `NAGOYA_OAUTH_CLIENTS_FILE` | unset | OAuth2 client registry JSON; unset = open development mode (not for production) |
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -23,9 +24,9 @@ use clap::{Parser, Subcommand};
 use nagoya_bancho_gateway::{router as bancho_router, BanchoGatewayConfig, BanchoGatewayState};
 use nagoya_core::{AccountService, AuthRateLimit, PresenceService, SessionService};
 use nagoya_domain::CredentialKind;
-use nagoya_lazer_gateway::{router as lazer_router, LazerGatewayState};
+use nagoya_lazer_gateway::{router as lazer_router, ClientRegistry, LazerGatewayState};
 use nagoya_storage::MemoryStorage;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
 /// Nagoya server command line.
@@ -42,6 +43,12 @@ enum Command {
     Run(RunArgs),
     /// Create a local development account (controlled provisioning).
     CreateUser(CreateUserArgs),
+    /// Hash an OAuth2 client secret for the client registry configuration.
+    ///
+    /// Prompts for the secret with hidden input (never via argv) and prints
+    /// the Argon2id PHC hash to paste into the `secret_phc` field of the
+    /// `NAGOYA_OAUTH_CLIENTS_FILE` JSON.
+    OAuthClientSecret,
 }
 
 #[derive(Debug, clap::Args)]
@@ -138,7 +145,35 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         Command::Run(args) => run(args).await,
         Command::CreateUser(args) => create_user(args).await,
+        Command::OAuthClientSecret => oauth_client_secret(),
     }
+}
+
+/// Prompt for a secret with hidden terminal input.
+///
+/// Secrets must never appear in argv, environment variables of shared
+/// hosts, logs or fixtures; an interactive hidden prompt is the safe
+/// default for provisioning commands. Fails when no terminal is available.
+fn prompt_hidden(prompt: &str) -> anyhow::Result<String> {
+    rpassword::prompt_password(prompt)
+        .map_err(|e| anyhow::anyhow!("cannot read secret from terminal: {e}"))
+}
+
+/// Hash an OAuth2 client secret interactively for the registry config.
+fn oauth_client_secret() -> anyhow::Result<()> {
+    let secret = prompt_hidden("OAuth client secret: ")?;
+    if secret.is_empty() {
+        anyhow::bail!("client secret must not be empty");
+    }
+    let confirm = prompt_hidden("Repeat client secret: ")?;
+    if secret != confirm {
+        anyhow::bail!("client secrets do not match");
+    }
+    let phc = nagoya_auth::PasswordHasher
+        .hash(&secret)
+        .map_err(|e| anyhow::anyhow!("hashing failed: {e}"))?;
+    println!("{phc}");
+    Ok(())
 }
 
 async fn create_user(args: CreateUserArgs) -> anyhow::Result<()> {
@@ -205,16 +240,28 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         presence.clone(),
         bancho_config,
     ));
-    let lazer_state = Arc::new(LazerGatewayState::new(
-        accounts,
-        sessions,
-        presence,
-        session_ttl,
-    ));
+    let lazer_state = {
+        let state = LazerGatewayState::new(accounts, sessions, presence, session_ttl);
+        match std::env::var("NAGOYA_OAUTH_CLIENTS_FILE") {
+            Ok(path) => {
+                let registry = ClientRegistry::load_file(std::path::Path::new(&path))
+                    .map_err(|e| anyhow::anyhow!("invalid OAuth client registry: {e}"))?;
+                info!(%path, "OAuth client registry loaded (enforcing mode)");
+                state.with_client_registry(registry)
+            }
+            Err(_) => {
+                warn!(
+                    "NAGOYA_OAUTH_CLIENTS_FILE unset: OAuth client validation is NOT enforced \
+                     (open development mode; not suitable for production)"
+                );
+                state
+            }
+        }
+    };
 
     let app = axum::Router::new()
         .merge(bancho_router(bancho_state))
-        .merge(lazer_router(lazer_state));
+        .merge(lazer_router(Arc::new(lazer_state)));
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     info!(%args.bind, "nagoya server listening (bancho + lazer gateways)");
 

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use nagoya_core::{AccountService, AuthRateLimit, PresenceService, SessionService};
 use nagoya_domain::CredentialKind;
-use nagoya_lazer_gateway::{router, LazerGatewayState};
+use nagoya_lazer_gateway::{router, ClientRegistry, LazerGatewayState};
 use nagoya_storage::MemoryStorage;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -36,12 +36,37 @@ impl TestServer {
             Duration::from_secs(3600),
         ));
         let presence = Arc::new(PresenceService::new());
-        let state = Arc::new(LazerGatewayState::new(
+        Self::start_with_state(LazerGatewayState::new(
             accounts,
             sessions,
             presence,
             Duration::from_secs(3600),
+        ))
+        .await
+    }
+
+    async fn start_enforcing(registry_json: &str) -> Self {
+        let storage = Arc::new(MemoryStorage::new());
+        let accounts = Arc::new(AccountService::new(
+            storage.clone(),
+            AuthRateLimit {
+                capacity: 100,
+                refill_per_sec: 10.0,
+            },
         ));
+        let sessions = Arc::new(SessionService::new(
+            storage.clone(),
+            Duration::from_secs(3600),
+        ));
+        let presence = Arc::new(PresenceService::new());
+        let registry = ClientRegistry::from_json(registry_json).unwrap();
+        let state = LazerGatewayState::new(accounts, sessions, presence, Duration::from_secs(3600))
+            .with_client_registry(registry);
+        Self::start_with_state(state).await
+    }
+
+    async fn start_with_state(state: LazerGatewayState) -> Self {
+        let state = Arc::new(state);
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -338,4 +363,95 @@ async fn me_requires_a_bearer_token() {
     )
     .await;
     assert_eq!(garbage.status, 401);
+}
+
+/// Registry JSON with one confidential client (secret "s3cret") and one
+/// public client allowed only the refresh grant.
+fn enforcing_registry_json() -> String {
+    let phc = nagoya_auth::PasswordHasher.hash("s3cret").unwrap();
+    format!(
+        r#"{{"clients":[
+            {{"client_id":"confidential-app","confidential":true,"secret_phc":"{phc}","grants":["password","refresh_token"]}},
+            {{"client_id":"public-app","confidential":false,"grants":["refresh_token"]}}
+        ]}}"#
+    )
+}
+
+#[tokio::test]
+async fn enforcing_registry_rejects_unknown_clients() {
+    let server = TestServer::start_enforcing(&enforcing_registry_json()).await;
+    server.register_raw_password_user("alice", "hunter2").await;
+
+    let response = post_form(
+        server.addr,
+        "/oauth/token",
+        "grant_type=password&client_id=unknown&client_secret=x&username=alice&password=hunter2",
+    )
+    .await;
+    assert_eq!(response.status, 401);
+    assert_eq!(response.json()["error"].as_str(), Some("invalid_client"));
+
+    // Missing client_id entirely.
+    let response = post_form(
+        server.addr,
+        "/oauth/token",
+        "grant_type=password&username=alice&password=hunter2",
+    )
+    .await;
+    assert_eq!(response.status, 401);
+    assert_eq!(response.json()["error"].as_str(), Some("invalid_client"));
+}
+
+#[tokio::test]
+async fn enforcing_registry_validates_confidential_secrets() {
+    let server = TestServer::start_enforcing(&enforcing_registry_json()).await;
+    server.register_raw_password_user("alice", "hunter2").await;
+
+    // Wrong secret.
+    let response = post_form(
+        server.addr,
+        "/oauth/token",
+        "grant_type=password&client_id=confidential-app&client_secret=wrong&username=alice&password=hunter2",
+    )
+    .await;
+    assert_eq!(response.status, 401);
+    assert_eq!(response.json()["error"].as_str(), Some("invalid_client"));
+
+    // Missing secret.
+    let response = post_form(
+        server.addr,
+        "/oauth/token",
+        "grant_type=password&client_id=confidential-app&username=alice&password=hunter2",
+    )
+    .await;
+    assert_eq!(response.status, 401);
+
+    // Correct secret succeeds.
+    let response = post_form(
+        server.addr,
+        "/oauth/token",
+        "grant_type=password&client_id=confidential-app&client_secret=s3cret&username=alice&password=hunter2",
+    )
+    .await;
+    assert_eq!(response.status, 200);
+    assert!(response.json()["access_token"].is_string());
+}
+
+#[tokio::test]
+async fn enforcing_registry_allowlists_grants_per_client() {
+    let server = TestServer::start_enforcing(&enforcing_registry_json()).await;
+    server.register_raw_password_user("alice", "hunter2").await;
+
+    // The public client may not use the password grant.
+    let response = post_form(
+        server.addr,
+        "/oauth/token",
+        "grant_type=password&client_id=public-app&username=alice&password=hunter2",
+    )
+    .await;
+    assert_eq!(response.status, 400);
+    assert_eq!(
+        response.json()["error"].as_str(),
+        Some("unauthorized_client")
+    );
 }

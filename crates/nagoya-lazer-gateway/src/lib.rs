@@ -16,25 +16,36 @@
 //! Not implemented in v0.1.0 (documented in `docs/compatibility.md`):
 //! the remaining API v2 surface, SignalR hubs (`/spectator`,
 //! `/multiplayer`, `/metadata`, `/referee`), score submission, and client
-//! version checks. Nagoya accepts any `client_id`/`client_secret` — it
-//! does not validate ppy's official client credentials (see
-//! `docs/security.md`).
+//! version checks. Since v0.2.0 the token endpoint validates
+//! `client_id`/`client_secret` against an operator-configured client
+//! registry ([`clients::ClientRegistry`]); without one it runs in open
+//! development mode (see `docs/security.md`).
 //!
 //! Both gateways share the same core services: accounts, sessions and
 //! presence are common infrastructure (project requirements §8, §13).
 
+mod clients;
 mod me;
 mod oauth;
 
+pub use clients::{ClientAuthError, ClientConfigError, ClientRegistry, OAuthClient, OAuthGrant};
 pub use oauth::LazerGatewayState;
 
 use std::sync::Arc;
 
 use axum::routing::{get, post};
 use axum::Router;
+use tracing::warn;
 
 /// Build the lazer gateway router.
 pub fn router(state: Arc<LazerGatewayState>) -> Router {
+    if !state.clients.is_enforcing() {
+        warn!(
+            "lazer gateway: OAuth client registry not enforced; any \
+             client_id/client_secret is accepted (open development mode, \
+             not suitable for production)"
+        );
+    }
     Router::new()
         .route("/oauth/token", post(oauth::token_endpoint))
         .route("/api/v2/me", get(me::me_endpoint))

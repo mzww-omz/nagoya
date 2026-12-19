@@ -46,6 +46,14 @@ impl PasswordHasher {
             .verify_password(credential.as_bytes(), &parsed)
             .is_ok())
     }
+
+    /// True when a string is a well-formed PHC-format hash string.
+    ///
+    /// Used to validate stored hashes at configuration load time so broken
+    /// configurations fail fast instead of at request time.
+    pub fn is_well_formed_phc(stored_phc: &str) -> bool {
+        PasswordHash::new(stored_phc).is_ok()
+    }
 }
 
 #[cfg(test)]
