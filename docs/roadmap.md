@@ -65,13 +65,45 @@ Status legend: [x] done, [~] in progress, [ ] planned.
 - [x] Server starts locally; graceful shutdown; migrations verified.
 - [x] Known limitations documented; next milestone roadmap produced.
 
-## Later milestones (not part of v0.1.0)
+## Milestone 6 — Playable foundation (v0.2.0)
 
+- [x] Baseline audit of v0.1.0 (commit `d040a53`, 106 tests) and updated plan.
+- [x] OAuth client registry: confidential/public clients, grant allowlists,
+      secret validation (`nagoya oauth-client-secret`, `NAGOYA_OAUTH_CLIENTS_FILE`).
+- [x] Concurrent refresh-token reuse detection (rotation CAS; reuse revokes
+      the session).
+- [x] Secure interactive credential provisioning (hidden prompt; env var for
+      scripted flows; no argv credentials in documented flows).
+- [x] `nagoya-beatmaps`: provider ports, deterministic mock, caching with
+      TTL + stale-if-error, rate limiting, retries, official API sync
+      (feature `official-api`), PostgreSQL cache (migration 0003).
+- [x] `nagoya-scoring`: typed submissions, accuracy recomputation, mod
+      validation with category matrix, explicit validation states.
+- [x] `nagoya-performance`: pinned rosu-pp `=4.0.1`, bounded inputs,
+      suspicion checks, inputs digest, algorithm version tracking,
+      pinned regression values for all four rulesets.
+- [x] `nagoya-ranking` + domain: partitions (Stable/Lazer separate),
+      Vanilla/Relax/Autopilot categories, leaderboards, personal bests,
+      weighted pp/accuracy, deterministic ordering, pagination.
+- [x] `nagoya-storage`: score persistence (migration 0004), idempotent
+      submission keys, statistics updates, memory + PostgreSQL adapters.
+- [x] Lazer solo score endpoints (POST/PUT) wired in `nagoya-server`.
+- [x] End-to-end score lifecycle tests (9 scenarios incl. duplicates,
+      rollback, Vanilla/Relax separation) in
+      `crates/nagoya-storage/tests/score_lifecycle.rs`.
+- [ ] Stable score submission endpoint — blocked: requires Rijndael-256
+      (32-byte block) decryption with no audited Rust implementation;
+      see `docs/protocol/score-submission.md` and ADR-0005.
+- [ ] Actual-client verification — not executable in this environment;
+      reproducible procedures in `docs/manual-verification.md`.
+
+## Later milestones (not part of v0.2.0)
+
+- Minimal social foundation (friends, chat channels, DMs, permissions,
+  blocking/muting, reporting hooks, message rate limiting) — deferred to
+  v0.3.0 to keep v0.2.0 focused on a complete, verified score lifecycle.
 - Bancho TCP transport (port 13381-style listener).
-- Chat channels and private messaging.
 - Multiplayer rooms (stable protocol) and lazer SignalR hubs.
 - Spectator (stable frames + lazer hub).
-- Score submission, replay storage, `rosu-pp` performance calculation
-  (`nagoya-performance`), ranking categories (`nagoya-ranking`).
-- Beatmap metadata provider (`nagoya-beatmaps`) with official API sync.
+- Replay storage and download.
 - Nagoya Credits economy (`nagoya-economy`) — only after core stability.

@@ -11,6 +11,8 @@ Per Rust workspace convention, executable tests live next to their crates:
 | Core services over PostgreSQL | `crates/nagoya-storage/tests/services_postgres.rs` | Same suite against real PostgreSQL (gated on `NAGOYA_TEST_DATABASE_URL`) |
 | Bancho gateway end-to-end | `crates/nagoya-bancho-gateway/tests/bancho_integration.rs` | Real HTTP/1.1 client vs live server: login, polling, presence, stats, logout |
 | Lazer gateway end-to-end | `crates/nagoya-lazer-gateway/tests/lazer_integration.rs` | OAuth2 grants, token rotation, `/api/v2/me` |
+| Score lifecycle end-to-end | `crates/nagoya-storage/tests/score_lifecycle.rs` | Auth -> beatmap -> submit -> validate -> pp -> leaderboard -> stats; duplicates, rollback, Vanilla/Relax separation (9 tests) |
+| Lazer score submission | `crates/nagoya-lazer-gateway/tests/score_submission.rs` | Solo score token create/submit over HTTP, idempotent replay, statistics mapping |
 | Fuzz targets (nightly) | `fuzz/` | cargo-fuzz targets for the decoder |
 
 ## Fixtures policy

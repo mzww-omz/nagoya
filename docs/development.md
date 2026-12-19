@@ -42,20 +42,30 @@ Configuration (environment variables):
 | `NAGOYA_SESSION_TTL_SECS` | `86400` | Session/access-token TTL |
 | `NAGOYA_WELCOME_MESSAGE` | `Welcome to Nagoya.` | Bancho login banner |
 | `NAGOYA_LOG` | `info` | tracing filter (e.g. `debug`, `nagoya=trace`) |
+| `NAGOYA_OAUTH_CLIENTS_FILE` | unset | OAuth2 client registry JSON (enforcing mode); unset = open development mode (warned) |
+| `NAGOYA_BEATMAP_PROVIDER` | `mock` | `mock` (development) or `official` (needs the `official-api` feature + `NAGOYA_OSU_CLIENT_ID`/`NAGOYA_OSU_CLIENT_SECRET`) |
+| `NAGOYA_BEATMAP_CACHE_TTL_SECS` | `3600` | beatmap metadata cache TTL |
+| `NAGOYA_BEATMAP_FILE_BASE_URL` | unset | base URL serving `{base}/osu/{id}` .osu files (permitted source); unset = pp calculation unavailable |
 
 The server mounts both gateways on one port:
 
 - Bancho (stable): `POST /`
-- Lazer: `POST /oauth/token`, `GET /api/v2/me[/{ruleset}]`
+- Lazer: `POST /oauth/token`, `GET /api/v2/me[/{ruleset}]`,
+  `POST /api/v2/beatmaps/{id}/solo/scores`,
+  `PUT /api/v2/beatmaps/{id}/solo/scores/{token}` (v0.2.0)
 
 Graceful shutdown on Ctrl+C / SIGTERM.
 
 ## Creating development accounts
 
 ```sh
-# Stable-style account (credential = 32-char lowercase MD5 hex of the password):
-cargo run -p nagoya-server -- create-user \
-  --username dev --credential 5f4dcc3b5aa765d61d8327deb882cf99
+# Stable-style account (credential = 32-char lowercase MD5 hex of the password).
+# Omit --credential to get an interactive hidden prompt (recommended):
+cargo run -p nagoya-server -- create-user --username dev
+
+# Scripted provisioning via env var (avoid argv):
+NAGOYA_CREDENTIAL=5f4dcc3b5aa765d61d8327deb882cf99 \
+  cargo run -p nagoya-server -- create-user --username dev
 
 # Lazer-style account (raw password):
 cargo run -p nagoya-server -- create-user \
@@ -92,6 +102,51 @@ curl -s -X POST http://127.0.0.1:8080/oauth/token \
 # Identity:
 curl -s http://127.0.0.1:8080/api/v2/me -H "Authorization: Bearer <access_token>"
 ```
+
+## OAuth client registry (production hardening)
+
+```sh
+# 1. Generate a PHC hash for your client secret (interactive, hidden):
+cargo run -p nagoya-server -- oauth-client-secret
+
+# 2. Write oauth-clients.json:
+# { "clients": [ { "client_id": "my-client", "confidential": true,
+#                  "secret_phc": "$argon2id$...",
+#                  "grants": ["password", "refresh_token"] } ] }
+
+# 3. Run with enforcement:
+NAGOYA_OAUTH_CLIENTS_FILE=./oauth-clients.json cargo run -p nagoya-server -- run
+```
+
+Without the file the gateway runs in open development mode (any
+client_id accepted) and logs a warning at startup.
+
+## Score lifecycle (v0.2.0)
+
+With a beatmap provider and file source configured (see the env table),
+the lazer solo score flow is:
+
+```sh
+# 1. Login (password grant) -> access_token
+curl -X POST http://127.0.0.1:8080/oauth/token \
+  -d "grant_type=password&client_id=5&client_secret=x&username=dev&password=…"
+
+# 2. Create a score token (beatmap_hash = official .osu MD5)
+curl -X POST http://127.0.0.1:8080/api/v2/beatmaps/75/solo/scores \
+  -H "Authorization: Bearer $ACCESS" \
+  -d "version_hash=abc&beatmap_hash=<md5>&ruleset_id=0"
+
+# 3. Submit the score (JSON per SoloScoreInfo.ForSubmission)
+curl -X PUT http://127.0.0.1:8080/api/v2/beatmaps/75/solo/scores/$TOKEN \
+  -H "Authorization: Bearer $ACCESS" -H "Content-Type: application/json" \
+  -d '{"passed":true,"total_score":1000000,"accuracy":0.99,"max_combo":500,
+       "rank":"S","mods":[],"statistics":{"great":990,"miss":10}}'
+```
+
+The response contains the stored score with server-computed `pp` and
+`ranked`. Repeated PUTs with the same token return the same score
+(idempotent). See `docs/protocol/score-submission.md` for the contract
+and the stable-endpoint blocker.
 
 ## PostgreSQL integration tests
 

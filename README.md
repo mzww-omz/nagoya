@@ -4,7 +4,7 @@
 osu!stable and osu!lazer — the server engine of the **oss!** project.
 Nagoya is an interoperability server, not a replacement for the game client.
 
-- Status: v0.1.0 development (see [docs/roadmap.md](docs/roadmap.md))
+- Status: v0.2.0 development (see [docs/roadmap.md](docs/roadmap.md))
 - License: AGPL-3.0-only (see `LICENSE`)
 - Reference instance: nagoya.mzww.net
 
@@ -42,7 +42,9 @@ cargo test --workspace --all-features
 ```
 
 - osu!stable Bancho endpoint: `POST /` (HTTP transport)
-- osu!lazer endpoints: `POST /oauth/token`, `GET /api/v2/me[/{ruleset}]`
+- osu!lazer endpoints: `POST /oauth/token`, `GET /api/v2/me[/{ruleset}]`,
+  `POST /api/v2/beatmaps/{id}/solo/scores`,
+  `PUT /api/v2/beatmaps/{id}/solo/scores/{token}` (v0.2.0 score lifecycle)
 
 Credentials are never passed on the command line in the documented flow:
 `create-user` prompts with hidden terminal input; scripted provisioning

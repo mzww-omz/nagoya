@@ -29,7 +29,7 @@ Evidence tiers used throughout Nagoya docs:
 | Repository | URL | Pinned commit | License | Purpose |
 |---|---|---|---|---|
 | bancho.py | https://github.com/osuAkatsuki/bancho.py.git | `f10c03a3969c1b48a0cf9a423384653633c52fba` | MIT (c) 2021 cmyui | Community evidence for the osu!stable Bancho protocol: packet IDs and directions (`app/packets.py`), packet framing and primitive encodings (`app/packets.py` `BanchoPacketReader`/`write*`), login request/response format and session token header (`app/api/domains/cho.py` `handle_osu_login_request`, `parse_login_data`), status update semantics (`ChangeAction`). Treated as interoperability evidence, not as a translation source. |
-| rosu-pp | https://github.com/MaxOhn/rosu-pp.git | `27a67242cad155a2767f5a25a423ca4ec3e3c274` | MIT (c) 2021 MaxOhn | Reference for standard performance point calculation algorithms and their versioning; candidate dependency for `nagoya-performance`. |
+| rosu-pp | https://github.com/MaxOhn/rosu-pp.git | `27a67242cad155a2767f5a25a423ca4ec3e3c274` | MIT (c) 2021 MaxOhn | Reference for standard performance point calculation algorithms and their versioning. Pinned as a direct dependency (`rosu-pp = "=4.0.1"`) in `nagoya-performance` since v0.2.0; algorithm version reported as `rosu-pp/4.0.1`. |
 
 ## Additional documentation
 

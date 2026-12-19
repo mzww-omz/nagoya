@@ -9,18 +9,22 @@ mandatory Redis or external workers.
 ```text
 nagoya-server          executable: wiring, CLI, lifecycle (owns all deps)
  ├── nagoya-bancho-gateway   osu!stable HTTP transport → core commands/events
- ├── nagoya-lazer-gateway    osu!lazer OAuth2 + API v2 subset → core commands
+ ├── nagoya-lazer-gateway    osu!lazer OAuth2 + API v2 + solo scores → core
  ├── nagoya-core             application services + storage ports
  │    ├── nagoya-domain      transport-independent domain model (std only)
- │    └── nagoya-auth        Argon2id, session tokens, rate limiting
+ │    ├── nagoya-auth        Argon2id, session tokens, rate limiting
+ │    ├── nagoya-beatmaps    beatmap metadata/file providers, cache, retry
+ │    ├── nagoya-scoring     submission domain + validation (pure logic)
+ │    ├── nagoya-performance pp/difficulty calculation (pinned rosu-pp)
+ │    └── nagoya-ranking     ordering, pagination, aggregation (pure logic)
  ├── nagoya-bancho-protocol  reusable Bancho codec (no axum/sqlx/services)
  └── nagoya-storage          adapters: in-memory, PostgreSQL (SQLx)
 ```
 
 Crates are created incrementally as they acquire real responsibilities.
-Planned but not yet created (no empty placeholders): `nagoya-beatmaps`,
-`nagoya-scoring`, `nagoya-performance`, `nagoya-ranking`,
-`nagoya-multiplayer`, `nagoya-spectator`, `nagoya-economy`.
+Planned but not yet created (no empty placeholders): `nagoya-multiplayer`,
+`nagoya-spectator`, `nagoya-economy`, and the social foundation
+(friends/chat — deferred to v0.3.0).
 
 ## Dependency rules (enforced by review)
 
@@ -45,11 +49,16 @@ nagoya-bancho-gateway             nagoya-lazer-gateway
     +--------------+------------------+
                    v
             nagoya-core (services)
-         accounts / sessions / presence
+   accounts / sessions / presence / scores / ranking
                    |  ports (traits)
                    v
             nagoya-storage (adapters)
          in-memory / PostgreSQL
+
+Score lifecycle (v0.2.0, shared by both gateways):
+gateway → ScoreService::submit → beatmap resolution (nagoya-beatmaps)
+        → validation (nagoya-scoring) → pp (nagoya-performance)
+        → atomic record (ScoreRepository) → statistics (nagoya-ranking)
 ```
 
 Both gateways share the same `AccountService`, `SessionService` and
@@ -84,3 +93,4 @@ hold sessions from both clients, and presence is common.
 | [0004](adr/0004-bancho-http-transport.md) | Bancho HTTP transport for the initial Stable gateway |
 | [0005](adr/0005-credential-handling.md) | Compatibility-aware credential handling |
 | [0006](adr/0006-evidence-levels.md) | Evidence levels for compatibility claims |
+| [0007](adr/0007-score-lifecycle-and-ranking-partitions.md) | Score lifecycle, partitions, verification policy |

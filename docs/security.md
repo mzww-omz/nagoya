@@ -28,6 +28,12 @@
   (logout, admin revocation, expiry marking on resolution).
 - OAuth refresh tokens (lazer) rotate on use; old access and refresh
   tokens stop resolving immediately (integration-tested).
+- **Concurrent refresh-token reuse is detected** (v0.2.0): rotation is
+  compare-and-swap on the presented refresh digest (conditional UPDATE
+  in PostgreSQL, lock-checked in memory). The loser of a race gets
+  `invalid_grant` and the session is **revoked** (OAuth 2.0 Security
+  BCP refresh-token-reuse response); a client that retries a refresh
+  concurrently with itself will be logged out and must log in again.
 - Constant-time digest comparison (`subtle`).
 
 ## Authentication rate limiting
@@ -71,13 +77,24 @@
   else `X-Forwarded-For`. Only trust `X-Forwarded-For` from your own
   reverse proxy; direct exposures should rely on the peer address.
 - `nagoya create-user` is a **local development/admin command**; never
-  expose it remotely. Credentials can be passed via the
-  `NAGOYA_CREDENTIAL` env var to avoid argv exposure. No hardcoded
+  expose it remotely. Since v0.2.0 it prompts on the terminal with
+  hidden input (with confirmation) when no credential is supplied, and
+  refuses when no terminal is available. Scripted provisioning may use
+  the `NAGOYA_CREDENTIAL` env var; passing secrets in argv is
+  discouraged (process listings, shell history). No hardcoded
   production credentials exist anywhere in the codebase.
-- OAuth `client_id`/`client_secret` are accepted but not validated:
-  Nagoya is not the issuer of ppy's official client credentials, and
-  embedding or validating ppy's secrets is prohibited. Self-hosters
-  issue their own client configuration.
+- OAuth clients are validated since v0.2.0 against an
+  operator-configured registry (`NAGOYA_OAUTH_CLIENTS_FILE`): registered
+  clients are **confidential** (Argon2id PHC secret hash, verified on
+  every token request) or **public** (no secret), with per-client grant
+  allowlists. Unknown clients and bad secrets receive 401
+  `invalid_client`; disallowed grants receive 400
+  `unauthorized_client`. Generate `secret_phc` values with
+  `nagoya oauth-client-secret` (interactive hidden prompt; never argv).
+  Without a registry the gateway runs in **open development mode**
+  (v0.1.0 behavior) and logs a prominent warning at startup — not
+  suitable for production. Nagoya still never embeds or validates ppy's
+  official client credentials; self-hosters issue their own clients.
 
 ## Prohibited practices (project policy)
 
@@ -85,3 +102,30 @@
   credentials, impersonate official servers, or disable security checks.
 - Never ship hardcoded production credentials or secrets.
 - Never redistribute copyrighted beatmaps, music, skins or branding.
+
+## Score submission security (v0.2.0)
+
+- **Server-derived identity**: lazer submissions derive user, beatmap
+  and ruleset from the server-issued score token and the authenticated
+  session, never from the request body. Stable-format submissions
+  authenticate with the account credential and verify beatmap identity
+  (ID + MD5) against official metadata.
+- **Never trust client-derived metrics**: pp is always server-computed
+  (pinned rosu-pp 4.0.1, bounded inputs, finite/range-checked results);
+  client-provided pp/ranks/positions are never read. Accuracy is
+  recomputed from judgement counts and cross-checked (0.01pp) when the
+  counts determine it; otherwise the score is recorded as
+  client-reported and **not competitive**.
+- **Idempotency**: submissions are keyed by a client-unique key
+  (stable online checksum / lazer score token) with a UNIQUE database
+  index; concurrent duplicates record exactly once.
+- **Bounded workloads**: beatmap files are size-bounded (16 MiB) and
+  suspicion-checked before pp calculation; statistics, mods and score
+  values are range-validated; automation-assisted (autoplay/cinema)
+  submissions are rejected.
+- **Pending lazer score tokens** are held in a bounded (4096), expiring
+  (1h) in-memory store, a single-instance limitation; tokens do not
+  survive restarts and are not shared between instances.
+- The stable submission endpoint is not implemented (Rijndael-256
+  blocker, docs/protocol/score-submission.md); no authentication
+  bypass or encryption-weakening workaround is provided.
