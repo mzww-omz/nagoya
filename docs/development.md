@@ -194,7 +194,7 @@ is set:
 
 ```sh
 docker run --rm -d --name nagoya-test-pg \
-  -e POSTGRES_PASSWORD=nagoya -e POSTGRES_DB=nagoya_test \
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=nagoya_test \
   -p 127.0.0.1:55432:5432 postgres:18-alpine
 
 NAGOYA_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/nagoya_test \
