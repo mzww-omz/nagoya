@@ -125,7 +125,7 @@ fn status_string(status: BeatmapStatus) -> &'static str {
 /// `checksum` is the MD5 of the .osu file — the client verifies the
 /// downloaded files against it.
 fn beatmap_json(beatmap: &nagoya_domain::BeatmapMetadata) -> Value {
-    json!({
+    let body = json!({
         "id": beatmap.beatmap_id.get(),
         "beatmapset_id": beatmap.beatmapset_id.get(),
         "mode": ruleset_short_name(beatmap.ruleset),
@@ -133,13 +133,17 @@ fn beatmap_json(beatmap: &nagoya_domain::BeatmapMetadata) -> Value {
         "status": status_string(beatmap.status),
         "ranked": beatmap.status.official_code(),
         "checksum": beatmap.md5,
-        "user_id": Value::Null,
         "version": beatmap.version,
         "difficulty_rating": beatmap.difficulty_rating,
         "convert": false,
         "is_scoreable": beatmap.status.is_ranked_like(),
         "url": format!("/beatmaps/{}", beatmap.beatmap_id.get()),
-    })
+    });
+    // `user_id` (APIBeatmap.AuthorID, a non-nullable int) is added by
+    // the caller when the set declares a creator — explicit null
+    // crashes the client's deserializer (actual-client evidence
+    // 2026-12-19).
+    body
 }
 
 /// A beatmapset object (`BeatmapsetTransformer` subset). The search
@@ -147,15 +151,25 @@ fn beatmap_json(beatmap: &nagoya_domain::BeatmapMetadata) -> Value {
 /// Nagoya cannot honor (covers, ratings, hype, nominations, …) are
 /// omitted and default client-side.
 fn beatmap_set_json(set: &BeatmapSetMetadata) -> Value {
-    let beatmaps: Vec<Value> = set.beatmaps.iter().map(beatmap_json).collect();
-    json!({
+    let beatmaps: Vec<Value> = set
+        .beatmaps
+        .iter()
+        .map(|beatmap| {
+            let mut body = beatmap_json(beatmap);
+            // The difficulty's author is the set creator.
+            if let Some(creator) = set.creator_user_id {
+                body["user_id"] = json!(creator.get());
+            }
+            body
+        })
+        .collect();
+    let mut body = json!({
         "id": set.beatmapset_id.get(),
         "title": set.title,
         "title_unicode": set.title,
         "artist": set.artist,
         "artist_unicode": set.artist,
         "creator": set.creator,
-        "user_id": set.creator_user_id.map(|id| id.get()),
         "status": status_string(set.status),
         "ranked": set.status.official_code(),
         "bpm": set.bpm,
@@ -170,12 +184,30 @@ fn beatmap_set_json(set: &BeatmapSetMetadata) -> Value {
         "is_scoreable": set.is_ranked_like(),
         "beatmaps": beatmaps,
         "converts": [],
-        "ranked_date": set.ranked_date.map(|t| format!("{}+00:00", crate::me::unix_to_iso(t.unix()))),
-        "submitted_date": set.submitted_date.map(|t| format!("{}+00:00", crate::me::unix_to_iso(t.unix()))),
-        "last_updated": set.last_updated.map(|t| format!("{}+00:00", crate::me::unix_to_iso(t.unix()))),
         "availability": { "download_disabled": false, "more_information": Value::Null },
         "has_favourited": false,
-    })
+    });
+    // Non-nullable value types on the client (AuthorID int,
+    // Submitted DateTimeOffset) must be omitted — not null — when
+    // unknown; nullable ones (Ranked, LastUpdated) may be null.
+    if let Some(creator) = set.creator_user_id {
+        body["user_id"] = json!(creator.get());
+    }
+    if let Some(submitted) = set.submitted_date {
+        body["submitted_date"] = json!(format!(
+            "{}+00:00",
+            crate::me::unix_to_iso(submitted.unix())
+        ));
+    }
+    body["ranked_date"] = set
+        .ranked_date
+        .map(|t| json!(format!("{}+00:00", crate::me::unix_to_iso(t.unix()))))
+        .unwrap_or(Value::Null);
+    body["last_updated"] = set
+        .last_updated
+        .map(|t| json!(format!("{}+00:00", crate::me::unix_to_iso(t.unix()))))
+        .unwrap_or(Value::Null);
+    body
 }
 
 #[derive(Debug, Deserialize)]
