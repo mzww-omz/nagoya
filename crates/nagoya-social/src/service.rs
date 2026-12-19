@@ -1,0 +1,1228 @@
+//! The social application service: friends, blocks, mutes, channels,
+//! membership, messaging, reports and moderation.
+//!
+//! All business rules are enforced here, once, shared by every gateway
+//! (project requirements §8, §11): no gateway duplicates permission
+//! logic. The service is transport-independent — it knows nothing about
+//! Bancho packets or Lazer JSON.
+//!
+//! Concurrency rules (§5): repository calls are awaited without holding
+//! any lock; the rate limiter and the router hold their mutexes only
+//! for short in-memory operations. No global lock is held across a
+//! network or database operation.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use nagoya_core::{StorageError, UserRepository};
+use nagoya_domain::{ClientPrivileges, Timestamp, UserId, Username};
+
+use crate::ports::{NewChannel, NewMessage, NewModerationAction, NewReport, SocialRepository};
+use crate::router::{DeliveryReport, MessageRouter};
+use crate::types::{
+    ChannelId, ChannelKind, ChannelMembership, ChatMessage, MessageId, ModerationAction,
+    ModerationActionKind, Report, ReportId, ReportStatus, Silence, SocialChannel,
+};
+
+/// Default maximum message length in characters. The community-verified
+/// stable reference truncates at 2000 (bancho.py
+/// `SendPrivateMessage.handle`); Nagoya rejects over-long messages
+/// instead of truncating (documented difference).
+pub const DEFAULT_MESSAGE_MAX_LEN: usize = 2000;
+
+/// Default per-channel message retention (newest messages kept).
+pub const DEFAULT_HISTORY_LIMIT: u64 = 1000;
+
+/// Configuration for [`SocialService`]. Defaults are privacy-conscious
+/// and suitable for an invite-only community (§6).
+#[derive(Debug, Clone)]
+pub struct SocialConfig {
+    /// Require a friend relationship (target has friended sender) for
+    /// direct messages. Default `true` (friend-only DMs by default).
+    pub pm_friends_only: bool,
+    /// Maximum message length in characters.
+    pub message_max_len: usize,
+    /// Message rate limit: bucket capacity (messages).
+    pub rate_capacity: u32,
+    /// Message rate limit: refill rate (messages/second).
+    pub rate_refill_per_sec: f64,
+    /// Report rate limit: bucket capacity.
+    pub report_capacity: u32,
+    /// Report rate limit: refill rate (reports/second).
+    pub report_refill_per_sec: f64,
+    /// Newest messages retained per channel (retention enforcement).
+    pub history_limit: u64,
+    /// Whether reading a public channel requires membership.
+    pub public_read_requires_membership: bool,
+    /// Whether writing to a public channel requires membership.
+    pub public_write_requires_membership: bool,
+}
+
+impl Default for SocialConfig {
+    fn default() -> Self {
+        Self {
+            pm_friends_only: true,
+            message_max_len: DEFAULT_MESSAGE_MAX_LEN,
+            rate_capacity: 10,
+            rate_refill_per_sec: 5.0,
+            report_capacity: 5,
+            report_refill_per_sec: 0.05,
+            history_limit: DEFAULT_HISTORY_LIMIT,
+            public_read_requires_membership: false,
+            public_write_requires_membership: true,
+        }
+    }
+}
+
+/// Service-level social errors. Gateways map these to protocol-specific
+/// error responses.
+#[derive(Debug, thiserror::Error)]
+pub enum SocialError {
+    #[error("user, channel, message or report not found")]
+    NotFound,
+    #[error("operation forbidden: {0}")]
+    Forbidden(String),
+    #[error("the target has blocked you")]
+    Blocked,
+    #[error("the target is silenced")]
+    TargetSilenced,
+    #[error("you are silenced until unix time {0}")]
+    Silenced(i64),
+    #[error("message exceeds the {max} character limit")]
+    TooLong { max: usize },
+    #[error("message must not be empty")]
+    Empty,
+    #[error("rate limit exceeded; retry after {0:?}")]
+    RateLimited(std::time::Duration),
+    #[error("the operation requires a moderator")]
+    ModeratorRequired,
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+}
+
+/// The outcome of a private message send.
+#[derive(Debug, Clone)]
+pub struct PrivateMessageOutcome {
+    pub message: ChatMessage,
+    /// The PM channel (found or created).
+    pub channel: SocialChannel,
+    /// The resolved target user.
+    pub target_id: UserId,
+    pub target_name: Username,
+    /// Delivery result for the target's online sessions.
+    pub delivery: DeliveryReport,
+}
+
+/// The outcome of a channel message send.
+#[derive(Debug, Clone)]
+pub struct ChannelMessageOutcome {
+    pub message: ChatMessage,
+    pub channel: SocialChannel,
+    pub delivery: DeliveryReport,
+}
+
+/// A friend or block list entry with the resolved username.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SocialUserEntry {
+    pub user_id: UserId,
+    pub username: Username,
+}
+
+/// A simple token bucket for rate limiting.
+#[derive(Debug, Clone)]
+struct TokenBucket {
+    tokens: f64,
+    last_refill: Instant,
+}
+
+impl TokenBucket {
+    fn new(capacity: u32) -> Self {
+        Self {
+            tokens: f64::from(capacity),
+            last_refill: Instant::now(),
+        }
+    }
+
+    /// Consume one token if available; returns the retry-after duration
+    /// when empty.
+    fn try_consume(
+        &mut self,
+        capacity: u32,
+        refill_per_sec: f64,
+    ) -> Result<(), std::time::Duration> {
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.last_refill).as_secs_f64();
+        self.last_refill = now;
+        self.tokens = (self.tokens + elapsed * refill_per_sec).min(f64::from(capacity));
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            Ok(())
+        } else {
+            let missing = 1.0 - self.tokens;
+            Err(std::time::Duration::from_secs_f64(
+                missing / refill_per_sec.max(f64::EPSILON),
+            ))
+        }
+    }
+}
+
+/// The social service. Shared by all gateways.
+pub struct SocialService {
+    repo: Arc<dyn SocialRepository>,
+    users: Arc<dyn UserRepository>,
+    router: Arc<MessageRouter>,
+    config: SocialConfig,
+    /// Per-user message rate buckets (ephemeral; in-memory).
+    message_buckets: Mutex<HashMap<UserId, TokenBucket>>,
+    /// Per-user report rate buckets.
+    report_buckets: Mutex<HashMap<UserId, TokenBucket>>,
+}
+
+impl SocialService {
+    /// Create the service over a repository, user repository and router.
+    pub fn new(
+        repo: Arc<dyn SocialRepository>,
+        users: Arc<dyn UserRepository>,
+        router: Arc<MessageRouter>,
+        config: SocialConfig,
+    ) -> Self {
+        Self {
+            repo,
+            users,
+            router,
+            config,
+            message_buckets: Mutex::new(HashMap::new()),
+            report_buckets: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The router (gateways register/drain sessions on it).
+    pub fn router(&self) -> &Arc<MessageRouter> {
+        &self.router
+    }
+
+    /// The configuration.
+    pub fn config(&self) -> &SocialConfig {
+        &self.config
+    }
+
+    // --- internal helpers ---
+
+    async fn load_user(&self, user_id: UserId) -> Result<nagoya_domain::User, SocialError> {
+        self.users
+            .find_user_by_id(user_id)
+            .await?
+            .map(|stored| stored.user)
+            .ok_or(SocialError::NotFound)
+    }
+
+    async fn load_channel(&self, channel_id: ChannelId) -> Result<SocialChannel, SocialError> {
+        self.repo
+            .find_channel_by_id(channel_id)
+            .await?
+            .ok_or(SocialError::NotFound)
+    }
+
+    /// The active silence of a user, if any.
+    pub async fn active_silence(&self, user_id: UserId) -> Result<Option<Silence>, SocialError> {
+        let now = Timestamp::now();
+        Ok(self
+            .repo
+            .get_silence(user_id)
+            .await?
+            .filter(|s| s.is_active(now)))
+    }
+
+    /// Whether the user holds the moderator privilege.
+    pub async fn is_moderator(&self, user_id: UserId) -> Result<bool, SocialError> {
+        Ok(self
+            .load_user(user_id)
+            .await?
+            .privileges
+            .contains(ClientPrivileges::MODERATOR))
+    }
+
+    fn check_message_rate(&self, user_id: UserId) -> Result<(), SocialError> {
+        let mut buckets = self
+            .message_buckets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let bucket = buckets
+            .entry(user_id)
+            .or_insert_with(|| TokenBucket::new(self.config.rate_capacity));
+        bucket
+            .try_consume(self.config.rate_capacity, self.config.rate_refill_per_sec)
+            .map_err(SocialError::RateLimited)
+    }
+
+    fn check_report_rate(&self, user_id: UserId) -> Result<(), SocialError> {
+        let mut buckets = self
+            .report_buckets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let bucket = buckets
+            .entry(user_id)
+            .or_insert_with(|| TokenBucket::new(self.config.report_capacity));
+        bucket
+            .try_consume(
+                self.config.report_capacity,
+                self.config.report_refill_per_sec,
+            )
+            .map_err(SocialError::RateLimited)
+    }
+
+    fn validate_content(&self, content: &str) -> Result<String, SocialError> {
+        let trimmed = content.trim();
+        if trimmed.is_empty() {
+            return Err(SocialError::Empty);
+        }
+        let len = trimmed.chars().count();
+        if len > self.config.message_max_len {
+            return Err(SocialError::TooLong {
+                max: self.config.message_max_len,
+            });
+        }
+        Ok(trimmed.to_owned())
+    }
+
+    /// The sender-side precondition chain shared by both send paths:
+    /// user exists, is not restricted, is not silenced, rate budget.
+    async fn check_sender(&self, sender_id: UserId) -> Result<nagoya_domain::User, SocialError> {
+        let sender = self.load_user(sender_id).await?;
+        if sender.restricted {
+            return Err(SocialError::Forbidden(
+                "restricted accounts cannot use chat".to_owned(),
+            ));
+        }
+        if let Some(silence) = self.active_silence(sender_id).await? {
+            return Err(SocialError::Silenced(silence.expires_at.unix()));
+        }
+        self.check_message_rate(sender_id)?;
+        Ok(sender)
+    }
+
+    // --- friends ---
+
+    /// Add a friend. Returns `Ok(false)` when the relationship already
+    /// existed. Rejects self-friending, unknown targets and pairs where
+    /// either side has blocked the other.
+    pub async fn add_friend(
+        &self,
+        user_id: UserId,
+        friend_id: UserId,
+    ) -> Result<bool, SocialError> {
+        if user_id == friend_id {
+            return Err(SocialError::Forbidden("cannot friend yourself".to_owned()));
+        }
+        let target = self.load_user(friend_id).await?;
+        if target.restricted {
+            return Err(SocialError::NotFound);
+        }
+        if self.repo.is_blocked(user_id, friend_id).await?
+            || self.repo.is_blocked(friend_id, user_id).await?
+        {
+            return Err(SocialError::Forbidden(
+                "cannot friend a blocked user".to_owned(),
+            ));
+        }
+        Ok(self
+            .repo
+            .add_friend(user_id, friend_id, Timestamp::now())
+            .await?)
+    }
+
+    /// Remove a friend. Returns `Ok(false)` when the relationship did
+    /// not exist.
+    pub async fn remove_friend(
+        &self,
+        user_id: UserId,
+        friend_id: UserId,
+    ) -> Result<bool, SocialError> {
+        Ok(self.repo.remove_friend(user_id, friend_id).await?)
+    }
+
+    /// The user's friend list with resolved usernames.
+    pub async fn list_friends(&self, user_id: UserId) -> Result<Vec<SocialUserEntry>, SocialError> {
+        let ids = self.repo.list_friends(user_id).await?;
+        self.resolve_users(ids).await
+    }
+
+    /// Whether `user_id` has friended `friend_id`.
+    pub async fn is_friend(&self, user_id: UserId, friend_id: UserId) -> Result<bool, SocialError> {
+        Ok(self.repo.is_friend(user_id, friend_id).await?)
+    }
+
+    async fn resolve_users(&self, ids: Vec<UserId>) -> Result<Vec<SocialUserEntry>, SocialError> {
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(stored) = self.users.find_user_by_id(id).await? {
+                out.push(SocialUserEntry {
+                    user_id: id,
+                    username: stored.user.username,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    // --- blocks ---
+
+    /// Block a user. Returns `Ok(false)` when the block already existed.
+    pub async fn block(&self, user_id: UserId, target_id: UserId) -> Result<bool, SocialError> {
+        if user_id == target_id {
+            return Err(SocialError::Forbidden("cannot block yourself".to_owned()));
+        }
+        let target = self.load_user(target_id).await?;
+        if target.restricted {
+            return Err(SocialError::NotFound);
+        }
+        Ok(self
+            .repo
+            .add_block(user_id, target_id, Timestamp::now())
+            .await?)
+    }
+
+    /// Remove a block. Returns `Ok(false)` when it did not exist.
+    pub async fn unblock(&self, user_id: UserId, target_id: UserId) -> Result<bool, SocialError> {
+        Ok(self.repo.remove_block(user_id, target_id).await?)
+    }
+
+    /// The user's block list with resolved usernames.
+    pub async fn list_blocks(&self, user_id: UserId) -> Result<Vec<SocialUserEntry>, SocialError> {
+        let ids = self.repo.list_blocks(user_id).await?;
+        self.resolve_users(ids).await
+    }
+
+    // --- mutes ---
+
+    /// Mute a user (channel-message filter for the muter). Returns
+    /// `Ok(false)` when the mute already existed.
+    pub async fn mute(&self, user_id: UserId, target_id: UserId) -> Result<bool, SocialError> {
+        if user_id == target_id {
+            return Err(SocialError::Forbidden("cannot mute yourself".to_owned()));
+        }
+        self.load_user(target_id).await?;
+        Ok(self
+            .repo
+            .add_mute(user_id, target_id, Timestamp::now())
+            .await?)
+    }
+
+    /// Remove a mute. Returns `Ok(false)` when it did not exist.
+    pub async fn unmute(&self, user_id: UserId, target_id: UserId) -> Result<bool, SocialError> {
+        Ok(self.repo.remove_mute(user_id, target_id).await?)
+    }
+
+    /// The user's mute list with resolved usernames.
+    pub async fn list_mutes(&self, user_id: UserId) -> Result<Vec<SocialUserEntry>, SocialError> {
+        let ids = self.repo.list_mutes(user_id).await?;
+        self.resolve_users(ids).await
+    }
+
+    // --- channels ---
+
+    /// Create a channel (administrative operation; callers authorize).
+    pub async fn create_channel(
+        &self,
+        name: &str,
+        topic: &str,
+        kind: ChannelKind,
+        moderated: bool,
+        history_enabled: bool,
+    ) -> Result<SocialChannel, SocialError> {
+        if SocialChannel::validate_name(name, kind).is_none() {
+            return Err(SocialError::Forbidden("invalid channel name".to_owned()));
+        }
+        if topic.chars().count() > SocialChannel::MAX_TOPIC_LEN {
+            return Err(SocialError::Forbidden("topic too long".to_owned()));
+        }
+        if self.repo.find_channel_by_name(name).await?.is_some() {
+            return Err(SocialError::Forbidden(
+                "a channel with that name already exists".to_owned(),
+            ));
+        }
+        Ok(self
+            .repo
+            .create_channel(&NewChannel {
+                name: name.to_owned(),
+                topic: topic.to_owned(),
+                kind,
+                moderated,
+                history_enabled,
+                created_at: Timestamp::now(),
+            })
+            .await?)
+    }
+
+    /// Find a channel by name.
+    pub async fn find_channel_by_name(
+        &self,
+        name: &str,
+    ) -> Result<Option<SocialChannel>, SocialError> {
+        Ok(self.repo.find_channel_by_name(name).await?)
+    }
+
+    /// Find a channel by ID.
+    pub async fn find_channel_by_id(
+        &self,
+        id: ChannelId,
+    ) -> Result<Option<SocialChannel>, SocialError> {
+        Ok(self.repo.find_channel_by_id(id).await?)
+    }
+
+    /// All public channels (lazer channel index).
+    pub async fn list_public_channels(&self) -> Result<Vec<SocialChannel>, SocialError> {
+        Ok(self.repo.list_public_channels().await?)
+    }
+
+    /// The channels a user is a member of.
+    pub async fn list_memberships(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<SocialChannel>, SocialError> {
+        let ids = self.repo.list_memberships(user_id).await?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(channel) = self.repo.find_channel_by_id(id).await? {
+                out.push(channel);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The member IDs of a channel (permission: members may list public
+    /// channel members; private/PM member lists require membership).
+    pub async fn list_members(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+    ) -> Result<Vec<SocialUserEntry>, SocialError> {
+        let channel = self.load_channel(channel_id).await?;
+        self.check_read(user_id, &channel).await?;
+        let ids = self.repo.list_members(channel_id).await?;
+        self.resolve_users(ids).await
+    }
+
+    /// The number of members of a channel.
+    pub async fn member_count(&self, channel_id: ChannelId) -> Result<u64, SocialError> {
+        Ok(self.repo.member_count(channel_id).await?)
+    }
+
+    /// Join a channel. Public channels are open to any unrestricted,
+    /// unsilenced-not-required user; private channels require an existing
+    /// membership grant (moderator invite); PM channels require
+    /// participation.
+    pub async fn join_channel(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+    ) -> Result<SocialChannel, SocialError> {
+        let user = self.load_user(user_id).await?;
+        if user.restricted {
+            return Err(SocialError::Forbidden(
+                "restricted accounts cannot join channels".to_owned(),
+            ));
+        }
+        let channel = self.load_channel(channel_id).await?;
+        match channel.kind {
+            ChannelKind::Public => {}
+            ChannelKind::Private => {
+                if !self.repo.is_member(channel_id, user_id).await? {
+                    return Err(SocialError::Forbidden(
+                        "private channels require a moderator invite".to_owned(),
+                    ));
+                }
+            }
+            ChannelKind::Pm => {
+                let Some((a, b)) = channel.pm_participants() else {
+                    return Err(SocialError::NotFound);
+                };
+                if a != user_id && b != user_id {
+                    return Err(SocialError::Forbidden(
+                        "not a participant of this conversation".to_owned(),
+                    ));
+                }
+            }
+        }
+        self.repo
+            .add_member(channel_id, user_id, Timestamp::now())
+            .await?;
+        Ok(channel)
+    }
+
+    /// Leave a channel. PM conversations cannot be left (they are
+    /// derived from the participant pair); public/private channels can.
+    pub async fn leave_channel(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+    ) -> Result<bool, SocialError> {
+        let channel = self.load_channel(channel_id).await?;
+        if channel.kind == ChannelKind::Pm {
+            return Err(SocialError::Forbidden(
+                "direct-message conversations cannot be left".to_owned(),
+            ));
+        }
+        Ok(self.repo.remove_member(channel_id, user_id).await?)
+    }
+
+    /// Grant a user membership in a private channel (moderator only).
+    pub async fn invite_to_channel(
+        &self,
+        moderator_id: UserId,
+        channel_id: ChannelId,
+        target_id: UserId,
+        reason: &str,
+    ) -> Result<(), SocialError> {
+        self.require_moderator(moderator_id).await?;
+        let channel = self.load_channel(channel_id).await?;
+        if channel.kind == ChannelKind::Pm {
+            return Err(SocialError::Forbidden(
+                "PM membership is derived from participants".to_owned(),
+            ));
+        }
+        self.load_user(target_id).await?;
+        self.repo
+            .add_member(channel_id, target_id, Timestamp::now())
+            .await?;
+        self.log_action(
+            moderator_id,
+            target_id,
+            ModerationActionKind::Warning,
+            &format!("invited to channel {}: {reason}", channel.name),
+            Some(channel_id),
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+
+    // --- read/write permission checks ---
+
+    /// Whether `user_id` may read the channel.
+    pub async fn check_read(
+        &self,
+        user_id: UserId,
+        channel: &SocialChannel,
+    ) -> Result<(), SocialError> {
+        let user = self.load_user(user_id).await?;
+        if user.restricted {
+            return Err(SocialError::Forbidden(
+                "restricted accounts cannot read chat".to_owned(),
+            ));
+        }
+        match channel.kind {
+            ChannelKind::Public => {
+                if self.config.public_read_requires_membership
+                    && !self.repo.is_member(channel.id, user_id).await?
+                {
+                    return Err(SocialError::Forbidden(
+                        "join the channel to read it".to_owned(),
+                    ));
+                }
+                Ok(())
+            }
+            ChannelKind::Private => {
+                if !self.repo.is_member(channel.id, user_id).await? {
+                    return Err(SocialError::Forbidden(
+                        "private channel membership required".to_owned(),
+                    ));
+                }
+                Ok(())
+            }
+            ChannelKind::Pm => {
+                let Some((a, b)) = channel.pm_participants() else {
+                    return Err(SocialError::NotFound);
+                };
+                if a != user_id && b != user_id {
+                    return Err(SocialError::Forbidden(
+                        "not a participant of this conversation".to_owned(),
+                    ));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether `user_id` may write to the channel.
+    pub async fn check_write(
+        &self,
+        user_id: UserId,
+        channel: &SocialChannel,
+    ) -> Result<(), SocialError> {
+        self.check_read(user_id, channel).await?;
+        if let Some(silence) = self.active_silence(user_id).await? {
+            return Err(SocialError::Silenced(silence.expires_at.unix()));
+        }
+        match channel.kind {
+            ChannelKind::Public => {
+                if self.config.public_write_requires_membership
+                    && !self.repo.is_member(channel.id, user_id).await?
+                {
+                    return Err(SocialError::Forbidden(
+                        "join the channel to write to it".to_owned(),
+                    ));
+                }
+            }
+            ChannelKind::Private | ChannelKind::Pm => {
+                if !self.repo.is_member(channel.id, user_id).await? {
+                    return Err(SocialError::Forbidden(
+                        "channel membership required".to_owned(),
+                    ));
+                }
+            }
+        }
+        if channel.moderated && !self.is_moderator(user_id).await? {
+            return Err(SocialError::Forbidden(
+                "this channel is moderated".to_owned(),
+            ));
+        }
+        if let Some(membership) = self.repo.find_membership(channel.id, user_id).await? {
+            if !membership.can_write {
+                return Err(SocialError::Forbidden(
+                    "your write access to this channel was revoked".to_owned(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    // --- messaging ---
+
+    /// Send a message to a channel. Enforces the full permission
+    /// pipeline (sender state, silence, membership, moderated channels,
+    /// length, rate limit, client-UUID dedup), persists the message,
+    /// prunes history to the retention limit and fans out to recipient
+    /// sessions with block/mute filters applied.
+    pub async fn send_channel_message(
+        &self,
+        sender_id: UserId,
+        channel_id: ChannelId,
+        content: &str,
+        is_action: bool,
+        client_uuid: Option<&str>,
+    ) -> Result<ChannelMessageOutcome, SocialError> {
+        let sender = self.check_sender(sender_id).await?;
+        let channel = self.load_channel(channel_id).await?;
+        if channel.kind == ChannelKind::Pm {
+            return Err(SocialError::Forbidden(
+                "use the private message path for PM channels".to_owned(),
+            ));
+        }
+        self.check_write(sender_id, &channel).await?;
+        let content = self.validate_content(content)?;
+
+        // Client-UUID idempotency: a retried send returns the original.
+        if let Some(uuid) = client_uuid {
+            if let Some(existing) = self
+                .repo
+                .find_message_by_uuid(channel_id, sender_id, uuid)
+                .await?
+            {
+                return Ok(ChannelMessageOutcome {
+                    message: existing,
+                    channel,
+                    delivery: DeliveryReport::default(),
+                });
+            }
+        }
+
+        let message = self
+            .persist_message(&channel, sender_id, &content, is_action, client_uuid)
+            .await?;
+
+        // Recipient fanout with block/mute filters: a recipient never
+        // receives messages from users they have blocked or muted, and
+        // the sender does not receive a server copy (client echo).
+        let members = self.repo.list_members(channel_id).await?;
+        let mut recipients = Vec::with_capacity(members.len());
+        for member in members {
+            if member == sender_id {
+                continue;
+            }
+            if self.repo.is_blocked(member, sender_id).await? {
+                continue;
+            }
+            if self.repo.is_muted(member, sender_id).await? {
+                continue;
+            }
+            recipients.push(member);
+        }
+        let delivery = self.router.deliver_channel_message(
+            &message,
+            &channel.name,
+            sender.username.as_str(),
+            &recipients,
+        );
+        Ok(ChannelMessageOutcome {
+            message,
+            channel,
+            delivery,
+        })
+    }
+
+    /// Send a direct message to a username. Enforces sender state,
+    /// target existence (restricted targets are treated as
+    /// nonexistent), blocks, the friend-only DM policy, target silence,
+    /// length and rate limits; finds or creates the PM channel, persists
+    /// the message and delivers it to the target's online sessions.
+    pub async fn send_private_message(
+        &self,
+        sender_id: UserId,
+        target_name: &str,
+        content: &str,
+        is_action: bool,
+        client_uuid: Option<&str>,
+    ) -> Result<PrivateMessageOutcome, SocialError> {
+        let sender = self.check_sender(sender_id).await?;
+        let content = self.validate_content(content)?;
+
+        let target = self
+            .users
+            .find_user_by_name(target_name)
+            .await?
+            .map(|stored| stored.user)
+            .ok_or(SocialError::NotFound)?;
+        if target.restricted || target.id == sender_id {
+            // Restricted users are treated as nonexistent (privacy);
+            // messaging yourself is rejected.
+            return Err(SocialError::NotFound);
+        }
+        if self.repo.is_blocked(target.id, sender_id).await? {
+            return Err(SocialError::Blocked);
+        }
+        if self.config.pm_friends_only && !self.repo.is_friend(target.id, sender_id).await? {
+            return Err(SocialError::Blocked);
+        }
+        if self.active_silence(target.id).await?.is_some() {
+            return Err(SocialError::TargetSilenced);
+        }
+
+        let channel = self.find_or_create_pm_channel(sender_id, target.id).await?;
+
+        if let Some(uuid) = client_uuid {
+            if let Some(existing) = self
+                .repo
+                .find_message_by_uuid(channel.id, sender_id, uuid)
+                .await?
+            {
+                return Ok(PrivateMessageOutcome {
+                    message: existing,
+                    channel,
+                    target_id: target.id,
+                    target_name: target.username,
+                    delivery: DeliveryReport::default(),
+                });
+            }
+        }
+
+        let message = self
+            .persist_message(&channel, sender_id, &content, is_action, client_uuid)
+            .await?;
+        let delivery = self.router.deliver_private_message(
+            &message,
+            sender_id,
+            sender.username.as_str(),
+            target.id,
+        );
+        Ok(PrivateMessageOutcome {
+            message,
+            channel,
+            target_id: target.id,
+            target_name: target.username,
+            delivery,
+        })
+    }
+
+    /// Find or create the PM channel between two users, ensuring both
+    /// participants are members.
+    async fn find_or_create_pm_channel(
+        &self,
+        a: UserId,
+        b: UserId,
+    ) -> Result<SocialChannel, SocialError> {
+        if let Some(existing) = self.repo.find_pm_channel(a, b).await? {
+            return Ok(existing);
+        }
+        let name = SocialChannel::pm_name(a, b);
+        // Lost a creation race: re-read before creating.
+        if let Some(existing) = self.repo.find_channel_by_name(&name).await? {
+            return Ok(existing);
+        }
+        let channel = self
+            .repo
+            .create_channel(&NewChannel {
+                name: name.clone(),
+                topic: String::new(),
+                kind: ChannelKind::Pm,
+                moderated: false,
+                history_enabled: true,
+                created_at: Timestamp::now(),
+            })
+            .await?;
+        let now = Timestamp::now();
+        self.repo.add_member(channel.id, a, now).await?;
+        self.repo.add_member(channel.id, b, now).await?;
+        Ok(channel)
+    }
+
+    /// Persist a message and enforce the retention limit.
+    async fn persist_message(
+        &self,
+        channel: &SocialChannel,
+        sender_id: UserId,
+        content: &str,
+        is_action: bool,
+        client_uuid: Option<&str>,
+    ) -> Result<ChatMessage, SocialError> {
+        let message = self
+            .repo
+            .add_message(&NewMessage {
+                channel_id: channel.id,
+                sender_id,
+                content: content.to_owned(),
+                is_action,
+                client_uuid: client_uuid.map(str::to_owned),
+                sent_at: Timestamp::now(),
+            })
+            .await?;
+        if channel.history_enabled {
+            self.repo
+                .prune_channel_messages(channel.id, self.config.history_limit)
+                .await?;
+        } else {
+            // History disabled: retain only the just-written message so
+            // live delivery still has a stable ID; history reads are
+            // rejected by `history` below.
+            self.repo.prune_channel_messages(channel.id, 1).await?;
+        }
+        Ok(message)
+    }
+
+    /// Message history of a channel (permission-checked). `limit` is
+    /// clamped to 1..=50, matching the osu-web contract.
+    pub async fn history(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        limit: u32,
+        since: Option<MessageId>,
+        until: Option<MessageId>,
+    ) -> Result<Vec<ChatMessage>, SocialError> {
+        let channel = self.load_channel(channel_id).await?;
+        self.check_read(user_id, &channel).await?;
+        if !channel.history_enabled {
+            return Err(SocialError::Forbidden(
+                "history is disabled for this channel".to_owned(),
+            ));
+        }
+        let limit = limit.clamp(1, 50);
+        Ok(self
+            .repo
+            .channel_messages(channel_id, limit, since, until)
+            .await?)
+    }
+
+    // --- reports ---
+
+    /// File a report against a user. Rate-limited per reporter.
+    pub async fn report(
+        &self,
+        reporter_id: UserId,
+        target_id: UserId,
+        reason: &str,
+        message_id: Option<MessageId>,
+    ) -> Result<Report, SocialError> {
+        if reporter_id == target_id {
+            return Err(SocialError::Forbidden("cannot report yourself".to_owned()));
+        }
+        self.load_user(reporter_id).await?;
+        let target = self.load_user(target_id).await?;
+        if target.restricted {
+            return Err(SocialError::NotFound);
+        }
+        let reason = reason.trim();
+        if reason.is_empty() || reason.chars().count() > 1000 {
+            return Err(SocialError::Forbidden(
+                "report reason must be 1..=1000 characters".to_owned(),
+            ));
+        }
+        self.check_report_rate(reporter_id)?;
+        Ok(self
+            .repo
+            .add_report(&NewReport {
+                reporter_id,
+                target_id,
+                reason: reason.to_owned(),
+                message_id,
+                created_at: Timestamp::now(),
+            })
+            .await?)
+    }
+
+    /// List reports (moderator only).
+    pub async fn list_reports(
+        &self,
+        moderator_id: UserId,
+        status: Option<ReportStatus>,
+        limit: u32,
+    ) -> Result<Vec<Report>, SocialError> {
+        self.require_moderator(moderator_id).await?;
+        Ok(self.repo.list_reports(status, limit.clamp(1, 100)).await?)
+    }
+
+    /// Resolve or dismiss a report (moderator only).
+    pub async fn resolve_report(
+        &self,
+        moderator_id: UserId,
+        report_id: ReportId,
+        status: ReportStatus,
+        resolution: &str,
+    ) -> Result<Report, SocialError> {
+        self.require_moderator(moderator_id).await?;
+        if status == ReportStatus::Open {
+            return Err(SocialError::Forbidden(
+                "resolution status must be resolved or dismissed".to_owned(),
+            ));
+        }
+        let updated = self
+            .repo
+            .resolve_report(
+                report_id,
+                status,
+                moderator_id,
+                resolution,
+                Timestamp::now(),
+            )
+            .await?;
+        if !updated {
+            return Err(SocialError::NotFound);
+        }
+        self.repo
+            .find_report(report_id)
+            .await?
+            .ok_or(SocialError::NotFound)
+    }
+
+    // --- moderation ---
+
+    async fn require_moderator(&self, user_id: UserId) -> Result<(), SocialError> {
+        if self.is_moderator(user_id).await? {
+            Ok(())
+        } else {
+            Err(SocialError::ModeratorRequired)
+        }
+    }
+
+    /// Record a moderation action in the audit log.
+    pub async fn log_action(
+        &self,
+        moderator_id: UserId,
+        target_id: UserId,
+        kind: ModerationActionKind,
+        reason: &str,
+        channel_id: Option<ChannelId>,
+        expires_at: Option<Timestamp>,
+    ) -> Result<ModerationAction, SocialError> {
+        Ok(self
+            .repo
+            .add_moderation_action(&NewModerationAction {
+                moderator_id,
+                target_id,
+                kind,
+                reason: reason.to_owned(),
+                channel_id,
+                created_at: Timestamp::now(),
+                expires_at,
+            })
+            .await?)
+    }
+
+    /// Silence a user (moderator only): they cannot write chat messages
+    /// until the silence expires. Auditable.
+    pub async fn silence_user(
+        &self,
+        moderator_id: UserId,
+        target_id: UserId,
+        duration_secs: i64,
+        reason: &str,
+    ) -> Result<ModerationAction, SocialError> {
+        self.require_moderator(moderator_id).await?;
+        if duration_secs <= 0 {
+            return Err(SocialError::Forbidden(
+                "silence duration must be positive".to_owned(),
+            ));
+        }
+        self.load_user(target_id).await?;
+        let now = Timestamp::now();
+        let expires_at = now.add_seconds(duration_secs);
+        self.repo
+            .set_silence(&Silence {
+                user_id: target_id,
+                expires_at,
+                reason: reason.to_owned(),
+                moderated_by: moderator_id,
+                created_at: now,
+            })
+            .await?;
+        self.log_action(
+            moderator_id,
+            target_id,
+            ModerationActionKind::Silence,
+            reason,
+            None,
+            Some(expires_at),
+        )
+        .await
+    }
+
+    /// Remove a user's silence (moderator only). Auditable.
+    pub async fn unsilence_user(
+        &self,
+        moderator_id: UserId,
+        target_id: UserId,
+        reason: &str,
+    ) -> Result<ModerationAction, SocialError> {
+        self.require_moderator(moderator_id).await?;
+        self.repo.clear_silence(target_id).await?;
+        self.log_action(
+            moderator_id,
+            target_id,
+            ModerationActionKind::Unsilence,
+            reason,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// Kick a user from a channel (moderator only). Auditable; the
+    /// target's online sessions are notified.
+    pub async fn kick_from_channel(
+        &self,
+        moderator_id: UserId,
+        target_id: UserId,
+        channel_id: ChannelId,
+        reason: &str,
+    ) -> Result<ModerationAction, SocialError> {
+        self.require_moderator(moderator_id).await?;
+        let channel = self.load_channel(channel_id).await?;
+        if channel.kind == ChannelKind::Pm {
+            return Err(SocialError::Forbidden(
+                "cannot kick from a PM conversation".to_owned(),
+            ));
+        }
+        self.repo.remove_member(channel_id, target_id).await?;
+        self.router
+            .deliver_kick(target_id, channel_id, &channel.name);
+        self.log_action(
+            moderator_id,
+            target_id,
+            ModerationActionKind::Kick,
+            reason,
+            Some(channel_id),
+            None,
+        )
+        .await
+    }
+
+    /// Set a user's restricted flag (moderator only). Auditable.
+    /// Restricted users are treated as nonexistent by social features.
+    pub async fn set_restricted(
+        &self,
+        moderator_id: UserId,
+        target_id: UserId,
+        restricted: bool,
+        reason: &str,
+    ) -> Result<ModerationAction, SocialError> {
+        self.require_moderator(moderator_id).await?;
+        let updated = self.repo.set_user_restricted(target_id, restricted).await?;
+        if !updated {
+            return Err(SocialError::NotFound);
+        }
+        let kind = if restricted {
+            ModerationActionKind::Restrict
+        } else {
+            ModerationActionKind::Unrestrict
+        };
+        self.log_action(moderator_id, target_id, kind, reason, None, None)
+            .await
+    }
+
+    /// Grant or revoke the moderator privilege (moderator only).
+    /// Auditable.
+    pub async fn set_moderator(
+        &self,
+        moderator_id: UserId,
+        target_id: UserId,
+        grant: bool,
+        reason: &str,
+    ) -> Result<ModerationAction, SocialError> {
+        self.require_moderator(moderator_id).await?;
+        let user = self.load_user(target_id).await?;
+        let mut privileges = user.privileges;
+        if grant {
+            privileges.0 |= ClientPrivileges::MODERATOR;
+        } else {
+            privileges.0 &= !ClientPrivileges::MODERATOR;
+        }
+        let updated = self.repo.set_user_privileges(target_id, privileges).await?;
+        if !updated {
+            return Err(SocialError::NotFound);
+        }
+        let kind = if grant {
+            ModerationActionKind::GrantModerator
+        } else {
+            ModerationActionKind::RevokeModerator
+        };
+        self.log_action(moderator_id, target_id, kind, reason, None, None)
+            .await
+    }
+
+    /// Revoke all active sessions of a user (moderator only).
+    /// Auditable. Returns the number of sessions revoked.
+    pub async fn revoke_sessions(
+        &self,
+        moderator_id: UserId,
+        target_id: UserId,
+        reason: &str,
+    ) -> Result<u64, SocialError> {
+        self.require_moderator(moderator_id).await?;
+        let count = self.repo.revoke_user_sessions(target_id).await?;
+        self.log_action(
+            moderator_id,
+            target_id,
+            ModerationActionKind::Warning,
+            &format!("revoked {count} sessions: {reason}"),
+            None,
+            None,
+        )
+        .await?;
+        Ok(count)
+    }
+
+    /// List moderation actions (moderator only), optionally filtered by
+    /// target.
+    pub async fn list_moderation_actions(
+        &self,
+        moderator_id: UserId,
+        target: Option<UserId>,
+        limit: u32,
+    ) -> Result<Vec<ModerationAction>, SocialError> {
+        self.require_moderator(moderator_id).await?;
+        Ok(self
+            .repo
+            .list_moderation_actions(target, limit.clamp(1, 100))
+            .await?)
+    }
+
+    /// The membership record of a user in a channel, if any.
+    pub async fn find_membership(
+        &self,
+        channel_id: ChannelId,
+        user_id: UserId,
+    ) -> Result<Option<ChannelMembership>, SocialError> {
+        Ok(self.repo.find_membership(channel_id, user_id).await?)
+    }
+}

@@ -17,6 +17,8 @@ pub enum StorageError {
     DuplicateUsername,
     #[error("a score with that submission key already exists")]
     DuplicateSubmission,
+    #[error("a message with that client UUID already exists")]
+    DuplicateMessage,
     #[error("storage operation failed: {0}")]
     Other(String),
 }
