@@ -123,12 +123,20 @@
   suspicion-checked before pp calculation; statistics, mods and score
   values are range-validated; automation-assisted (autoplay/cinema)
   submissions are rejected.
-- **Pending lazer score tokens** are held in a bounded (4096), expiring
-  (1h) in-memory store, a single-instance limitation; tokens do not
-  survive restarts and are not shared between instances.
-- The stable submission endpoint is not implemented (Rijndael-256
-  blocker, docs/protocol/score-submission.md); no authentication
-  bypass or encryption-weakening workaround is provided.
+- **Stable score submissions** (v0.4.3): decrypted fields are still
+  untrusted client input. Authentication is the form credential
+  (`CredentialKind::StableMd5Hex`) plus online presence; beatmap identity
+  is verified by MD5 against official metadata and the form `bmk`
+  cross-check; decryption success is never treated as proof of score
+  authenticity. Multipart input is bounded (body 16 MiB, ≤32 fields,
+  scalar fields ≤4 KiB, ciphertext ≤64 KiB, replay ≤8 MiB), requests are
+  rate-limited through the shared account limiter, and provider failure
+  answers 503 rather than accepting plaintext. Replay blobs are written
+  atomically and checksummed before metadata attachment.
+- **Pending score tokens** are persisted through `ScoreTokenRepository`
+  (PostgreSQL in production; in-memory adapter for tests/development) with
+  explicit pending/consumed/expired states, atomic CAS consumption and
+  read-time expiry (`NAGOYA_SCORE_TOKEN_TTL_SECS`).
 
 ## Social layer security (v0.3.0)
 
@@ -153,3 +161,59 @@
 - **Known gaps** (docs/compatibility.md): presence is not
   block-filtered; mute and reports have no client wire operation yet;
   lazer `chat/updates` has no long-poll hold.
+
+## Legacy cipher provider security assessment (v0.4.3)
+
+The isolated legacy provider implements exactly one operation:
+Rijndael-256-CBC decryption with PKCS#7 padding, needed by the stable
+score submission contract (ADR-0005/ADR-0013).
+
+- **Algorithm distinction**: Rijndael with 256-bit blocks is **not AES**
+  (AES is Rijndael restricted to 128-bit blocks). AES/FIPS validations
+  and library-wide cryptographic certifications do **not** automatically
+  cover Rijndael-256.
+- **Implementation**: Bouncy Castle C# 2.6.2 (`RijndaelEngine(256)`),
+  MIT-licensed, pinned by NuGet version and built reproducibly with
+  `tools/legacy-crypto-provider/build.sh` as a NativeAOT single binary.
+  Bouncy Castle is long-maintained and widely deployed, but the Rijndael
+  engine is a lookup-table implementation without a constant-time
+  security claim; timing side channels are not mitigated inside the
+  cipher. In this protocol the key is derived from a fixed public prefix
+  and the public client version string, and the IV is client-supplied,
+  so the cipher provides legacy wire obfuscation, not a protected
+  long-term secret; the provider is still isolated to bound exposure.
+- **Minimal capability**: no encryption/key generation exposed, fixed
+  32-byte key and IV, one operation, length-prefixed stdin/stdout frames,
+  bounded ciphertext (64 KiB), block alignment enforced, status codes
+  only on failure.
+- **Isolation**: spawned lazily as a persistent local helper with a
+  cleared environment (`env_clear`), no network listener, no database
+  credentials/access, no shell, stderr discarded; requests serialized;
+  default per-request timeout 2 s; timeout or framing failure kills and
+  discards the child and the next request spawns a fresh one. Missing
+  helper disables the endpoint (404); transient failure → 503. Deployment
+  is optional via `NAGOYA_RIJNDAEL_PROVIDER`.
+- **Verification**: `--self-test` against the published Gladman/NIST
+  Rijndael-256 vector; Rust integration tests against an independently
+  derived CBC/PKCS#7 vector (Bouncy Castle Java 1.87), bad-padding
+  rejection without process loss, bounds, concurrent requests, missing
+  helper and timeout-kill/recovery.
+- **Decrypted data handling**: decrypted score/client-hash text is
+  bounded and parsed strictly; malformed input is rejected; neither the
+  password digest nor the client hash is logged; secrets never enter
+  error messages.
+
+## Operational hardening notes (v0.4.3)
+
+- Replay storage growth: per-blob bound 32 MiB; `FileReplayBlobStore`
+  uses atomic temp+fsync+rename; storage is operator-managed via
+  `NAGOYA_REPLAY_DIR` quota/monitoring. The pinned `lzma-rs = 0.3.0`
+  encoder is literal-only (compatible LZMA, modest compression — measured
+  in `docs/verification/actual-client-report.md`).
+- Memory/connections: SignalR session buffering is bounded (4 sessions/
+  connection, 300 000 frames/session, drop-oldest outbound queues);
+  PostgreSQL pool `max_connections(8)`; graceful shutdown flips the hub
+  shutdown watch and aborts the maintenance task.
+- Portable measurements: `tools/client-lab/scripts/soak_test.py`
+  (concurrent submissions, duplicate-token race, replay upload/download,
+  reconnect, token expiry, RSS/FD/DB connection sampling).

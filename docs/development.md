@@ -50,21 +50,43 @@ Configuration (environment variables):
 | `NAGOYA_CHAT_MESSAGE_MAX_LEN` | `2000` | maximum chat message length in characters |
 | `NAGOYA_CHAT_HISTORY_LIMIT` | `1000` | newest messages retained per channel |
 | `NAGOYA_SCORE_TOKEN_TTL_SECS` | `3600` | pending lazer score-token lifetime (v0.4.1); expiry enforced at read time |
-| `NAGOYA_REPLAY_DIR` | unset | local filesystem replay blob directory (v0.4.1); unset = replay download disabled (404) and `has_replay` stays false |
+| `NAGOYA_REPLAY_DIR` | unset | local filesystem replay blob directory (v0.4.1; also receives stable uploads and lazer spectator-transcoded `.osr` in v0.4.3); unset = replay storage/download disabled (404) and `has_replay` stays false |
+| `NAGOYA_RIJNDAEL_PROVIDER` | unset | path to the isolated `nagoya-legacy-crypto-provider` binary (v0.4.3); unset = stable score submission disabled (honest 404), other features unaffected |
 | `NAGOYA_MAINTENANCE_INTERVAL_SECS` | `300` | periodic purge of expired sessions + score-token expiry transitions (v0.4.1); correctness never depends on it |
 | `NAGOYA_NOTIFICATIONS_WS_URL` | unset | public WebSocket URL advertised to lazer clients as `notification_endpoint` (realtime chat socket) |
 
 The server mounts both gateways on one port:
 
-- Bancho (stable): `POST /`
+- Bancho (stable): `POST /`, stable web endpoints,
+  `POST /web/osu-submit-modular-selector.php` (v0.4.3; enabled when
+  `NAGOYA_RIJNDAEL_PROVIDER` is configured)
 - Lazer: `POST /oauth/token`, `GET /api/v2/me[/{ruleset}]`,
   `POST /api/v2/beatmaps/{id}/solo/scores`,
   `PUT /api/v2/beatmaps/{id}/solo/scores/{token}` (v0.2.0; v0.4.1:
   server-side accuracy recomputation + persistent tokens),
   `GET /api/v2/scores/{id}/download` (replay download, v0.4.1),
-  `PUT /api/v2/chat/channels/{id}/mark-as-read/{message}` (v0.4.1)
+  `PUT /api/v2/chat/channels/{id}/mark-as-read/{message}` (v0.4.1),
+  SignalR `/signalr/spectator` replay-upload methods (v0.4.3)
 
 Graceful shutdown on Ctrl+C / SIGTERM.
+
+### Legacy cipher provider (v0.4.3)
+
+Stable score submissions need Rijndael-256-CBC (not AES) decryption. Build
+the isolated Bouncy Castle C# helper (requires .NET 10 SDK at build time;
+the NativeAOT output has no runtime dependency):
+
+```sh
+tools/legacy-crypto-provider/build.sh
+tools/legacy-crypto-provider/bin/nagoya-legacy-crypto-provider --self-test
+
+NAGOYA_RIJNDAEL_PROVIDER="$PWD/tools/legacy-crypto-provider/bin/nagoya-legacy-crypto-provider" \
+  cargo run -p nagoya-server -- run
+```
+
+Without `NAGOYA_RIJNDAEL_PROVIDER` the stable submission endpoint stays
+disabled. Provider tests skip cleanly when the helper is not built; build
+it to run the known-answer tests in `crates/nagoya-legacy-crypto`.
 
 ## Creating development accounts
 
@@ -250,6 +272,28 @@ prefix, a pinned Whisky Wine engine, a per-prefix trusted lab CA and a
 containerized loopback-only TLS proxy on port 443/8443; no system trust
 or DNS changes are made. The stable runbook is in
 `docs/manual-verification.md` (§ osu!stable on macOS).
+
+## Operational soak / hardening checks (v0.4.3)
+
+Portable stdlib-only checks against a running server (also suitable for
+the Ubuntu VPS; see `tools/client-lab/scripts/soak_test.py` header for all
+variables):
+
+```sh
+NAGOYA_SOAK_USER=... NAGOYA_SOAK_PASSWORD=... \
+NAGOYA_SOAK_BEATMAP_ID=91011 NAGOYA_SOAK_BEATMAP_MD5=<md5> \
+NAGOYA_SOAK_PID=<server-pid> \
+NAGOYA_SOAK_DATABASE_URL=postgres://... \
+NAGOYA_SOAK_REPLAY_DIR=/path/to/replays \
+python3 tools/client-lab/scripts/soak_test.py
+```
+
+It measures concurrent submissions, duplicate-token races, replay
+upload/download storage growth, reconnect after dropped WebSocket, optional
+token expiry (`NAGOYA_SOAK_TOKEN_TTL_SECS`, set to match the server), RSS,
+file descriptors and PostgreSQL connections and prints JSON. The existing
+`tools/client-lab/scripts/load_test.py` remains the high-throughput REST
+load generator.
 
 ## Reference repositories
 
