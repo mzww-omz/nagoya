@@ -4,6 +4,95 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — `feat/client-foundation` — "nagoya! Client Foundation"
+
+First implementation milestone of the **nagoya! client** (research
+blueprint: `docs/research/client/`; crate boundaries: ADR-0015). Priority
+was a correct, independently testable engine over UI: ten new crates
+under `crates/nagoya-client-*` plus the `nagoya-client` executable.
+
+### Added
+
+- **`nagoya-client-platform`** — monotonic clock abstraction
+  (`StdMonotonicClock`, `ManualClock`) and pure integer
+  monotonic↔beatmap `ClockMap` (`LinearClockMap`: ppm rate, beatmap-domain
+  offset, round-half-away integer arithmetic).
+- **`nagoya-client-input`** — timestamped `InputEvent` with
+  source/receipt provenance, clock-source identity, uncertainty and
+  session generation; fixed-point 1/256-px `LogicalPosition` in the
+  public 512×384 playfield space; bounded `InputQueue` whose overflow is
+  never silent.
+- **`nagoya-client-resources`** — SHA-256 content hashing with a
+  deterministic little-endian `HashEncoder`; byte-bounded LRU cache; a
+  bounded ZIP reader enforcing traversal/absolute-path/symlink/
+  duplicate/case-collision/ratio/byte limits *during parsing* plus a
+  deterministic fixture writer (cross-validated against the `zip` crate).
+- **`nagoya-client-audio`** — piecewise monotonic↔beatmap clock
+  correlation (new segment on seek/pause/rate change, never smoothing
+  across discontinuities) and a bounded deterministic hitsound
+  sample-frame scheduler (canonical due ordering, lateness telemetry,
+  bounded voices, generation stop). No audio device backend yet.
+- **`nagoya-client-beatmap`** — bounded `.osu` parser (all four hit
+  object kinds) with EXACT decimal-ms→ns parsing (integer string
+  arithmetic, no float round-trip), MD5 identity interop, bounded `.osz`
+  extraction reusing the audited ZIP reader.
+- **`nagoya-client-gameplay`** — deterministic, renderer-independent
+  simulation: `Native` (unquantized `80−6·OD`/`140−8·OD`/`200−10·OD` ms
+  windows, `|error| ≤ window`) and `LazerReference` (`Floor(x)−0.5` ms,
+  [OBSERVED-REF] comparison profile) judgement profiles; event-time
+  input through a `ClockMap`; canonical candidate ordering; auto-miss
+  after the MEH window; native score/combo/accuracy/health; pause/
+  resume/focus/retry/quit/fail/pass/invalid outcomes; canonical event
+  log + SHA-256 hash. Partition invariance proven across six render
+  schedules in tests. Circles only; sliders/spinners/mods deferred.
+- **`nagoya-client-skin`** — legacy skin engine: bounded `skin.ini`
+  parser with version semantics (absent→latest, no-Version→1.0,
+  latest→2.7, future→compat warning), typed values, mania keycount
+  sections; atomic `.osk`/directory import with security limits;
+  immutable content-hashed packages; logical asset registry; SD/HD
+  (`@2x`), animation (contiguous, no cross-provider mixing), banked
+  sample and color resolution through explicit provider chains with
+  full lookup traces; original synthesized default skin (formula PNGs +
+  §13.2 PCM WAVs, PROVENANCE entry) covering all 97 required registry
+  elements; generation-based skin switching; in-code F00–F11
+  conformance fixtures with independently derived expected traces
+  (143 tests).
+- **`nagoya-client-replay`** — native NGRP v1 event replay format:
+  deterministic encode/decode with strict bounds, playback through the
+  same `Session` input path (never forcing results), and `verify()`
+  canonical-hash comparison (31 tests incl. hand-derived golden bytes
+  and ±1 ns tamper detection). Legacy `.osr` deferred.
+- **`nagoya-client-render`** — renderer abstraction (`Renderer` trait,
+  `DrawCommand`), deterministic headless `RecordingRenderer`,
+  snapshot→draw-command mapping through the skin resolver (presentation
+  only), and a frame pacer (31 tests). wgpu backend deferred.
+- **`nagoya-client`** (executable) — headless diagnostic application
+  with a checked lifecycle state machine: `selftest` (original
+  generated content, scripted play at four render schedules with
+  partition-invariance assertion, replay record/verify/tamper
+  detection, skin switching with generation isolation, default-skin
+  completeness, deterministic render pipeline, timing diagnostics —
+  15/15 checks) and `verify-replay` (refuses false verification on
+  playable-hash mismatch).
+
+### Evidence status (ADR-0006)
+
+All client behavior is **[PROPOSED] native** or public-format parsing:
+fixture-tested at ADR-0006 level 4 (unit) / skin S1 (fixture-tested per
+`skin-compatibility.md`). **No stable-compatibility claims**; OPEN items
+remain tracked in `skin-compatibility.md` §3 and `gameplay-engine.md`
+§15. Actual-client verification of the client is **NOT TESTED** (no
+GUI/audio host in the development environment); proposed V-metric
+targets in `gameplay-verification.md` remain targets, not measurements.
+
+### Deferred (explicit gaps, not silent omissions)
+
+Interactive desktop shell (windowing, wgpu renderer backend, OS input
+backends, real audio device output), slider/spinner compilation, mod
+compilation pipeline, legacy `.osr` codec, full skin catalog audit,
+menus/UI styles — roadmap phases 1–2 and 4 (partial)–9 remain future
+work.
+
 ## [0.4.3] — unreleased (`feat/v0.4.3`) — "Gameplay Completion & Operational Hardening"
 
 ### Added
