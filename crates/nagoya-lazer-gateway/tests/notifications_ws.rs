@@ -291,12 +291,22 @@ async fn chat_start_receives_realtime_messages_with_sender_users() {
         .await;
 
     // Alice receives chat.message.new with the message and a users
-    // array resolving the sender (NewChatMessageData contract).
-    let frame = tokio::time::timeout(Duration::from_secs(5), next_text(&mut socket))
-        .await
-        .expect("timed out waiting for chat.message.new");
-
-    let payload: serde_json::Value = serde_json::from_str(&frame).unwrap();
+    // array resolving the sender (NewChatMessageData contract). A
+    // chat.channel.join pushed for Alice's own earlier REST join may
+    // precede it in the same batch (the socket starts draining only
+    // after chat.start), so read events in order until the message.
+    let payload = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let frame = next_text(&mut socket).await;
+            let payload: serde_json::Value = serde_json::from_str(&frame).unwrap();
+            if payload["event"].as_str() == Some("chat.channel.join") {
+                continue;
+            }
+            return payload;
+        }
+    })
+    .await
+    .expect("timed out waiting for chat.message.new");
     assert_eq!(payload["event"].as_str(), Some("chat.message.new"));
     let messages = payload["data"]["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 1);
