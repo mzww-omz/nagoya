@@ -1,0 +1,12 @@
+[package]
+name = "nagoya-client-beatmap"
+description = "Bounded .osu/.osz beatmap parsing (exact decimal-ms timing, MD5 identity) for the nagoya! client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-client-resources = { path = "../nagoya-client-resources" }
+thiserror.workspace = true
+md-5 = "0.10"
