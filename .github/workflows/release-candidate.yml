@@ -2,6 +2,12 @@ name: Release candidate packages
 
 on:
   workflow_dispatch:
+  # Rehearse this new workflow before it is available on the default branch.
+  push:
+    branches: [infra/quality-assurance]
+    paths:
+      - .github/workflows/release-candidate.yml
+      - tools/quality/package_release.py
 
 permissions:
   contents: read

@@ -65,8 +65,9 @@ Useful references:
 
 ## Native release candidate builds
 
-`.github/workflows/release-candidate.yml` is manual and creates workflow
-artifacts only. It builds `nagoya-server` with all features and runs the
+`.github/workflows/release-candidate.yml` creates workflow artifacts only.
+It is manually dispatched, with a path-filtered push trigger on the QA
+branch during rollout to allow rehearsal before merging the workflow. It builds `nagoya-server` with all features and runs the
 native `--version` smoke test. The initial matrix is:
 
 | Operating system | Runner | Target |
