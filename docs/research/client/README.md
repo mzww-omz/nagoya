@@ -40,6 +40,11 @@ Every claim in these documents carries one of three labels:
 ## Guiding constraints (from AGENTS.md)
 
 - **AGPL-3.0-only** licensing for all Nagoya code.
+- **Permitted reverse engineering** — lawful, authorized technical and
+  interoperability research, including static/dynamic inspection and external
+  behavioral analysis, is allowed under AGENTS.md section 3. Findings must be
+  independently documented and must not reproduce proprietary game or UI
+  implementations.
 - **No proprietary asset reproduction** — no extracted UI layouts,
   animations, skins, or branding from existing clients.
 - **No bypassing client integrity checks** or other restrictions.
