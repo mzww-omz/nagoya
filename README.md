@@ -4,9 +4,14 @@
 osu!stable and osu!lazer — the server engine of the **oss!** project.
 Nagoya is an interoperability server, not a replacement for the game client.
 
-- Status: v0.3.1 — actual-client verified lazer login and realtime chat
-  (see [docs/roadmap.md](docs/roadmap.md) and the
-  [actual-client verification report](docs/verification/actual-client-report.md))
+- Status: **v0.4.0 — playable lazer**: the full chain (login → beatmap
+  selection → gameplay → score submission → personal best → leaderboard)
+  is **verified with the actual osu!lazer client**, as are bidirectional
+  realtime chat and the SignalR metadata hub connection (see
+  [docs/roadmap.md](docs/roadmap.md) and the
+  [actual-client verification report](docs/verification/actual-client-report.md)).
+  osu!stable remains synthetic-client verified only (GUI login
+  environmentally blocked).
 - License: AGPL-3.0-only (see `LICENSE`)
 - Reference instance: nagoya.mzww.net
 
@@ -48,8 +53,17 @@ cargo test --workspace --all-features
   `GET /api/v2/notifications` + notifications WebSocket
   (`/api/v2/notifications/ws`, realtime chat — **verified with the actual
   client**), `POST /api/v2/chat/ack`,
+  beatmap discovery (`GET /api/v2/beatmapsets/search`,
+  `GET /api/v2/beatmapsets/{id}`, `.osz` download,
+  `GET /api/v2/beatmaps/lookup`) and leaderboards
+  (`GET /api/v2/beatmaps/{id}/scores`) — **verified with the actual
+  client** (v0.4.0),
   `POST /api/v2/beatmaps/{id}/solo/scores`,
-  `PUT /api/v2/beatmaps/{id}/solo/scores/{token}` (v0.2.0 score lifecycle),
+  `PUT /api/v2/beatmaps/{id}/solo/scores/{token}` (score lifecycle —
+  **verified end-to-end with the actual client**, v0.4.0),
+  SignalR metadata hub (`POST /signalr/metadata/negotiate` +
+  WebSocket transport, presence/status contracts — actual-client
+  verified connection, v0.4.0), honest empty `GET /api/v2/news`,
   chat channels/messages/updates, friends and blocks (v0.3.0 social layer:
   `GET/POST /api/v2/chat/channels…`, `POST /api/v2/chat/new`,
   `GET /api/v2/chat/updates`, `GET/POST /api/v2/friends`,
@@ -73,8 +87,9 @@ integration tests. Current compatibility status and honest limitations:
   client under Wine: preflight checks, exact-name stale process cleanup,
   config backup/recovery, updater monitoring, structured launch logging
   (see its [README](tools/osu-stable-opener/README.md)).
-- `tools/client-lab/` — the v0.3.1 interoperability laboratory scripts
-  (TLS proxy, client build/launch, account provisioning). Runtime
+- `tools/client-lab/` — the interoperability laboratory scripts
+  (TLS proxy, client build/launch, account provisioning, XTEST input
+  stack and manual player for actual-client verification). Runtime
   artifacts and credentials live in the git-ignored `work/` directory
   and are provided via environment variables, never tracked.
 

@@ -2,7 +2,8 @@
 
 Lazer does **not** use the legacy Bancho wire protocol. Its online stack is
 OAuth2 + REST API v2 + SignalR hubs. This document records the verified
-contracts and what Nagoya v0.1.0 implements.
+contracts and what Nagoya implements (current: v0.4.0; historical notes
+mention the introducing version).
 
 ## Evidence basis (primary sources)
 
@@ -33,10 +34,13 @@ must exist (in dependency order):
 3. **API v2 identity** `GET {APIUrl}/api/v2/me/{ruleset?}` with
    `Authorization: Bearer <access_token>` — implemented subset in v0.1.0.
 4. **Realtime hubs** (SignalR): `/spectator`, `/multiplayer`, `/metadata`,
-   `/referee` — **not implemented** in v0.1.0; required for spectator,
-   multiplayer, beatmap metadata updates and referee tooling.
-5. **Remaining API v2 surface** (beatmaps, beatmapsets, scores, chat,
-   friends, comments, forum, …) — **not implemented** in v0.1.0.
+   `/referee` — `/metadata` implemented in v0.4.0 (presence/status
+   contracts; actual-client verified connection); the others answer an
+   honest 404 (section 4).
+5. **Remaining API v2 surface** — beatmaps/beatmapsets/scores/chat/
+   friends implemented across v0.2.0–v0.4.0 (see
+   [compatibility.md](../compatibility.md)); comments, forum, … not
+   implemented.
 
 ## 2. OAuth2 token endpoint (implemented)
 
@@ -101,19 +105,19 @@ Nagoya notes:
   `statistics_rulesets` (no ranking data yet), achievements, ranks,
   kudosu, profile customization.
 
-## 4. Realtime (SignalR) — not implemented
+## 4. Realtime (SignalR) — metadata hub implemented (v0.4.0)
 
 ppy/osu-server-spectator @ `69129dd` `Startup.cs` maps four hubs with
 stateful reconnects enabled:
 
-| Hub path | Purpose | Status (v0.3.1) |
+| Hub path | Purpose | Status (v0.4.0) |
 |---|---|---|
-| `/spectator` | Spectator sessions, score processing, replay upload | Not implemented |
-| `/multiplayer` | Lazer multiplayer rooms (playlist-based) | Not implemented |
-| `/metadata` | Beatmap metadata updates **and user presence** (`UserPresenceUpdated`/`FriendPresenceUpdated`) | Not implemented — blocks lazer presence display |
-| `/referee` | Tournament referee tooling | Not implemented |
+| `/spectator` | Spectator sessions, score processing, replay upload | Not implemented — honest 404 on negotiate |
+| `/multiplayer` | Lazer multiplayer rooms (playlist-based) | Not implemented — honest 404 on negotiate |
+| `/metadata` | Beatmap metadata updates **and user presence** (`UserPresenceUpdated`/`FriendPresenceUpdated`) | **Implemented** (`nagoya-signalr` + gateway module; actual client connects) |
+| `/referee` | Tournament referee tooling | Not implemented — honest 404 on negotiate |
 
-**Actual-client evidence (2026-12-19)**: the pinned client negotiates
+**Actual-client evidence (2026-12-19/20)**: the pinned client negotiates
 `POST /signalr/{hub}/negotiate?negotiateVersion=1` for spectator,
 multiplayer and metadata at startup (observed via the lab TLS proxy).
 The client registers **MessagePack protocol only**
@@ -124,7 +128,7 @@ union-workaround resolver that serializes derived types (e.g.
 `UserActivity.ChoosingBeatmap`) through their base type's formatter
 (`[unionKey, object]` arrays; `SignalRWorkaroundTypes.BASE_TYPE_MAPPING`).
 
-The metadata hub server contract is fully mapped from pinned
+The metadata hub server contract is mapped from pinned
 osu-server-spectator @ `69129dd` `Hubs/Metadata/MetadataHub.cs` +
 `MetadataClientState.cs`:
 
@@ -149,23 +153,68 @@ osu-server-spectator @ `69129dd` `Hubs/Metadata/MetadataHub.cs` +
   (`Offline`/`DoNotDisturb`/`Online`); `ToUserPresence()` returns
   null for offline/null status (user appears offline).
 
-Implementing these requires a SignalR-compatible stack speaking the
-MessagePack hub protocol (JSON handshake, VarInt-framed MessagePack
-invocation messages, LongPolling or WebSocket transport) plus the
-union-key serialization above — precisely scoped future work; not
-started in v0.3.1. Until then, lazer user-presence display is
-unavailable (the client retries the negotiate in the background
-harmlessly).
+**v0.4.0 implementation** (`nagoya-signalr` crate + the lazer gateway's
+`signalr` module, ADR-0009): negotiate token issuance (single-use,
+hub-scoped, bound to the authenticated user), JSON handshake,
+VarInt-framed MessagePack invocation/completion messages with the
+union-workaround resolver, WebSocket transport, keepalive/timeout
+handling, bounded queues and message sizes, reconnection and
+cancellation, and typed errors for unsupported operations. Wire
+protocol covered by integration tests (`0ae9b3f`, `38f92fc`).
+**Actual-client verified 2026-12-20**: the client connects
+(`OnlineMetadataClient connected!`; proxy log negotiate 200 +
+`websocket tunnel open /signalr/metadata?id=…`). Displaying a second
+user's presence in the client UI is NOT TESTED (no second actual
+client driven). Unimplemented hubs answer 404 so clients retry
+harmlessly instead of speaking to a half-implemented hub.
 
 ## 5. Score submission
 
-Lazer submits scores through the spectator server's `IScoreProcessor`
-pipeline (ppy/osu-server-spectator `Hubs/ScoreUploader.cs`,
-`ScoreBuffer.cs`) with solo scores persisted via shared interop to
-osu-web. Nagoya v0.1.0 implements neither; score submission, replay
-storage and pp calculation (`nagoya-performance` with rosu-pp) are later
-milestones. Client-provided pp values will never be trusted
-(project requirements §12).
+Lazer submits solo scores through `POST /api/v2/beatmaps/{id}/solo/scores`
+(token creation) followed by `PUT /api/v2/beatmaps/{id}/solo/scores/{token}`
+(the SoloScore pipeline; ppy/osu `SoloScoreSubmissionInfo` /
+`SubmitSoloScoreRequest`, osu-web `BeatmapsController@soloScores`).
+Nagoya implements both since v0.2.0 and **verified the full chain with
+the actual client in v0.4.0** (gameplay → token → submission → 200 →
+PostgreSQL → PB + leaderboard rendered in the client; see
+[verification/actual-client-report.md](../verification/actual-client-report.md)).
+Replay upload (spectator hub `IScoreProcessor` pipeline, ppy/osu-server-spectator
+`Hubs/ScoreUploader.cs`, `ScoreBuffer.cs`) is **not implemented**;
+`has_replay` is honestly false. Client-provided pp values are never
+trusted — pp is recomputed server-side (`nagoya-performance` with
+rosu-pp).
+
+## 6. Beatmap discovery (v0.4.0)
+
+The actual client discovers and imports beatmaps through:
+
+- `GET /api/v2/beatmapsets/search` — searching/browsing (ppy/osu
+  `GetBeatmapSetSearchRequest`; category/featured-artist filters honored
+  honestly, `7316156`).
+- `GET /api/v2/beatmapsets/{id}` — set details; the response emits the
+  field subset Nagoya can honor: difficulty attributes (`drain`/`cs`/
+  `accuracy`/`ar`, parsed from the .osu `[Difficulty]` section),
+  content statistics (`bpm`, `hit_length`, `total_length`, object
+  counts, derived from the .osu body), `submitted_date`/`ranked_date`
+  (operator-declared), tags as a space-joined string (`fc92354`).
+  Non-nullable client fields are emitted with real values or omitted —
+  never fabricated (`4d912b7`, `1213b80`, `15b0478`; actual-client
+  evidence 2026-12-20: panels rendered 0s / "vor 2027 Jahren" before).
+- `GET /api/v2/beatmapsets/{id}/download` — the .osz archive; checksums
+  are derived from the served bytes so the client's verification matches
+  what the score pipeline validates.
+- `GET /api/v2/beatmaps/lookup?checksum=…|id=…` — import-time metadata
+  resolution (`APIBeatmapMetadataSource.TryLookup`); without it imported
+  difficulties keep no online ID and no score token is requested
+  (actual-client evidence 2026-12-20, fixed in `d1d517c`).
+- `GET /api/v2/beatmaps/{id}/scores` — leaderboards (`type=global` etc.);
+  rendered in the actual client after submission (v0.4.0).
+
+Content source: the operator-configured local provider
+(`NAGOYA_BEATMAP_PROVIDER=local`, `NAGOYA_BEATMAPS_DIR`) serves the
+operator's own authorized content; the official API provider mirrors
+upstream metadata with operator credentials. Nagoya ships no beatmap
+content.
 
 ## Chat, friends and blocks (v0.3.0, realtime corrected v0.3.1)
 

@@ -101,19 +101,21 @@ treat these hashes as reusable authentication secrets, ADR-0005).
   compatibility levels you have not demonstrated; the current
   verified matrix is `docs/compatibility.md`.
 
-## Known limitations (v0.3.1)
+## Known limitations (v0.4.0)
 
 Summarized here; the authoritative matrix with evidence levels is
 `docs/compatibility.md`:
 
 - Stable score submission is unavailable (Rijndael-256 blocker,
   ADR-0005); no hand-written cryptography will be introduced.
-- lazer user-presence display requires the SignalR metadata hub,
-  which is not implemented (the actual client speaks SignalR
-  MessagePack only); chat realtime works over the notifications
-  WebSocket instead.
+- lazer user presence works over the SignalR metadata hub
+  (implemented in v0.4.0; actual-client verified connection);
+  spectator/multiplayer hubs are not implemented (honest 404).
+- Replay upload/storage is not implemented (`has_replay` is always
+  false); pending score tokens are in-memory (single instance).
 - Stable GUI login could not be driven in the headless lab
   environment (no mouse input under Wine); stable login, presence and
   cross-client messaging remain NOT TESTED with the actual client.
+  The lazer gameplay chain IS actual-client verified (v0.4.0).
 - `PUT /api/v2/chat/channels/{id}/mark-as-read/{msg}` is not
   implemented (404; the client treats it as fire-and-forget).

@@ -13,11 +13,15 @@ Evidence sources: **primary** (ppy repositories), **community-verified**
 (independent community implementations, cross-checked), **assumed**
 (not allowed for implemented behavior).
 
-> **Honest status: nothing in this matrix has been verified with an actual
-> osu! client.** All verification used synthetic Rust clients speaking the
-> documented protocols. See "Known limitations" below and
-> [manual-verification.md](manual-verification.md) for the reproducible
-> procedures required before any level-6 claim.
+> **Honest status (v0.4.0, 2026-12-20):** the lazer login → beatmap
+> selection → gameplay → score submission → personal best → leaderboard
+> chain **has been verified with the actual osu!lazer client**, as has
+> bidirectional realtime chat and the SignalR metadata hub connection.
+> osu!stable remains verified with synthetic clients only (GUI login
+> blocked environmentally — see the
+> [actual-client verification report](verification/actual-client-report.md)).
+> Every row below carries its own evidence level; level-6 claims cite the
+> report.
 
 ## osu!stable (Bancho)
 
@@ -58,21 +62,26 @@ ppy/osu-server-spectator @ `69129dd`).
 
 | Feature | Evidence | Level | Notes |
 |---|---|---|---|
-| OAuth2 password grant | primary | Integration-tested | Form params + JSON shape per OAuth.cs |
+| OAuth2 password grant | primary | **Actual-client verified** | actual lazer client logged in 2026-12-19 (password grant, client_id 5) and auto-logins thereafter; form params + JSON shape per OAuth.cs |
 | OAuth2 refresh token grant | primary | Integration-tested | Rotation; old tokens revoked |
 | OAuth error shape | primary | Integration-tested | error/message/hint |
-| `GET /api/v2/me/{ruleset?}` | primary | Integration-tested | APIMe field subset; gaps documented |
+| `GET /api/v2/me/{ruleset?}` | primary | **Actual-client verified** | client profile panel renders; APIMe field subset; gaps documented |
 | Bearer auth + 401 shape | primary | Integration-tested | |
 | Credential kind enforcement | primary+community | Integration-tested | Stable-MD5 accounts cannot use password grant |
 | OAuth client validation (registry, secrets, grant allowlists) | primary (OAuth2) | Integration-tested | v0.2.0: operator-issued clients; open development mode without a registry (warned) |
 | Refresh-token rotation + concurrent-reuse detection | primary (OAuth2 BCP) | Integration-tested | v0.2.0: compare-and-swap rotation; reuse revokes the session |
-| Solo score token creation (`POST …/solo/scores`) | primary | Integration-tested | v0.2.0: exact checksum + ruleset match (stricter than osu-web converts) |
-| Solo score submission (`PUT …/solo/scores/{token}`) | primary | Integration-tested | v0.2.0: JSON subset, server-derived identity, idempotent replays, server pp |
+| Solo score token creation (`POST …/solo/scores`) | primary | **Actual-client verified** | v0.4.0: actual client requested a token after gameplay (multipart/form-data — fixed in `f481b14`); exact checksum + ruleset match (stricter than osu-web converts); token ids kept in Int64 range (`e5ebf4c`) |
+| Solo score submission (`PUT …/solo/scores/{token}`) | primary | **Actual-client verified** | v0.4.0: actual client's SS/100% run submitted → 200 → PostgreSQL row → PB + global leaderboard rendered in the client (report rows 8–11); JSON subset, server-derived identity, idempotent replays, server pp |
 | Score validation states (competitive / unranked / rejected) | primary+community | Unit-tested | v0.2.0: nagoya-scoring; unverified accuracy is never competitive |
 | Performance calculation (rosu-pp 4.0.1, pinned) | primary (rosu-pp) | Unit-tested | v0.2.0: all four rulesets; pinned regression values on synthetic maps; differential any-mode vs mode-specific paths |
 | Beatmap metadata provider (official API v2) | primary | Unit-tested | v0.2.0: checksum lookup, status sync, caching, rate limit/retry; live use requires operator credentials |
-| Leaderboards / personal bests / global ranking / statistics | community (bancho.py formulas) | Integration-tested | v0.2.0: per (ruleset, category, partition); deterministic ordering; paginated |
-| Relax/Autopilot categories | community | Integration-tested | v0.2.0: separate partitions, score-ordered (no pp model exists) |
+| Beatmap lookup (`GET /api/v2/beatmaps/lookup`) | primary | **Actual-client verified** | v0.4.0 (`d1d517c`): issued by the actual client during .osz import (`APIBeatmapMetadataSource.TryLookup`); without it no online ID and no score token |
+| Beatmap discovery / search / set details / .osz download | primary | **Actual-client verified** | v0.4.0 (`aa85d57`): actual client browsed, selected and played a served set; search filters honored honestly (`7316156`); tags space-joined (`fc92354`); non-nullable fields omitted not nulled (`4d912b7`) |
+| Beatmap difficulty attributes + dates in API JSON | primary | **Actual-client verified** | v0.4.0 (`1213b80`): drain/cs/accuracy/ar + submitted/ranked dates; set panel previously rendered 0s / "vor 2027 Jahren", now correct |
+| Beatmap content statistics in API JSON | primary | **Actual-client verified** | v0.4.0 (`15b0478`): bpm/hit_length/total_length/object counts derived from the .osu body; set page previously rendered 00:00/0 |
+| `GET /api/v2/news` | primary | **Actual-client verified** | v0.4.0 (`ad43383`): honest empty listing; News overlay previously showed "An unobserved error has occurred" on 404 |
+| Leaderboards / personal bests / global ranking / statistics | community (bancho.py formulas) | **Actual-client verified** (lazer solo) | v0.4.0: actual client retrieved its PB panel and the global leaderboard after submitting; per (ruleset, category, partition); deterministic ordering; paginated |
+| Relax/Autopilot categories | community | Integration-tested | v0.2.0: separate partitions, score-ordered (no pp model exists); actual-client finding 2026-12-20: the client's Autopilot (ReplayPlayer) never submits scores |
 | Stable/Lazer ranking partitions | — (policy, ADR-0007) | Integration-tested | v0.2.0: separate until semantics are demonstrably comparable |
 | Chat channels list/show (`GET /api/v2/chat/channels[/{id}]`) | primary | Integration-tested | v0.3.0: ListChannelsRequest/GetChannelRequest; ChannelTransformer field subset; current_user_attributes include |
 | Channel join/part (`PUT/DELETE …/channels/{id}/users/{user}`) | primary | Integration-tested | v0.3.0: JoinChannelRequest/LeaveChannelRequest; path user must be the caller (osu-web) |
@@ -87,7 +96,8 @@ ppy/osu-server-spectator @ `69129dd`).
 | Chat ack heartbeat (`POST /api/v2/chat/ack`) | primary | **Actual-client verified** | v0.3.1: `ChatAckRequest`/`ChatAckResponse` (`{silences:[]}`); re-affirms shared presence; multipart params accepted; silences not implemented (client default: none) |
 | Mark-as-read (`PUT …/channels/{id}/mark-as-read/{msg}`) | primary | Known gap | Observed actual-client request 2026-12-19 → 404; osu-web contract is 204 + persisted read state; not implemented (client treats as fire-and-forget) |
 | Remaining API v2 surface | primary | Investigated | Not implemented |
-| SignalR hubs (/spectator, /multiplayer, /metadata, /referee) | primary | Investigated | Client is **MessagePack-protocol-only** (actual-client evidence 2026-12-19); contract mapped in docs/protocol/lazer.md §4; not implemented — blocks lazer presence display |
+| SignalR metadata hub (`/signalr/metadata`) | primary | **Actual-client verified** (connection) | v0.4.0 (`b351675`/`0ae9b3f`/`38f92fc`): `nagoya-signalr` crate (MessagePack hub protocol, JSON handshake, VarInt framing, WebSocket transport, negotiate tokens) + presence/status contracts; actual client connects (`OnlineMetadataClient connected!`, negotiate 200 + WS tunnel). Displaying a second user's presence in the UI: NOT TESTED |
+| SignalR spectator / multiplayer / referee hubs | primary | Investigated | Client is **MessagePack-protocol-only** (actual-client evidence 2026-12-19); v0.4.0 answers these negotiate paths with an honest 404 (client retries harmlessly — observed); contracts mapped in docs/protocol/lazer.md §4 |
 | Replay upload (SignalR spectator) | primary | Investigated | Not implemented; `has_replay` always false |
 | Client version checks | primary | Investigated | osu-server-spectator `CLIENT_CHECK_VERSION`; not implemented |
 
@@ -104,12 +114,13 @@ ppy/osu-server-spectator @ `69129dd`).
 | Shared chat delivery (both gateways → one router) | — | Integration-tested | v0.3.0: stable consumes push outboxes; lazer consumes the same SocialEvent stream merged with history; 10-scenario cross-client suite |
 | Shared moderation (reports, silences, kicks, restriction) | — | Integration-tested | v0.3.0: moderator privilege enforced server-side in the service; append-only audit log; admin CLI verified against live PostgreSQL |
 
-## Known limitations (v0.3.0)
+## Known limitations (v0.4.0)
 
-1. **No actual-client verification.** Everything above is synthetic-client
-   tested. Real osu!stable/lazer connectivity is unverified; see
-   [manual-verification.md](manual-verification.md) for the procedures
-   required before any level-6 claim.
+1. **osu!stable is not actual-client verified.** Lazer is (see the
+   banner above); stable GUI login remains environmentally blocked
+   (Wine startup crashes + no XTEST mouse input under Wine) — see
+   [verification/actual-client-report.md](verification/actual-client-report.md).
+   All stable rows above are synthetic-client tested.
 2. Stable evidence is community-sourced; packet layouts could differ from
    current official Bancho behavior in unverified ways.
 3. **Stable score submission endpoint is not implemented** — blocked on an
@@ -119,7 +130,8 @@ ppy/osu-server-spectator @ `69129dd`).
    client-reported accuracy and are **not competitive** until lazer
    judgement-weight accuracy recomputation is implemented (ADR-0007).
 5. Relax/Autopilot rankings are score-ordered (no performance model
-   exists); they never receive pp.
+   exists); they never receive pp. Actual-client finding 2026-12-20: the
+   client's Autopilot mode never submits scores at all (ReplayPlayer).
 6. Stable and lazer rankings are separate partitions (ADR-0007).
 7. Pending lazer score tokens are in-memory (single-instance; lost on
    restart).
@@ -138,8 +150,12 @@ ppy/osu-server-spectator @ `69129dd`).
     persisted; the stable online checksum therefore cannot be recomputed
     for verification (it still serves as the idempotency key).
 13. In-memory storage mode is ephemeral (development only).
-14. Multiplayer and spectator remain unimplemented.
-16. **Mute has no client wire operation** in v0.3.0 (stable has no mute
+14. Multiplayer and spectator remain unimplemented (lazer hubs answer
+    an honest 404; stable packets not implemented).
+15. Without a configured OAuth client registry the lazer gateway accepts
+    any client identity (open development mode, warned at startup; not
+    for production).
+16. **Mute has no client wire operation** (stable has no mute
     packet; osu-web has no mute endpoint): muting is enforced
     server-side in the shared service and tested, but users cannot
     mute themselves from a client yet — they can block instead.
@@ -156,9 +172,16 @@ ppy/osu-server-spectator @ `69129dd`).
 20. Lazer response JSON emits the field subset Nagoya can honor;
     unset fields default client-side. `relation_type` is lowercase
     (osu-web shape; the client reads case-insensitively).
-21. Reports have no client wire endpoint in v0.3.0 (filed via the
+21. Reports have no client wire endpoint (filed via the
     service/CLI; osu-web exposes `ChatReportRequest` — a future
     endpoint can map onto the same service method).
-15. Without a configured OAuth client registry the lazer gateway accepts
-    any client identity (open development mode, warned at startup; not
-    for production).
+22. **Mark-as-read is not implemented** (`PUT …/mark-as-read/{msg}` →
+    404; observed actual-client request 2026-12-19; the client treats
+    it as fire-and-forget). Read-state sync across sessions unavailable.
+23. **Lazer presence display of other users in the client UI is not
+    actual-client verified** — the metadata hub connection is (v0.4.0),
+    but no second actual client was driven to observe presence rendering.
+24. **Beatmap set pages show zero play/favourite counts and no fail-time
+    graph** — play counts are not yet aggregated from stored scores and
+    no ratings system exists; the fields are honest zeros, not fabricated
+    values.

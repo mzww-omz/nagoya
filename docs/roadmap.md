@@ -94,8 +94,9 @@ Status legend: [x] done, [~] in progress, [ ] planned.
 - [ ] Stable score submission endpoint — blocked: requires Rijndael-256
       (32-byte block) decryption with no audited Rust implementation;
       see `docs/protocol/score-submission.md` and ADR-0005.
-- [ ] Actual-client verification — not executable in this environment;
-      reproducible procedures in `docs/manual-verification.md`.
+- [x] Actual-client verification — v0.4.0: lazer verified end-to-end
+      (see Milestone 8); stable GUI login remains environmentally
+      blocked (see the actual-client verification report).
 
 ## Milestone 7 — Social foundation (v0.3.0)
 
@@ -130,16 +131,68 @@ Status legend: [x] done, [~] in progress, [ ] planned.
 - [x] Cross-client integration tests: 10 scenarios over real HTTP
       with both gateways mounted on one shared SocialService.
 - [x] Live PostgreSQL social adapter tests (4 suites).
-- [ ] Actual-client verification — not executable in this environment;
-      procedures in `docs/manual-verification.md`.
+- [x] Actual-client verification — v0.3.1 verified lazer login +
+      bidirectional realtime chat with the actual client (see the
+      actual-client verification report); v0.4.0 extended this to the
+      full gameplay chain (Milestone 8).
 - [ ] Mute wire operation for clients (no stable packet / osu-web
       endpoint exists; service-level only in v0.3.0).
 - [ ] Reports wire endpoint (service + CLI only in v0.3.0).
 
-## Later milestones (not part of v0.3.0)
+## Milestone 8 — Playable Lazer (v0.4.0)
+
+Primary acceptance criterion: **log in → select a beatmap → complete
+gameplay → submit a score → retrieve the personal best and leaderboard
+using the actual osu!lazer client — MET 2026-12-20** (evidence:
+`docs/verification/actual-client-report.md`, v0.4.0 section).
+
+- [x] Baseline audit; quality gates green before changes.
+- [x] `nagoya-signalr` crate: SignalR negotiate, JSON handshake,
+      MessagePack hub protocol (VarInt framing, invocation/completion,
+      union-workaround resolver), WebSocket transport, keepalive/
+      timeouts, bounded queues, reconnection/cancellation, typed
+      errors (ADR-0009); transport kept outside the core domain.
+- [x] Lazer **metadata hub** (`/signalr/metadata`): presence and status
+      contracts (`UpdateActivity`/`UpdateStatus`/
+      `BeginWatchingUserPresence`/…); actual client connects
+      (`OnlineMetadataClient connected!`). Spectator/multiplayer/
+      referee hubs answer an honest 404.
+- [x] Beatmap discovery: search, set details, .osz download,
+      `GET /api/v2/beatmaps/lookup` (import-time metadata resolution),
+      leaderboards; local operator-content provider parsing
+      `[Difficulty]` attributes and content statistics from .osu files.
+- [x] Solo score lifecycle driven by the actual client: token creation
+      (multipart), submission (Int64-range token ids), PostgreSQL
+      persistence, PB + global leaderboard retrieval rendered in the
+      client.
+- [x] Actual-client-driven fixes: tags space-joined, non-nullable
+      fields omitted, difficulty attributes + dates, content
+      statistics, honest empty `GET /api/v2/news`, search filters.
+- [x] Real-client laboratory: XTEST mouse input stack (SDL2 + libXi
+      shim + relative-mode patch + window focus), manual XTEST player
+      (`tools/client-lab/scripts/play.py`), in-bounds synthetic map
+      generator, timestamped proxy logs, evidence screenshots.
+- [x] Chat regression re-verified bidirectionally after all changes;
+      history survives server restarts; client reconnects automatically.
+- [x] Actual-client acceptance tests 1–14 executed and documented
+      (PASS / NOT TESTED distinguished honestly; replay storage NOT
+      TESTED — not implemented).
+- [ ] Replay storage service + actual-client replay upload (protocol
+      not yet sufficiently understood; `has_replay` honestly false).
+- [ ] Lazer judgement-weight accuracy recomputation for slider-tick
+      statistics (scores with unverified accuracy are not competitive).
+- [ ] Pending score token recovery across restarts (in-memory store,
+      single instance).
+- [ ] Presence display of a second user driven with two actual clients.
+- [ ] Persistent mark-as-read + client read acknowledgement.
+
+## Later milestones (not part of v0.4.0)
 
 - Bancho TCP transport (port 13381-style listener).
-- Multiplayer rooms (stable protocol) and lazer SignalR hubs.
+- Multiplayer rooms (stable protocol) and lazer SignalR
+  spectator/multiplayer hubs.
 - Spectator (stable frames + lazer hub).
 - Replay storage and download.
+- Stable actual-client verification (blocked environmentally: Wine
+  startup crashes, no XTEST mouse input under Wine).
 - Nagoya Credits economy (`nagoya-economy`) — only after core stability.

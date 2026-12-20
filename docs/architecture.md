@@ -9,7 +9,9 @@ mandatory Redis or external workers.
 ```text
 nagoya-server          executable: wiring, CLI, lifecycle (owns all deps)
  ├── nagoya-bancho-gateway   osu!stable HTTP transport → core commands/events
- ├── nagoya-lazer-gateway    osu!lazer OAuth2 + API v2 + solo scores → core
+ ├── nagoya-lazer-gateway    osu!lazer OAuth2 + API v2 + solo scores + SignalR hubs → core
+ │    └── signalr module     hub endpoints (metadata hub, v0.4.0) → nagoya-signalr
+ ├── nagoya-signalr         SignalR MessagePack hub protocol driver (v0.4.0, ADR-0009)
  ├── nagoya-core             application services + storage ports
  │    ├── nagoya-domain      transport-independent domain model (std only)
  │    ├── nagoya-auth        Argon2id, session tokens, rate limiting
@@ -37,6 +39,11 @@ Planned but not yet created (no empty placeholders): `nagoya-multiplayer`,
 - `nagoya-social` depends on domain + core (ports) only; **no Bancho
   packet types, no Lazer API models** (ADR-0001). Its `SocialRepository`
   port is declared next to the service; adapters live in nagoya-storage.
+- `nagoya-signalr` (v0.4.0, ADR-0009) is a transport driver: SignalR
+  negotiate/handshake/MessagePack framing only — **no domain services,
+  no storage**. Hub semantics (presence/status contracts) live in the
+  lazer gateway's `signalr` module; core domain services never see
+  SignalR types.
 - Storage access lives in `nagoya-storage` behind core ports; protocol
   crates never touch storage.
 - `nagoya-server` owns dependency wiring.

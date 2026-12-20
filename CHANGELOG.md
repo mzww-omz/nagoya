@@ -1,0 +1,111 @@
+# Changelog
+
+All notable changes to Nagoya are documented here. Versions follow the
+roadmap milestones; compatibility claims carry evidence levels per
+ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
+
+## [0.4.0] — 2026-12-20 — "Playable Lazer"
+
+**Primary acceptance criterion met**: log in → select a beatmap →
+complete gameplay → submit a score → retrieve the personal best and
+leaderboard, verified with the **actual osu!lazer client**
+(evidence: [docs/verification/actual-client-report.md](docs/verification/actual-client-report.md)).
+
+### Added
+
+- `nagoya-signalr` crate: SignalR negotiate, JSON handshake,
+  MessagePack hub protocol (VarInt framing, invocation/completion,
+  union-workaround resolver), WebSocket transport, keepalive/timeouts,
+  bounded queues, reconnection/cancellation, typed errors (ADR-0009).
+- Lazer **metadata hub** (`/signalr/metadata`): presence and status
+  contracts; actual-client verified connection
+  (`OnlineMetadataClient connected!`). Spectator/multiplayer/referee
+  hubs answer an honest 404.
+- Beatmap discovery: `GET /api/v2/beatmapsets/search`,
+  `GET /api/v2/beatmapsets/{id}`, .osz download,
+  `GET /api/v2/beatmaps/lookup` (import-time metadata resolution),
+  `GET /api/v2/beatmaps/{id}/scores` leaderboards.
+- Local beatmap provider derives difficulty attributes
+  (HP/CS/OD/AR from `[Difficulty]`) and content statistics (BPM,
+  hit/total length, object counts) from .osu files; operator-declared
+  `submitted_date`/`ranked_date`/`last_updated` in set.json.
+- Migrations 0006 (difficulty attributes) and 0007 (content
+  statistics) for the beatmap cache.
+- Honest empty `GET /api/v2/news` (News overlay previously errored on
+  404).
+- `Timestamp::parse_rfc3339` and `Timestamp::year` (std-only).
+- Client laboratory: XTEST mouse input stack for the actual client,
+  manual XTEST player (`tools/client-lab/scripts/play.py`), in-bounds
+  synthetic map generator, timestamped proxy logs.
+
+### Fixed (actual-client-driven)
+
+- Solo score token endpoint accepts multipart/form-data (`f481b14`).
+- Solo score token ids kept within the client's Int64 range (`e5ebf4c`).
+- Beatmapset tags emitted as a space-joined string (`fc92354`).
+- Unknown non-nullable value-type fields omitted from beatmap JSON
+  instead of null (`4d912b7`).
+- Search category and featured-artist filters honored honestly
+  (`7316156`).
+- Set panels render correct CS/AR/OD/HP, dates, length, BPM and object
+  counts instead of 0s / "vor 2027 Jahren" (`1213b80`, `15b0478`).
+- SignalR completion result kinds and close message layout
+  (`38f92fc`).
+
+### Verified with the actual client (2026-12-20)
+
+- Full gameplay chain: manual play (40/40 GREAT, SS, 100.000%) →
+  token → submission 200 → PostgreSQL row → PB panel + global
+  leaderboard #1 rendered in the client.
+- Bidirectional realtime chat regression; history survives server
+  restarts; client reconnects automatically (notifications WebSocket +
+  metadata hub).
+- Beatmap selection with RANKED badge; set page statistics correct.
+
+### Known remaining gaps (honest)
+
+- Replay storage/upload not implemented (`has_replay` always false).
+- Lazer judgement-weight accuracy recomputation for slider-tick
+  statistics pending (such scores are not competitive).
+- Pending score tokens in-memory (single instance).
+- Presence display of a second user in the client UI not driven.
+- Mark-as-read endpoint not implemented (client treats as
+  fire-and-forget).
+- osu!stable not actual-client verified (environmental blockers:
+  Wine startup crashes, no XTEST mouse input under Wine).
+- Spectator/multiplayer hubs not implemented (honest 404).
+
+## [0.3.1] — 2026-12-19
+
+- Actual-client verified lazer login (OAuth password grant) and
+  bidirectional realtime chat over the notifications WebSocket.
+- Notifications bundle + chat ack heartbeat; channel show shape fix
+  (actual-client crash); multipart/form-data parameter parsing on
+  social POST endpoints and the OAuth token endpoint; `/api/v2/me/`
+  trailing-slash route; seasonal-backgrounds endpoint.
+- `tools/osu-stable-opener` launcher; client laboratory established.
+- SignalR finding recorded: the actual client is MessagePack-protocol
+  only (drove the v0.4.0 metadata hub work).
+
+## [0.3.0] — 2026-12-19
+
+- Shared social layer (`nagoya-social`, ADR-0008): friends, blocks,
+  mutes, public/private/PM channels, membership, messages, reports,
+  moderation audit log; persistent (migration 0005).
+- Bancho social operations; lazer social contracts (chat channels,
+  messages, updates, PMs, friends, blocks); admin CLI; cross-client
+  integration suite; live PostgreSQL social tests.
+
+## [0.2.0] — 2026-12-19
+
+- Score lifecycle: `nagoya-scoring` (validation states),
+  `nagoya-performance` (pinned rosu-pp 4.0.1), `nagoya-ranking`
+  (partitions, categories, leaderboards, PBs), score persistence
+  (migration 0004), lazer solo score endpoints, OAuth client registry,
+  refresh-token rotation with reuse detection.
+
+## [0.1.0] — 2026-12-19
+
+- Initial release: Bancho protocol codec, HTTP transport, login/
+  session/presence, lazer OAuth2 + `/api/v2/me`, in-memory +
+  PostgreSQL storage, quality gates.

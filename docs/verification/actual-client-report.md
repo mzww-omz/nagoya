@@ -1,10 +1,12 @@
-# Actual-Client Verification Report — Nagoya v0.3.1
+# Actual-Client Verification Report — Nagoya v0.3.1 / v0.4.0
 
 Milestone: verify Nagoya against the **actual** osu!stable and osu!lazer
 clients (synthetic clients are not promoted to actual-client verification).
 
-Report date: 2026-12-19 (UTC). Nagoya commits: `9871f88` … `6003af4`
-(see "Server commit" per section and the compatibility-driven fix log).
+Report dates: 2026-12-19 (v0.3.1, below) and **2026-12-20 (v0.4.0 —
+see the next section)**. Nagoya commits: `9871f88` … `6003af4` (v0.3.1),
+`b351675` … `ad43383` (v0.4.0; see "Server commit" per section and the
+compatibility-driven fix log).
 
 ## Result states
 
@@ -35,6 +37,95 @@ sources (ppy.sh, WineHQ, Microsoft, Ubuntu archives); no hand-written
 cryptography.
 
 ---
+
+## v0.4.0 verification (2026-12-20, UTC) — Playable Lazer
+
+**Primary acceptance criterion: MET.** The full chain was executed with
+the actual osu!lazer client (pinned `ppy/osu` @ `88a1332`, debug build with
+the recorded lab endpoint patch): log in → select a beatmap → complete
+gameplay → submit a score → retrieve the personal best and the leaderboard.
+
+Server commits: `aa85d57` (discovery/leaderboards), `b351675` +
+`0ae9b3f` + `38f92fc` (SignalR metadata hub), `d1d517c` (lookup),
+`f481b14` (multipart token), `e5ebf4c` (token Int64 range), `fc92354`
+(tags), `4d912b7` (non-nullable omission), `7316156` (search filters),
+`1213b80` (difficulty attributes + dates), `15b0478` (content
+statistics), `ad43383` (news). Lab tooling: `647c989` (XTEST mouse
+input), `c20ecd7` (map generator bounds), `f45c0b1` (manual player).
+
+### Acceptance tests
+
+| # | Operation | Result | Evidence |
+|---|---|---|---|
+| 1 | Cold startup | PASS | client launched on Xvfb `:99`, main menu → song select; auto-login from persisted config |
+| 2 | Login | PASS | `lablazer` (user_id 4); password grant verified 2026-12-19T13:17:07Z (v0.3.1 section); session persisted in PostgreSQL |
+| 3 | Account/profile loading | PASS | `GET /api/v2/me/` completed; user panel renders "lablazer" |
+| 4 | Metadata hub connection | **PASS** | client log `OnlineMetadataClient connected!` (2026-12-20 01:22:05); proxy log: `POST /signalr/metadata/negotiate → 200` + `websocket tunnel open /signalr/metadata?id=…` (01:01:26, 01:44:08) |
+| 5 | Presence display (other users) | NOT TESTED | the hub connection is verified (row 4) and presence contracts are integration-tested (`0ae9b3f`); displaying a *second* user's presence in the actual client UI was not driven this session |
+| 6 | Beatmap selection | PASS | song select shows the lab set with the RANKED badge (online status via `GET /api/v2/beatmaps/lookup`); screenshots `work/logs/EVIDENCE-songselect-fixed-2026-12-20.png`, `EVIDENCE-setpage-fixed-2026-12-20.png` |
+| 7 | Gameplay completion | PASS | manual XTEST play of the synthetic lab map (set 9001 / diff 90011, 40 circles): **40/40 GREAT, SS, 100.000%, full combo** — screenshot `work/logs/EVIDENCE-results-ss-100percent.png`; player script `tools/client-lab/scripts/play.py` |
+| 8 | Score submission | PASS | token `POST /api/v2/beatmaps/90011/solo/scores` → 200 (multipart); `PUT /api/v2/beatmaps/90011/solo/scores/2733017736122227072` → **200** |
+| 9 | PostgreSQL persistence | PASS | row: id 1, user_id 4, beatmap_id 90011, total_score 1000000, n300=40, grade `x`, passed, category `vanilla`, client_kind `lazer` |
+| 10 | Personal best retrieval | PASS | client panel "Persönliche Bestleistung (#1 aus 1)" — screenshot `work/logs/EVIDENCE-acceptance-pb-leaderboard.png` |
+| 11 | Leaderboard retrieval | PASS | client leaderboard "Typ: Global": #1 lablazer 1,000,000 SS (`GET …/scores?type=global` → 200) — same screenshot |
+| 12 | Replay storage / retrieval | NOT TESTED | not implemented in v0.4.0; `has_replay` is honestly false (limitation 8 in compatibility.md) |
+| 13 | Server restart + client reconnection | PASS | client survived multiple Nagoya restarts: notifications WebSocket and metadata hub re-established automatically (proxy log: metadata negotiate 502 during downtime → 200 + tunnel open at 01:44:08 after restart); chat history intact after restart |
+| 14 | Bidirectional realtime chat regression | PASS | apiuser → client inbound rendered (`EVIDENCE-chat-inbound.png`); lablazer → API outbound accepted id 6 (`EVIDENCE-chat-outbound.png`); history survived restart |
+
+### Actual-client-driven defects found and fixed in v0.4.0
+
+Each fix follows the cycle observe → evidence → implement → regression
+test → commit → re-verify with the actual client:
+
+1. **No online beatmap identity at import** — the client resolved
+   import-time metadata via `GET /api/v2/beatmaps/lookup` (404); without
+   it imported difficulties kept no online ID and no score token was ever
+   requested. Fixed in `d1d517c`.
+2. **422 on score token creation** — the client POSTs the token request
+   as multipart/form-data. Fixed in `f481b14`.
+3. **Token id overflow** — generated token ids exceeded the client's
+   Int64 range. Fixed in `e5ebf4c`.
+4. **Set panel showed CS/AR/OD/HP = 0 and "submitted vor 2027 Jahren"** —
+   `APIBeatmap` difficulty fields and `submitted_date` are non-nullable
+   client-side. Fixed in `1213b80` (difficulty attributes parsed from the
+   .osu `[Difficulty]` section + operator-declared dates); re-verified:
+   panel now shows CS 4 / AR 6 / OD 6 / HP 6, "submitted vor 19 Tagen",
+   "ranked vor 15 Tagen" (`EVIDENCE-setpage-fixed-2026-12-20.png`).
+5. **Set page showed 00:00 length, 0 BPM, 0 object counts** —
+   `APIBeatmap.BPM/HitLength/Length/CircleCount/…` non-nullable. Fixed in
+   `15b0478` (content statistics derived from the .osu body); re-verified:
+   01:01, 120 BPM, 40 circles (`EVIDENCE-setpage-fixed-2026-12-20.png`).
+6. **"An unobserved error has occurred" when opening the News overlay** —
+   `GET /api/v2/news` 404. Fixed in `ad43383` with an honest empty
+   listing; re-verified: overlay opens cleanly, proxy log
+   `GET /api/v2/news → 200` (`EVIDENCE-news-empty-2026-12-20.png`).
+7. **Tags array crashed set deserialization** — osu-web emits tags as a
+   space-joined string. Fixed in `fc92354`.
+8. **Non-nullable value-type fields emitted as null** — omitted instead
+   (`4d912b7`); search category/featured-artist filters honored honestly
+   (`7316156`).
+
+### Additional actual-client findings (2026-12-20)
+
+- **Autopilot does not submit scores**: a full Autopilot run completed
+  with SS but produced no submission — the client's Autopilot
+  (`ReplayPlayer`) is not a `SubmittingPlayer`. Evidence:
+  `work/logs/EVIDENCE-autopilot-no-submission.png`. Nagoya correctly
+  never received a score; this is client behavior, not a server defect.
+- **Spectator/multiplayer hubs honestly 404**: the client negotiates
+  `/signalr/spectator` and `/signalr/multiplayer` in the background and
+  retries harmlessly (proxy log: repeated 404s); only `/signalr/metadata`
+  is implemented in v0.4.0.
+- **Lab input stack** (required before any server bug investigation):
+  XTEST mouse input works with the actual client only with the full
+  stack — SDL2 (`OSU_SDL3=0`), the `libXi` forwarding shim stripping
+  XI_Motion selections, the `UseRelativeMode=false` lab patch, and
+  `xdotool windowfocus` (host active tracking). Documented in
+  `tools/client-lab/scripts/` (`647c989`, `f45c0b1`).
+
+---
+
+## v0.3.1 verification (2026-12-19, UTC)
 
 ## osu!stable (actual client)
 
@@ -136,9 +227,9 @@ cryptography.
 | **Actual-client-driven defect: crash on first channel message** | FAIL → **FIXED** | 13:37:58 client crash: `NullReferenceException` in `WebSocketChatClient.joinChannel` via `GetChannelResponse.Channel == null`. Root causes: (1) `GET /api/v2/chat/channels/{id}` returned the bare channel object instead of `{"channel":…, "users":[…]}`; (2) REST joins never pushed `chat.channel.join`, leaving the client's socket-side channel map empty. Fixed in `bd19fb7` with regression tests; re-verified with the actual client (no crash, message rendered). |
 | **Actual-client-driven defect: 422 on message send** | FAIL → **FIXED** | client sends POST parameters as multipart/form-data (osu.Framework `WebRequest.AddParameter`); `merged_params` only parsed urlencoded/JSON. Fixed in `6003af4` (multer-based multipart parsing) with regression test; re-verified 200 + render + persistence. |
 | `PUT /api/v2/chat/channels/{id}/mark-as-read/{msg}` | FAIL (known gap) | observed 404 (proxy log 13:50:34). osu-web contract: 204 + persisted read state (`ChannelsController@markAsRead`). Not implemented; the client treats it as fire-and-forget (no crash, no retry storm). Read-state sync across sessions unavailable. |
-| User presence display (user list / friends online) | **BLOCKED** | lazer presence arrives via the SignalR **metadata** hub (`UserPresenceUpdated`/`FriendPresenceUpdated`, ppy/osu `OnlineMetadataClient`). The actual client speaks SignalR **MessagePack protocol only** (`HubClientConnector.cs`: `builder.AddMessagePackProtocol(...)`, no JSON protocol registered; union-workaround resolver for derived `UserActivity`). Nagoya does not implement SignalR hubs; `POST /signalr/{spectator,multiplayer,metadata}/negotiate` → 404 (client retries harmlessly in background). Full server contract mapped from pinned `osu-server-spectator` `MetadataHub.cs` (see `docs/protocol/lazer.md`); implementation requires a MessagePack hub protocol stack (rmp-serde + union keys + LongPolling framing) — out of scope for this session, precisely scoped as future work. |
-| Spectator / multiplayer hubs | BLOCKED | same SignalR/MessagePack limitation; only needed when entering those modes |
-| Beatmap identification / score submission / pp / leaderboards | NOT TESTED | not exercised with the actual client this session (mock beatmap provider active; solo score endpoints exist from v0.2.0) |
+| User presence display (user list / friends online) | **BLOCKED** (v0.3.1) → **PASS (hub connection) v0.4.0** | v0.3.1: lazer presence arrives via the SignalR **metadata** hub; the client speaks SignalR **MessagePack protocol only**, Nagoya had no hubs. v0.4.0 (`b351675`/`0ae9b3f`/`38f92fc`): `nagoya-signalr` crate + metadata hub implemented — actual client connects (`OnlineMetadataClient connected!`, negotiate 200 + WS tunnel). See the v0.4.0 section rows 4–5; presence display of a second user in the UI remains NOT TESTED |
+| Spectator / multiplayer hubs | BLOCKED (v0.3.1) → honestly 404 (v0.4.0) | same SignalR/MessagePack limitation in v0.3.1; v0.4.0 implements only the metadata hub — other hub paths answer 404 so clients retry harmlessly (observed in proxy log) |
+| Beatmap identification / score submission / pp / leaderboards | NOT TESTED (v0.3.1) → **PASS (v0.4.0)** | see the v0.4.0 acceptance table rows 6–11: full play → submit → PB → leaderboard chain verified with the actual client |
 
 ---
 
@@ -173,6 +264,26 @@ separately, and re-verified with the actual client:
 6. `6003af4` — multipart/form-data parameter parsing on social POST
    endpoints (observed 422 on the client's chat message).
 
+v0.4.0 additions (2026-12-20, full detail in the v0.4.0 section above):
+
+7. `d1d517c` — `GET /api/v2/beatmaps/lookup` (import-time metadata
+   resolution; observed during .osz import).
+8. `f481b14` — multipart/form-data on the solo score token endpoint
+   (observed 422 on token creation).
+9. `e5ebf4c` — solo score token ids kept within the client's Int64 range.
+10. `fc92354` — beatmapset tags emitted as a space-joined string.
+11. `4d912b7` — unknown non-nullable value-type fields omitted from
+    beatmap JSON.
+12. `7316156` — search category and featured-artist filters honored.
+13. `aa85d57` — beatmap discovery, download and leaderboard endpoints.
+14. `b351675`/`0ae9b3f`/`38f92fc` — `nagoya-signalr` crate + lazer
+    metadata hub + wire-protocol integration tests + completion/close
+    fixes (client connected: `OnlineMetadataClient connected!`).
+15. `1213b80` — beatmap difficulty attributes + submitted/ranked dates
+    (set panel showed 0s / "vor 2027 Jahren").
+16. `15b0478` — beatmap content statistics (set page showed 00:00/0).
+17. `ad43383` — honest empty `GET /api/v2/news` (News overlay error).
+
 ## Reproducible lab
 
 Scripts in `tools/client-lab/scripts/` (committed): `make-lab-certs.sh`,
@@ -198,6 +309,9 @@ binaries, prefixes, logs, screenshots and credentials live in git-ignored
    (community-documented); stale instances cause re-update loops —
    mitigated in `stable-retry-launch.sh`.
 5. Stable score submission: Rijndael-256 (ADR-0005) — unchanged.
-6. lazer user-presence display: SignalR MessagePack-only client protocol;
-   Nagoya SignalR hubs unimplemented (precisely scoped in the lazer table
-   and `docs/protocol/lazer.md`).
+6. lazer user-presence display: **resolved for the hub connection in
+   v0.4.0** (`nagoya-signalr` + metadata hub; actual client connects).
+   Displaying a second user's presence in the client UI remains
+   NOT TESTED (v0.4.0 report row 5).
+7. Replay upload/storage: not implemented in v0.4.0 (`has_replay`
+   always false) — see compatibility.md limitation 8.
