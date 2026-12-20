@@ -528,6 +528,37 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
+    // Persisted sessions survive a Nagoya restart (PostgreSQL sessions
+    // table) while presence and the social router are process-local. When
+    // an active client polls with its existing token after a restart,
+    // restore its ephemeral presence/outbox registration so stats,
+    // presence broadcasts and chat delivery continue (v0.4.2 actual-
+    // client restart recovery).
+    if !state.presence.has_session(session.user_id, session.id) {
+        match state.accounts.find_user(session.user_id).await {
+            Ok(Some(user)) => {
+                state
+                    .presence
+                    .sign_in(session.id, &user, &session.client_kind);
+                if let Some(social) = &state.social {
+                    social
+                        .router()
+                        .register_session(session.id, session.user_id);
+                }
+                info!(
+                    user_id = %session.user_id,
+                    session_id = ?session.id,
+                    "restored presence for persisted session"
+                );
+            }
+            Ok(None) => {
+                debug!(user_id = %session.user_id, "session user not found");
+            }
+            Err(err) => {
+                warn!(%err, "session user lookup failed during presence restore");
+            }
+        }
+    }
     state.note_activity(session.id, session.user_id);
 
     // Decode the request body as a sequence of framed packets.

@@ -146,6 +146,17 @@ impl PresenceService {
         true
     }
 
+    /// True when `session_id` is currently tracked as an online session of
+    /// `user_id` (used by the gateway to restore persisted sessions after
+    /// an in-memory restart without broadcasting a duplicate join).
+    pub fn has_session(&self, user_id: UserId, session_id: SessionId) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner
+            .online
+            .get(&user_id)
+            .is_some_and(|entry| entry.sessions.contains_key(&session_id))
+    }
+
     /// Snapshot of a user's presence, if online.
     pub fn get(&self, user_id: UserId) -> Option<Presence> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -312,6 +323,23 @@ mod tests {
         let (events, dropped) = svc.drain_events(SessionId(2));
         assert_eq!(events.len(), MAXQUEUED_EVENTS);
         assert_eq!(dropped, 50);
+    }
+
+    #[test]
+    fn has_session_tracks_each_session() {
+        let svc = PresenceService::new();
+        let alice = user(10, "alice");
+        let kind = ClientKind::Stable {
+            version: "b2024".to_owned(),
+        };
+        svc.sign_in(SessionId(1), &alice, &kind);
+        assert!(svc.has_session(alice.id, SessionId(1)));
+        assert!(!svc.has_session(alice.id, SessionId(2)));
+        svc.sign_in(SessionId(2), &alice, &kind);
+        assert!(svc.has_session(alice.id, SessionId(2)));
+        svc.sign_out(SessionId(1), alice.id);
+        assert!(!svc.has_session(alice.id, SessionId(1)));
+        assert!(svc.has_session(alice.id, SessionId(2)));
     }
 
     #[test]
