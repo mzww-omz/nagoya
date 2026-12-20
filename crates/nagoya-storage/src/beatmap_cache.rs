@@ -19,6 +19,10 @@ fn map_cache_row(row: &sqlx::postgres::PgRow) -> Result<CachedBeatmap, PostgresS
     let artist: String = row.try_get("artist")?;
     let version: String = row.try_get("version")?;
     let difficulty_rating: f64 = row.try_get("difficulty_rating")?;
+    let hp_drain: f32 = row.try_get("hp_drain")?;
+    let circle_size: f32 = row.try_get("circle_size")?;
+    let overall_difficulty: f32 = row.try_get("overall_difficulty")?;
+    let approach_rate: f32 = row.try_get("approach_rate")?;
     let last_updated: Option<i64> = row.try_get("last_updated")?;
     let ranked_date: Option<i64> = row.try_get("ranked_date")?;
     let cached_at: i64 = row.try_get("cached_at")?;
@@ -48,6 +52,10 @@ fn map_cache_row(row: &sqlx::postgres::PgRow) -> Result<CachedBeatmap, PostgresS
             artist,
             version,
             difficulty_rating,
+            hp_drain,
+            circle_size,
+            overall_difficulty,
+            approach_rate,
             last_updated: last_updated.map(Timestamp::from_unix),
             ranked_date: ranked_date.map(Timestamp::from_unix),
         },
@@ -92,8 +100,9 @@ impl BeatmapCache for PostgresStorage {
         sqlx::query(
             "INSERT INTO beatmap_cache
                  (beatmap_id, beatmapset_id, md5, status, ruleset, mapper, title, artist,
-                  version, difficulty_rating, last_updated, ranked_date, cached_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+                  version, difficulty_rating, hp_drain, circle_size, overall_difficulty,
+                  approach_rate, last_updated, ranked_date, cached_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
              ON CONFLICT (beatmap_id) DO UPDATE SET
                   beatmapset_id = EXCLUDED.beatmapset_id,
                   md5 = EXCLUDED.md5,
@@ -104,6 +113,10 @@ impl BeatmapCache for PostgresStorage {
                   artist = EXCLUDED.artist,
                   version = EXCLUDED.version,
                   difficulty_rating = EXCLUDED.difficulty_rating,
+                  hp_drain = EXCLUDED.hp_drain,
+                  circle_size = EXCLUDED.circle_size,
+                  overall_difficulty = EXCLUDED.overall_difficulty,
+                  approach_rate = EXCLUDED.approach_rate,
                   last_updated = EXCLUDED.last_updated,
                   ranked_date = EXCLUDED.ranked_date,
                   cached_at = EXCLUDED.cached_at",
@@ -118,6 +131,10 @@ impl BeatmapCache for PostgresStorage {
         .bind(&m.artist)
         .bind(&m.version)
         .bind(m.difficulty_rating)
+        .bind(m.hp_drain)
+        .bind(m.circle_size)
+        .bind(m.overall_difficulty)
+        .bind(m.approach_rate)
         .bind(m.last_updated.map(|t| t.unix()))
         .bind(m.ranked_date.map(|t| t.unix()))
         .bind(entry.cached_at.unix())

@@ -99,7 +99,7 @@ impl TestServer {
         std::fs::write(set_dir.join(format!("{BEATMAP_ID}.osu")), &map_bytes).unwrap();
         std::fs::write(set_dir.join("audio.wav"), b"RIFF....WAVEfmt ").unwrap();
         let set_json = format!(
-            r#"{{"title":"Discovery Test","artist":"Synthetic","creator":"Mapper","creator_user_id":7,"status":"ranked","featured_artist":true,"bpm":120.0,"tags":["synthetic"],"beatmaps":[{{"id":{BEATMAP_ID},"file":"{BEATMAP_ID}.osu","version":"Normal","ruleset":"osu","difficulty_rating":4.6}}]}}"#
+            r#"{{"title":"Discovery Test","artist":"Synthetic","creator":"Mapper","creator_user_id":7,"status":"ranked","submitted_date":"2026-12-01T00:00:00Z","ranked_date":"2026-12-05T00:00:00Z","featured_artist":true,"bpm":120.0,"tags":["synthetic"],"beatmaps":[{{"id":{BEATMAP_ID},"file":"{BEATMAP_ID}.osu","version":"Normal","ruleset":"osu","difficulty_rating":4.6}}]}}"#
         );
         std::fs::write(set_dir.join("set.json"), set_json).unwrap();
 
@@ -335,6 +335,23 @@ async fn show_and_download_serve_consistent_content() {
         set["beatmaps"][0]["checksum"].as_str(),
         Some(server.map_md5.as_str())
     );
+    // Difficulty attributes parsed from the .osu [Difficulty] section
+    // (synthetic_map declares HP5/CS4/OD8/AR9); the client renders these
+    // on set panels and they are non-nullable there.
+    let diff = &set["beatmaps"][0];
+    assert_eq!(diff["drain"].as_f64(), Some(5.0));
+    assert_eq!(diff["cs"].as_f64(), Some(4.0));
+    assert_eq!(diff["accuracy"].as_f64(), Some(8.0));
+    assert_eq!(diff["ar"].as_f64(), Some(9.0));
+    // Operator-declared dates are emitted (RFC 3339 with offset).
+    assert_eq!(
+        set["submitted_date"].as_str(),
+        Some("2026-12-01T00:00:00+00:00")
+    );
+    assert_eq!(
+        set["ranked_date"].as_str(),
+        Some("2026-12-05T00:00:00+00:00")
+    );
 
     let missing = server.get("/api/v2/beatmapsets/424242", None, &[]).await;
     assert_eq!(missing.status, 404);
@@ -569,6 +586,10 @@ async fn lookup_resolves_by_checksum_and_id() {
     assert_eq!(body["checksum"].as_str(), Some(server.map_md5.as_str()));
     assert_eq!(body["status"].as_str(), Some("ranked"));
     assert_eq!(body["mode_int"].as_u64(), Some(0));
+    assert_eq!(body["drain"].as_f64(), Some(5.0));
+    assert_eq!(body["cs"].as_f64(), Some(4.0));
+    assert_eq!(body["accuracy"].as_f64(), Some(8.0));
+    assert_eq!(body["ar"].as_f64(), Some(9.0));
     // The nested set object carries what TryLookup reads.
     assert_eq!(body["beatmapset"]["id"].as_u64(), Some(SET_ID));
     assert_eq!(body["beatmapset"]["status"].as_str(), Some("ranked"));

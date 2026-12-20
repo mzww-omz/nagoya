@@ -135,6 +135,14 @@ fn beatmap_json(beatmap: &nagoya_domain::BeatmapMetadata) -> Value {
         "checksum": beatmap.md5,
         "version": beatmap.version,
         "difficulty_rating": beatmap.difficulty_rating,
+        // Difficulty attributes (APIBeatmap.DrainRate/CircleSize/
+        // OverallDifficulty/ApproachRate are non-nullable floats; the
+        // client renders them on set panels — actual-client evidence
+        // 2026-12-20 showed 0s before these were emitted).
+        "drain": beatmap.hp_drain,
+        "cs": beatmap.circle_size,
+        "accuracy": beatmap.overall_difficulty,
+        "ar": beatmap.approach_rate,
         "convert": false,
         "is_scoreable": beatmap.status.is_ranked_like(),
         "url": format!("/beatmaps/{}", beatmap.beatmap_id.get()),

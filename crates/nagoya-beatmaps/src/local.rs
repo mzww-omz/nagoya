@@ -99,6 +99,51 @@ pub enum LocalProviderError {
     ArchiveTooLarge(u64),
 }
 
+/// Parse the [Difficulty] section of an .osu file into
+/// (hp_drain, circle_size, overall_difficulty, approach_rate).
+///
+/// Bounded: at most 512 lines are scanned and only the [Difficulty]
+/// section is read. Missing keys fall back to the osu! defaults
+/// (5.0; ApproachRate falls back to OverallDifficulty, matching the
+/// stable client's behaviour for older file formats).
+fn parse_difficulty(bytes: &[u8]) -> (f32, f32, f32, f32) {
+    let text = String::from_utf8_lossy(bytes);
+    let mut hp = 5.0f32;
+    let mut cs = 5.0f32;
+    let mut od = 5.0f32;
+    let mut ar: Option<f32> = None;
+    let mut in_difficulty = false;
+    for line in text.lines().take(512) {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_difficulty = line.eq_ignore_ascii_case("[difficulty]");
+            continue;
+        }
+        if !in_difficulty {
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let Ok(value) = value.trim().parse::<f32>() else {
+            continue;
+        };
+        match key.trim().to_ascii_lowercase().as_str() {
+            "hpdrainrate" => hp = value,
+            "circlesize" => cs = value,
+            "overalldifficulty" => od = value,
+            "approachrate" => ar = Some(value),
+            _ => {}
+        }
+    }
+    (hp, cs, od, ar.unwrap_or(od))
+}
+
+/// Parse an RFC 3339 timestamp from operator-declared set metadata.
+fn parse_json_time(s: &str) -> Option<nagoya_domain::Timestamp> {
+    nagoya_domain::Timestamp::parse_rfc3339(s)
+}
+
 /// The operator-declared `set.json` shape.
 #[derive(Debug, Deserialize)]
 struct SetFile {
@@ -120,6 +165,15 @@ struct SetFile {
     has_video: bool,
     #[serde(default)]
     has_storyboard: bool,
+    /// ISO-8601 (RFC 3339) submission date, when the operator knows it.
+    #[serde(default)]
+    submitted_date: Option<String>,
+    /// ISO-8601 (RFC 3339) ranked/approved date, when the status implies one.
+    #[serde(default)]
+    ranked_date: Option<String>,
+    /// ISO-8601 (RFC 3339) last-update marker, when known.
+    #[serde(default)]
+    last_updated: Option<String>,
     #[serde(default)]
     beatmaps: Vec<DiffFile>,
 }
@@ -318,6 +372,7 @@ fn load_set(dir: &Path, set_id: BeatmapsetId) -> Result<SetEntry, LocalProviderE
         let bytes = std::fs::read(&path)
             .map_err(|e| LocalProviderError::InvalidSet(set_id_raw, format!("{file_name}: {e}")))?;
         let md5 = hex_digest(&bytes);
+        let (hp_drain, circle_size, overall_difficulty, approach_rate) = parse_difficulty(&bytes);
         osu_files.insert(beatmap_id, path);
         beatmaps.push(BeatmapMetadata {
             beatmap_id,
@@ -330,8 +385,12 @@ fn load_set(dir: &Path, set_id: BeatmapsetId) -> Result<SetEntry, LocalProviderE
             artist: file.artist.clone(),
             version: diff.version.clone(),
             difficulty_rating: diff.difficulty_rating,
-            last_updated: None,
-            ranked_date: None,
+            hp_drain,
+            circle_size,
+            overall_difficulty,
+            approach_rate,
+            last_updated: file.last_updated.as_deref().and_then(parse_json_time),
+            ranked_date: file.ranked_date.as_deref().and_then(parse_json_time),
         });
     }
 
@@ -356,9 +415,9 @@ fn load_set(dir: &Path, set_id: BeatmapsetId) -> Result<SetEntry, LocalProviderE
         has_video: file.has_video,
         has_storyboard: file.has_storyboard,
         beatmaps,
-        last_updated: None,
-        ranked_date: None,
-        submitted_date: None,
+        last_updated: file.last_updated.as_deref().and_then(parse_json_time),
+        ranked_date: file.ranked_date.as_deref().and_then(parse_json_time),
+        submitted_date: file.submitted_date.as_deref().and_then(parse_json_time),
     };
 
     Ok(SetEntry {

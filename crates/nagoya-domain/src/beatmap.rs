@@ -99,6 +99,16 @@ pub struct BeatmapMetadata {
     /// Official star rating as listed by the API (informational; Nagoya
     /// recomputes difficulty itself for performance calculation).
     pub difficulty_rating: f64,
+    /// HP drain rate (0-10) from the beatmap's [Difficulty] section.
+    /// The lazer client renders this on set panels (APIBeatmap.DrainRate
+    /// is non-nullable, so omitting it displays 0).
+    pub hp_drain: f32,
+    /// Circle size (0-10) from the beatmap's [Difficulty] section.
+    pub circle_size: f32,
+    /// Overall difficulty (0-10) from the beatmap's [Difficulty] section.
+    pub overall_difficulty: f32,
+    /// Approach rate (0-10) from the beatmap's [Difficulty] section.
+    pub approach_rate: f32,
     /// Official `last_updated` timestamp — the revision marker used to
     /// detect stale cached metadata.
     pub last_updated: Option<Timestamp>,

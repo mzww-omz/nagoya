@@ -111,6 +111,10 @@ impl Fixture {
             artist: "Synthetic".to_owned(),
             version: "Test".to_owned(),
             difficulty_rating: 4.6,
+            hp_drain: 5.0,
+            circle_size: 4.0,
+            overall_difficulty: 8.0,
+            approach_rate: 9.0,
             last_updated: Some(Timestamp::from_unix(1_700_000_000)),
             ranked_date: Some(Timestamp::from_unix(1_600_000_000)),
         };

@@ -55,9 +55,23 @@ struct ApiBeatmap {
     mode_int: Option<i32>,
     version: Option<String>,
     difficulty_rating: Option<f64>,
+    /// Difficulty attributes (extended beatmap object); the compact
+    /// listing omits them, in which case the osu! defaults apply.
+    #[serde(default = "default_five")]
+    drain: f32,
+    #[serde(default = "default_five")]
+    cs: f32,
+    #[serde(default = "default_five")]
+    accuracy: f32,
+    #[serde(default = "default_five")]
+    ar: f32,
     last_updated: Option<String>,
     ranked_date: Option<String>,
     beatmapset: Option<ApiBeatmapset>,
+}
+
+fn default_five() -> f32 {
+    5.0
 }
 
 /// Serde view of the embedded beatmapset (subset).
@@ -141,6 +155,10 @@ fn metadata_from_json(api: ApiBeatmap) -> Result<BeatmapMetadata, String> {
         artist: set.artist.unwrap_or_default(),
         version: api.version.unwrap_or_default(),
         difficulty_rating: api.difficulty_rating.unwrap_or(0.0),
+        hp_drain: api.drain,
+        circle_size: api.cs,
+        overall_difficulty: api.accuracy,
+        approach_rate: api.ar,
         last_updated: api.last_updated.as_deref().and_then(parse_json_time),
         ranked_date: api.ranked_date.as_deref().and_then(parse_json_time),
     })

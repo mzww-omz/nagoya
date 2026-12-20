@@ -261,6 +261,10 @@ async fn postgres_beatmap_cache_round_trip() {
         artist: "artist".to_owned(),
         version: "Extra".to_owned(),
         difficulty_rating: 5.37,
+        hp_drain: 5.0,
+        circle_size: 4.0,
+        overall_difficulty: 8.0,
+        approach_rate: 9.0,
         last_updated: Some(Timestamp::from_unix(1_431_957_126)),
         ranked_date: Some(Timestamp::from_unix(1_388_534_400)),
     };

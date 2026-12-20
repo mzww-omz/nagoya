@@ -118,6 +118,10 @@ def main() -> int:
     parser.add_argument("--artist", default="Nagoya Lab")
     parser.add_argument("--creator", default="nagoya-lab")
     parser.add_argument("--version", default="Circuits")
+    parser.add_argument("--submitted-date", default="2026-12-01T00:00:00Z",
+                        help="RFC 3339 submission date declared in set.json")
+    parser.add_argument("--ranked-date", default="2026-12-05T00:00:00Z",
+                        help="RFC 3339 ranked date declared in set.json (ranked sets only)")
     parser.add_argument("--creator-user-id", type=int, default=4,
                         help="user id attributed as the set creator (default: 4, the lab account)")
     parser.add_argument("--featured-artist", action="store_true",
@@ -149,6 +153,10 @@ def main() -> int:
         # difficulty's user_id (APIBeatmap.AuthorID, non-nullable).
         "creator_user_id": args.creator_user_id,
         "status": args.status,
+        # Operator-declared dates (RFC 3339) so the client renders real
+        # submission/ranked dates instead of DateTimeOffset.MinValue.
+        "submitted_date": args.submitted_date,
+        "ranked_date": args.ranked_date if args.status in ("ranked", "approved") else None,
         "bpm": args.bpm,
         "source": "Nagoya laboratory (original synthetic content)",
         "tags": ["synthetic", "nagoya", "lab", "test"],
