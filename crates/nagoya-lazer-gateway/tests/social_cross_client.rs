@@ -1062,3 +1062,73 @@ async fn mark_as_read_endpoint_persists_monotonic_read_state() {
     );
     let _ = carol;
 }
+
+#[tokio::test]
+async fn channel_json_exposes_shared_read_state_and_sending_marks_read() {
+    let server = TestServer::start(SocialConfig::default()).await;
+    let bob = server.register_lazer("lazer_read_bob").await;
+
+    let mut lazer = LazerClient::new(server.addr);
+    lazer.login("lazer_read_bob").await;
+    let channels = lazer.api("GET", "/api/v2/chat/channels", None).await;
+    let channel_id = channels.json()[0]["channel_id"].as_u64().unwrap();
+    lazer
+        .api(
+            "PUT",
+            &format!("/api/v2/chat/channels/{channel_id}/users/{}", bob.id.get()),
+            None,
+        )
+        .await;
+
+    let posted = lazer
+        .api(
+            "POST",
+            &format!("/api/v2/chat/channels/{channel_id}/messages"),
+            Some(serde_json::json!({
+                "message": "sender read marker",
+                "is_action": false,
+                "uuid": "read-state-uuid-1",
+            })),
+        )
+        .await;
+    assert_eq!(posted.status, 200, "{:?}", posted.json());
+    let message_id = posted.json()["message_id"].as_u64().unwrap();
+
+    // osu-web contract: sending a message marks it read for the sender,
+    // and channel JSON exposes the shared marker for cross-session sync.
+    let detail = lazer
+        .api("GET", &format!("/api/v2/chat/channels/{channel_id}"), None)
+        .await;
+    assert_eq!(detail.status, 200);
+    let body = detail.json();
+    assert_eq!(
+        body["channel"]["last_message_id"].as_u64(),
+        Some(message_id)
+    );
+    assert_eq!(body["channel"]["last_read_id"].as_u64(), Some(message_id));
+    assert_eq!(
+        body["channel"]["current_user_attributes"]["last_read_id"].as_u64(),
+        Some(message_id)
+    );
+
+    // A persisted marker written through the shared membership storage
+    // (as the stable gateway's mark-as-read endpoint does) is reflected
+    // in the Lazer channel response.
+    server
+        .social
+        .mark_channel_read(
+            bob.id,
+            nagoya_social::ChannelId(channel_id),
+            nagoya_social::MessageId(message_id + 1),
+        )
+        .await
+        .unwrap();
+    let refreshed = lazer
+        .api("GET", &format!("/api/v2/chat/channels/{channel_id}"), None)
+        .await;
+    assert_eq!(refreshed.status, 200);
+    assert_eq!(
+        refreshed.json()["channel"]["last_read_id"].as_u64(),
+        Some(message_id + 1)
+    );
+}

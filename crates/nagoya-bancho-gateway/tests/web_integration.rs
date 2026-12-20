@@ -15,8 +15,8 @@ use std::time::Duration;
 use nagoya_bancho_gateway::{router, BanchoGatewayConfig, BanchoGatewayState};
 use nagoya_beatmaps::{BeatmapProvider, LocalDirectoryProvider};
 use nagoya_core::{
-    AccountService, AuthRateLimit, PresenceService, RankingService, ScoreRecord, ScoreRepository,
-    SessionService, StatsUpdate,
+    AccountService, AuthRateLimit, PresenceService, RankingService, ReplayService, ScoreRecord,
+    ScoreRepository, SessionService, StatsUpdate,
 };
 use nagoya_domain::{
     AccuracySource, BeatmapId, ClientKind, CredentialKind, Grade, HitCounts, ModConfiguration,
@@ -24,7 +24,7 @@ use nagoya_domain::{
     ScoreId, Timestamp, User, UserId,
 };
 use nagoya_social::{MessageRouter, SocialConfig, SocialService};
-use nagoya_storage::MemoryStorage;
+use nagoya_storage::{MemoryReplayBlobStore, MemoryStorage};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -54,6 +54,7 @@ struct TestServer {
     state: Arc<BanchoGatewayState>,
     repo: Arc<dyn ScoreRepository>,
     provider: Arc<LocalDirectoryProvider>,
+    replays: Arc<ReplayService>,
     shutdown: tokio::sync::oneshot::Sender<()>,
     temp_root: PathBuf,
 }
@@ -118,6 +119,10 @@ impl TestServer {
             SocialConfig::default(),
         ));
         let ranking = Arc::new(RankingService::new(repo.clone()));
+        let replays = Arc::new(ReplayService::new(
+            repo.clone(),
+            Arc::new(MemoryReplayBlobStore::new()),
+        ));
         let mut state = BanchoGatewayState::new(
             accounts,
             sessions,
@@ -130,7 +135,8 @@ impl TestServer {
         .with_social(social)
         .with_beatmaps(provider.clone())
         .with_beatmap_sets(provider.clone())
-        .with_ranking(ranking);
+        .with_ranking(ranking)
+        .with_replays(replays.clone());
         if let Some(dir) = avatars_dir {
             state = state.with_avatars_dir(dir);
         }
@@ -156,6 +162,7 @@ impl TestServer {
             state,
             repo,
             provider,
+            replays,
             shutdown: shutdown_tx,
             temp_root,
         }
@@ -880,4 +887,175 @@ async fn replay_reference_marks_has_replay_honestly() {
     // PB line and score row both report has_replay=1 only when stored.
     assert_eq!(lines[4].split('|').collect::<Vec<_>>()[15], "1");
     assert_eq!(lines[5].split('|').collect::<Vec<_>>()[15], "1");
+}
+
+#[tokio::test]
+async fn stable_getreplay_serves_authenticated_online_replay_and_honest_404s() {
+    let server = TestServer::start("getreplay").await;
+    let alice = server.register("alice").await;
+    server.login("alice").await;
+    let score = make_score(
+        alice.id.get(),
+        90011,
+        Some(50.0),
+        1234,
+        98.0,
+        ModConfiguration::stable_nomod(),
+        RankingCategory::Vanilla,
+        stable_kind(),
+        "getreplay-score",
+        100,
+    );
+    server.seed_score(score).await;
+    let replay_bytes = b"\x00\x01synthetic-stable-osr-payload\xfe\xff".to_vec();
+    server
+        .replays
+        .attach_replay(
+            ScoreId(1),
+            nagoya_domain::ReplayFormat::StableOsr,
+            &replay_bytes,
+        )
+        .await
+        .unwrap();
+    let credentials = format!("u=alice&h={MD5_OF_PASSWORD}");
+
+    let ok = request(
+        server.addr,
+        "GET",
+        &format!("/web/osu-getreplay.php?{credentials}&m=0&c=1"),
+        &[("User-Agent", "osu!")],
+        b"",
+    )
+    .await;
+    assert_eq!(ok.status, 200);
+    assert_eq!(ok.body, replay_bytes);
+    assert_eq!(
+        ok.header("content-type"),
+        Some("application/octet-stream"),
+        "stable replay is served as binary"
+    );
+    assert_eq!(
+        ok.header("content-disposition"),
+        Some("attachment; filename=\"1.osr\"")
+    );
+
+    // Score with replay metadata cleared is an honest 404 (not empty 200).
+    let second = make_score(
+        alice.id.get(),
+        90011,
+        Some(40.0),
+        900,
+        90.0,
+        ModConfiguration::stable_nomod(),
+        RankingCategory::Vanilla,
+        stable_kind(),
+        "getreplay-no-blob",
+        100,
+    );
+    server.seed_score(second).await;
+    let missing = request(
+        server.addr,
+        "GET",
+        &format!("/web/osu-getreplay.php?{credentials}&m=0&c=2"),
+        &[("User-Agent", "osu!")],
+        b"",
+    )
+    .await;
+    assert_eq!(missing.status, 404);
+    assert!(missing.body.is_empty());
+
+    // Unknown score id → 404.
+    let unknown = request(
+        server.addr,
+        "GET",
+        &format!("/web/osu-getreplay.php?{credentials}&m=0&c=999"),
+        &[("User-Agent", "osu!")],
+        b"",
+    )
+    .await;
+    assert_eq!(unknown.status, 404);
+
+    // Invalid mode/score id are rejected; unauthenticated is 401.
+    for bad in ["m=4&c=1", "m=0&c=-1", "m=x&c=1", "m=0&c=x"] {
+        let response = request(
+            server.addr,
+            "GET",
+            &format!("/web/osu-getreplay.php?{credentials}&{bad}"),
+            &[("User-Agent", "osu!")],
+            b"",
+        )
+        .await;
+        assert_eq!(response.status, 400, "{bad}");
+    }
+    let anon = request(
+        server.addr,
+        "GET",
+        "/web/osu-getreplay.php?u=alice&h=wrong&c=1&m=0",
+        &[("User-Agent", "osu!")],
+        b"",
+    )
+    .await;
+    assert_eq!(anon.status, 401);
+}
+
+#[tokio::test]
+async fn stable_markasread_updates_shared_pm_read_state() {
+    let server = TestServer::start("markasread").await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let social = server.state.social.as_ref().unwrap().clone();
+    // Bob has friended alice so alice may send him a PM (friend-only DMs).
+    social.add_friend(bob.id, alice.id).await.unwrap();
+    let outcome = social
+        .send_private_message(alice.id, "bob", "read me", false, None)
+        .await
+        .unwrap();
+    let message_id = outcome.message.id;
+    server.login("alice").await;
+    let credentials = format!("u=alice&h={MD5_OF_PASSWORD}");
+
+    let response = request(
+        server.addr,
+        "GET",
+        &format!("/web/osu-markasread.php?{credentials}&channel=bob"),
+        &[("User-Agent", "osu!")],
+        b"",
+    )
+    .await;
+    assert_eq!(response.status, 200);
+    assert!(response.body.is_empty());
+    let membership = social
+        .find_membership(outcome.channel.id, alice.id)
+        .await
+        .unwrap()
+        .expect("alice is a PM participant");
+    assert_eq!(
+        membership.last_read_message_id,
+        Some(message_id),
+        "stable mark-as-read advances the shared channel read marker"
+    );
+
+    // Public/unknown channel names and empty channel are silent no-ops.
+    for channel in ["%23osu", "nobody", ""] {
+        let response = request(
+            server.addr,
+            "GET",
+            &format!("/web/osu-markasread.php?{credentials}&channel={channel}"),
+            &[("User-Agent", "osu!")],
+            b"",
+        )
+        .await;
+        assert_eq!(response.status, 200, "channel={channel}");
+        assert!(response.body.is_empty());
+    }
+    let anon = request(
+        server.addr,
+        "GET",
+        "/web/osu-markasread.php?u=alice&h=wrong&channel=bob",
+        &[("User-Agent", "osu!")],
+        b"",
+    )
+    .await;
+    assert_eq!(anon.status, 401);
+    let _ = bob;
 }

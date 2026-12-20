@@ -57,6 +57,8 @@ pub fn router(state: Arc<BanchoGatewayState>) -> Router {
             "/web/osu-submit-modular-selector.php",
             post(stable_submit::osu_submit_modular_selector),
         )
+        .route("/web/osu-getreplay.php", get(stable_web::osu_getreplay))
+        .route("/web/osu-markasread.php", get(stable_web::osu_markasread))
         // osu!stable avatar host (`a.localhost/{user_id}`). The path is
         // served only when the Host header is the lab/operator avatar
         // host; otherwise every unknown single-segment path stays 404.
