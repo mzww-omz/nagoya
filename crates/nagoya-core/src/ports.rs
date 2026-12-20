@@ -6,7 +6,8 @@
 use async_trait::async_trait;
 use nagoya_auth::TokenDigest;
 use nagoya_domain::{
-    ClientKind, CredentialKind, PlayerSession, SessionId, SessionState, Timestamp, User, UserId,
+    BeatmapId, ClientKind, CredentialKind, PlayerSession, Ruleset, ScoreId, SessionId,
+    SessionState, Timestamp, User, UserId,
 };
 use thiserror::Error;
 
@@ -225,4 +226,119 @@ pub trait ScoreRepository: Send + Sync {
         partition: nagoya_domain::RankingPartition,
         page: nagoya_ranking::PageRequest,
     ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, StorageError>;
+}
+
+/// The lifecycle state of a pending score submission token.
+///
+/// Explicit states (v0.4.1): a token is created `Pending`, transitions
+/// to `Consumed` exactly once when its score is recorded (atomic
+/// compare-and-swap), and to `Expired` when its lifetime passes.
+/// Pending tokens survive process restarts when the PostgreSQL adapter
+/// is used, so a client retry after a restart can still submit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScoreTokenState {
+    Pending,
+    Consumed,
+    Expired,
+}
+
+impl ScoreTokenState {
+    /// Stable storage name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Consumed => "consumed",
+            Self::Expired => "expired",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending" => Some(Self::Pending),
+            "consumed" => Some(Self::Consumed),
+            "expired" => Some(Self::Expired),
+            _ => None,
+        }
+    }
+}
+
+/// A pending score submission token (the idempotency key of a solo
+/// score submission).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScoreToken {
+    pub id: u64,
+    pub user_id: UserId,
+    pub beatmap_id: BeatmapId,
+    pub ruleset: Ruleset,
+    pub state: ScoreTokenState,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+    /// The score that consumed the token, once consumed.
+    pub score_id: Option<ScoreId>,
+}
+
+impl ScoreToken {
+    /// True when the token can still accept a submission at `now`.
+    pub fn is_live(&self, now: Timestamp) -> bool {
+        self.state == ScoreTokenState::Pending && now.unix() < self.expires_at.unix()
+    }
+}
+
+/// The data required to create a score token. The ID is assigned by
+/// the adapter (within the client's signed 64-bit range).
+#[derive(Debug, Clone)]
+pub struct NewScoreToken {
+    pub user_id: UserId,
+    pub beatmap_id: BeatmapId,
+    pub ruleset: Ruleset,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+}
+
+/// The outcome of an atomic token consumption.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenConsumeResult {
+    /// The compare-and-swap won: the token transitioned from pending
+    /// to consumed by this score.
+    Consumed,
+    /// The token was already consumed; `score_id` names the consuming
+    /// score (a concurrent retry of the same submission, or a replay).
+    AlreadyConsumed { score_id: ScoreId },
+    /// The token is not pending (unknown or expired).
+    NotPending,
+}
+
+/// Persistence port for pending score submission tokens (v0.4.1).
+///
+/// Replaces the v0.4.0 in-memory-only token store: tokens are bound to
+/// account, beatmap and ruleset, expire explicitly, transition
+/// atomically, and — with the PostgreSQL adapter — survive process
+/// restarts so interrupted submissions can be retried safely.
+#[async_trait]
+pub trait ScoreTokenRepository: Send + Sync {
+    /// Create a pending token, assigning its ID. IDs stay within the
+    /// client's signed 64-bit range (ppy/osu `APIScoreToken.ID` is a
+    /// signed long; larger ids overflow its reader).
+    async fn create_token(&self, new: &NewScoreToken) -> Result<ScoreToken, StorageError>;
+
+    /// Find a token by ID, whatever its state (callers check
+    /// [`ScoreToken::is_live`]).
+    async fn find_token(&self, id: u64) -> Result<Option<ScoreToken>, StorageError>;
+
+    /// Atomically transition a pending token to consumed by `score_id`.
+    ///
+    /// Compare-and-swap: exactly one concurrent caller observes
+    /// [`TokenConsumeResult::Consumed`]; losers observe
+    /// `AlreadyConsumed` (and must return the originally stored score)
+    /// or `NotPending`.
+    async fn consume_token(
+        &self,
+        id: u64,
+        score_id: ScoreId,
+    ) -> Result<TokenConsumeResult, StorageError>;
+
+    /// Mark pending tokens whose expiry passed as expired. Returns the
+    /// number transitioned. Correctness never depends on this cleanup
+    /// (callers check `expires_at`); it bounds storage growth.
+    async fn expire_tokens(&self, now: Timestamp) -> Result<u64, StorageError>;
 }

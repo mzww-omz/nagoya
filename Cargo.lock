@@ -1588,6 +1588,7 @@ dependencies = [
  "nagoya-ranking",
  "nagoya-scoring",
  "nagoya-social",
+ "rand 0.8.8",
  "sqlx",
  "thiserror",
  "tokio",

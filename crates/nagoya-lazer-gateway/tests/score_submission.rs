@@ -15,7 +15,7 @@ use nagoya_core::{AccountService, AuthRateLimit, PresenceService, ScoreService, 
 use nagoya_domain::{
     BeatmapId, BeatmapMetadata, BeatmapStatus, BeatmapsetId, CredentialKind, Ruleset, Timestamp,
 };
-use nagoya_lazer_gateway::{router, LazerGatewayState, ScoreServices, ScoreTokenStore};
+use nagoya_lazer_gateway::{router, LazerGatewayState, ScoreServices};
 use nagoya_performance::PerformanceCalculator;
 use nagoya_storage::MemoryStorage;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -161,7 +161,8 @@ impl TestServer {
                     last_updated: None,
                     ranked_date: None,
                 }])),
-                tokens: ScoreTokenStore::default(),
+                tokens: storage.clone(),
+                token_ttl: Duration::from_secs(3600),
             });
         let state = Arc::new(state);
 

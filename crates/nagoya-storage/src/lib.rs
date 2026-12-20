@@ -20,6 +20,8 @@ mod postgres_social;
 #[cfg(feature = "postgres")]
 mod scores;
 mod social;
+#[cfg(feature = "postgres")]
+mod tokens;
 
 pub use memory::MemoryStorage;
 #[cfg(feature = "postgres")]

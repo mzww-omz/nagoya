@@ -37,7 +37,7 @@ pub mod signalr;
 
 pub use clients::{ClientAuthError, ClientConfigError, ClientRegistry, OAuthClient, OAuthGrant};
 pub use oauth::LazerGatewayState;
-pub use scores::{ScoreServices, ScoreTokenStore};
+pub use scores::ScoreServices;
 pub use signalr::SignalrState;
 
 use std::sync::Arc;

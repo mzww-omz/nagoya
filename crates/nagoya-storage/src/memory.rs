@@ -11,10 +11,12 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use nagoya_auth::TokenDigest;
 use nagoya_core::ports::{
-    NewSession, NewUser, SessionRepository, StorageError, StoredUser, UserRepository,
+    NewScoreToken, NewSession, NewUser, ScoreToken, ScoreTokenRepository, ScoreTokenState,
+    SessionRepository, StorageError, StoredUser, TokenConsumeResult, UserRepository,
 };
 use nagoya_domain::{
-    ClientPrivileges, PlayerSession, SessionId, SessionState, Timestamp, User, UserId, Username,
+    ClientPrivileges, PlayerSession, ScoreId, SessionId, SessionState, Timestamp, User, UserId,
+    Username,
 };
 
 /// The first user ID handed out by adapters.
@@ -47,6 +49,8 @@ pub(crate) struct Inner {
     pub(crate) next_score_id: u64,
     pub(crate) statistics: HashMap<StatsKey, nagoya_domain::PlayerStatistics>,
     pub(crate) social: SocialInner,
+    pub(crate) tokens_by_id: HashMap<u64, ScoreToken>,
+    pub(crate) token_order: std::collections::VecDeque<u64>,
 }
 
 /// In-memory social state (v0.3.0). Kept separate from the account /
@@ -551,5 +555,121 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
             .take(page.limit as usize)
             .collect();
         Ok(nagoya_ranking::Page::of(items, total, page))
+    }
+}
+
+/// Bound on live pending tokens in the in-memory adapter (bounded
+/// resources; the PostgreSQL adapter relies on expiry cleanup instead).
+const MAX_PENDING_TOKENS: usize = 4096;
+
+/// Generate a token id within the client's signed 64-bit range
+/// (ppy/osu `APIScoreToken.ID` is a signed long; larger ids overflow
+/// its Newtonsoft reader — actual-client evidence 2026-12-20).
+fn random_token_id() -> u64 {
+    use rand::Rng;
+    rand::thread_rng().gen_range(1..=i64::MAX as u64)
+}
+
+#[async_trait]
+impl ScoreTokenRepository for MemoryStorage {
+    async fn create_token(&self, new: &NewScoreToken) -> Result<ScoreToken, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        // Opportunistic expiry cleanup (correctness never depends on
+        // it; callers check expires_at).
+        let now = new.created_at;
+        let expired: Vec<u64> = inner
+            .tokens_by_id
+            .iter()
+            .filter(|(_, t)| {
+                t.state == ScoreTokenState::Pending && now.unix() >= t.expires_at.unix()
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired {
+            if let Some(token) = inner.tokens_by_id.get_mut(&id) {
+                token.state = ScoreTokenState::Expired;
+            }
+        }
+        // Capacity bound: evict the oldest pending tokens.
+        let pending = inner
+            .tokens_by_id
+            .values()
+            .filter(|t| t.state == ScoreTokenState::Pending)
+            .count();
+        if pending >= MAX_PENDING_TOKENS {
+            while let Some(oldest) = inner.token_order.pop_front() {
+                let evict = inner
+                    .tokens_by_id
+                    .get(&oldest)
+                    .map(|t| t.state == ScoreTokenState::Pending)
+                    .unwrap_or(false);
+                if evict {
+                    inner.tokens_by_id.remove(&oldest);
+                    break;
+                }
+            }
+        }
+        // Bounded collision retry on the random id.
+        for _ in 0..16 {
+            let id = random_token_id();
+            if inner.tokens_by_id.contains_key(&id) {
+                continue;
+            }
+            let token = ScoreToken {
+                id,
+                user_id: new.user_id,
+                beatmap_id: new.beatmap_id,
+                ruleset: new.ruleset,
+                state: ScoreTokenState::Pending,
+                created_at: new.created_at,
+                expires_at: new.expires_at,
+                score_id: None,
+            };
+            inner.tokens_by_id.insert(id, token.clone());
+            inner.token_order.push_back(id);
+            return Ok(token);
+        }
+        Err(StorageError::Other(
+            "could not allocate a unique score token id".to_owned(),
+        ))
+    }
+
+    async fn find_token(&self, id: u64) -> Result<Option<ScoreToken>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner.tokens_by_id.get(&id).cloned())
+    }
+
+    async fn consume_token(
+        &self,
+        id: u64,
+        score_id: ScoreId,
+    ) -> Result<TokenConsumeResult, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(token) = inner.tokens_by_id.get_mut(&id) else {
+            return Ok(TokenConsumeResult::NotPending);
+        };
+        match token.state {
+            ScoreTokenState::Pending => {
+                token.state = ScoreTokenState::Consumed;
+                token.score_id = Some(score_id);
+                Ok(TokenConsumeResult::Consumed)
+            }
+            ScoreTokenState::Consumed => Ok(TokenConsumeResult::AlreadyConsumed {
+                score_id: token.score_id.unwrap_or(score_id),
+            }),
+            ScoreTokenState::Expired => Ok(TokenConsumeResult::NotPending),
+        }
+    }
+
+    async fn expire_tokens(&self, now: Timestamp) -> Result<u64, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut count = 0;
+        for token in inner.tokens_by_id.values_mut() {
+            if token.state == ScoreTokenState::Pending && now.unix() >= token.expires_at.unix() {
+                token.state = ScoreTokenState::Expired;
+                count += 1;
+            }
+        }
+        Ok(count)
     }
 }

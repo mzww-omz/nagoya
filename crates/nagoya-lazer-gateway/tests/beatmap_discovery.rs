@@ -17,7 +17,7 @@ use nagoya_core::{
     AccountService, AuthRateLimit, PresenceService, RankingService, ScoreService, SessionService,
 };
 use nagoya_domain::CredentialKind;
-use nagoya_lazer_gateway::{router, LazerGatewayState, ScoreServices, ScoreTokenStore};
+use nagoya_lazer_gateway::{router, LazerGatewayState, ScoreServices};
 use nagoya_performance::PerformanceCalculator;
 use nagoya_storage::MemoryStorage;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -130,7 +130,8 @@ impl TestServer {
             .with_score_services(ScoreServices {
                 scores,
                 beatmaps: local.clone(),
-                tokens: ScoreTokenStore::default(),
+                tokens: storage.clone(),
+                token_ttl: Duration::from_secs(3600),
             })
             .with_beatmap_sets(local.clone())
             .with_beatmaps(local)

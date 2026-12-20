@@ -24,8 +24,9 @@ pub mod ports;
 
 pub use accounts::{AccountService, AuthError, AuthRateLimit, RegisterError};
 pub use ports::{
-    NewSession, NewUser, ScoreRecord, ScoreRepository, SessionRepository, StatsUpdate,
-    StorageError, StoredUser, UserRepository,
+    NewScoreToken, NewSession, NewUser, ScoreRecord, ScoreRepository, ScoreToken,
+    ScoreTokenRepository, ScoreTokenState, SessionRepository, StatsUpdate, StorageError,
+    StoredUser, TokenConsumeResult, UserRepository,
 };
 pub use presence::{PresenceEvent, PresenceService, StatusCommand, MAXQUEUED_EVENTS};
 pub use ranking::{LeaderboardEntry, RankingError, RankingService};

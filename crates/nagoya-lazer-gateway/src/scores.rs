@@ -20,12 +20,14 @@
 //!   originally stored score (osu-web's `scoreToken->score_id`
 //!   idempotency).
 //!
-//! Pending score tokens live in a bounded in-memory store
-//! ([`ScoreTokenStore`]) — a documented single-instance limitation;
-//! replay upload (SignalR `/spectator`) is not implemented in v0.2.0.
+//! Pending score tokens live behind the `nagoya_core::ScoreTokenRepository`
+//! port (v0.4.1): the in-memory adapter for deterministic development and
+//! testing, the PostgreSQL adapter for persistent tokens that survive
+//! process restarts (a client retry after a restart can still submit).
+//! Replay upload (SignalR `/spectator`) is not implemented in v0.4.1.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Path, State};
@@ -33,13 +35,13 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use nagoya_auth::SessionToken;
+use nagoya_core::ports::{NewScoreToken, ScoreTokenRepository, TokenConsumeResult};
 use nagoya_core::{ScoreService, SubmitError};
 use nagoya_domain::{
     BeatmapId, Grade, HitCounts, JudgementStatistics, LazerJudgementStats, ModConfiguration,
-    Ruleset, Score, ScoreId, Timestamp, UserId,
+    Ruleset, Score, Timestamp, UserId,
 };
 use nagoya_scoring::ScoreSubmission;
-use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tracing::debug;
@@ -50,130 +52,10 @@ use crate::oauth::LazerGatewayState;
 pub struct ScoreServices {
     pub scores: Arc<ScoreService>,
     pub beatmaps: Arc<dyn nagoya_beatmaps::BeatmapProvider>,
-    pub tokens: ScoreTokenStore,
-}
-
-/// A pending solo score token (the idempotency key for submission).
-#[derive(Debug, Clone)]
-pub struct PendingToken {
-    /// The user the token was issued to.
-    pub user_id: UserId,
-    /// The beatmap the token was issued for.
-    pub beatmap_id: BeatmapId,
-    /// The ruleset of the play.
-    pub ruleset: Ruleset,
-    /// When the token was created.
-    pub created_at: Timestamp,
-    /// Set once the score was submitted; repeated PUTs return the
-    /// originally stored score.
-    pub score_id: Option<ScoreId>,
-}
-
-#[derive(Debug)]
-struct TokenInner {
-    tokens: HashMap<u64, PendingToken>,
-    order: std::collections::VecDeque<u64>,
-}
-
-/// A bounded, expiring in-memory store of pending score tokens.
-///
-/// Single-instance limitation (documented): tokens do not survive a
-/// restart and are not shared between instances.
-#[derive(Debug)]
-pub struct ScoreTokenStore {
-    inner: Mutex<TokenInner>,
-    ttl: Duration,
-    capacity: usize,
-}
-
-impl Default for ScoreTokenStore {
-    fn default() -> Self {
-        Self::new(Duration::from_secs(3600), 4096)
-    }
-}
-
-impl ScoreTokenStore {
-    /// Create a store with the given token TTL and capacity bound.
-    pub fn new(ttl: Duration, capacity: usize) -> Self {
-        Self {
-            inner: Mutex::new(TokenInner {
-                tokens: HashMap::new(),
-                order: std::collections::VecDeque::new(),
-            }),
-            ttl,
-            capacity: capacity.max(1),
-        }
-    }
-
-    fn prune_expired(inner: &mut TokenInner, ttl: Duration) {
-        let now = Timestamp::now();
-        let expiry = ttl.as_secs() as i64;
-        inner
-            .tokens
-            .retain(|_, token| now.unix() - token.created_at.unix() < expiry);
-        inner.order.retain(|id| inner.tokens.contains_key(id));
-    }
-
-    /// Create a token for a user/beatmap/ruleset; evicts the oldest
-    /// entry when at capacity.
-    pub fn create(&self, user_id: UserId, beatmap_id: BeatmapId, ruleset: Ruleset) -> u64 {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        Self::prune_expired(&mut inner, self.ttl);
-        while inner.tokens.len() >= self.capacity {
-            if let Some(oldest) = inner.order.pop_front() {
-                inner.tokens.remove(&oldest);
-            } else {
-                break;
-            }
-        }
-        // The client deserializes the token id into a signed 64-bit
-        // long (ppy/osu @ 88a1332 APIScoreToken.ID); a random u64 above
-        // Int64::MAX overflows its Newtonsoft reader (actual-client
-        // evidence 2026-12-20: "Can not convert from BigInteger to
-        // System.Int64" — the token request returned 200 but the client
-        // discarded the response and skipped submission). osu-web issues
-        // ids within the signed range; do the same.
-        let id: u64 = rand::thread_rng().gen_range(1..=i64::MAX as u64);
-        inner.tokens.insert(
-            id,
-            PendingToken {
-                user_id,
-                beatmap_id,
-                ruleset,
-                created_at: Timestamp::now(),
-                score_id: None,
-            },
-        );
-        inner.order.push_back(id);
-        id
-    }
-
-    /// Look up a live token.
-    pub fn get(&self, id: u64) -> Option<PendingToken> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        Self::prune_expired(&mut inner, self.ttl);
-        inner.tokens.get(&id).cloned()
-    }
-
-    /// Mark a token as consumed by a stored score (idempotency).
-    pub fn mark_submitted(&self, id: u64, score_id: ScoreId) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(token) = inner.tokens.get_mut(&id) {
-            token.score_id = Some(score_id);
-        }
-    }
-
-    /// Number of live tokens (diagnostics/tests).
-    pub fn len(&self) -> usize {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        Self::prune_expired(&mut inner, self.ttl);
-        inner.tokens.len()
-    }
-
-    /// True when no tokens are stored.
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
+    /// Pending score token storage (in-memory or PostgreSQL adapter).
+    pub tokens: Arc<dyn ScoreTokenRepository>,
+    /// Token lifetime; expired tokens answer 404 like unknown ones.
+    pub token_ttl: Duration,
 }
 
 /// Body of the token creation request (any honored content type;
@@ -337,7 +219,25 @@ pub async fn create_token_endpoint(
         );
     }
 
-    let token_id = services.tokens.create(user_id, beatmap_id, ruleset);
+    let now = Timestamp::now();
+    let token = match services
+        .tokens
+        .create_token(&NewScoreToken {
+            user_id,
+            beatmap_id,
+            ruleset,
+            created_at: now,
+            expires_at: Timestamp::from_unix(now.unix() + services.token_ttl.as_secs() as i64),
+        })
+        .await
+    {
+        Ok(token) => token,
+        Err(err) => {
+            debug!(%err, "score token creation failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let token_id = token.id;
     (
         StatusCode::OK,
         Json(json!({
@@ -371,16 +271,24 @@ pub async fn submit_score_endpoint(
         return error_response(StatusCode::NOT_FOUND, "beatmap not found");
     };
 
-    // Token validation: exists, belongs to this user and beatmap
+    // Token validation: exists and belongs to this user and beatmap
     // (osu-web locks the token row constrained by beatmap + user).
-    let Some(token) = services.tokens.get(token_id) else {
-        return error_response(StatusCode::NOT_FOUND, "score token not found");
+    let token = match services.tokens.find_token(token_id).await {
+        Ok(Some(token)) => token,
+        Ok(None) => return error_response(StatusCode::NOT_FOUND, "score token not found"),
+        Err(err) => {
+            debug!(%err, "score token lookup failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
     };
     if token.user_id != user_id || token.beatmap_id != beatmap_id {
         return error_response(StatusCode::NOT_FOUND, "score token not found");
     }
 
-    // Idempotent replay: return the originally stored score.
+    // Idempotent replay: a consumed token returns the originally
+    // stored score (osu-web's `scoreToken->score_id` idempotency).
+    // This stays available after expiry — the score is already
+    // recorded; no new submission is possible either way.
     if let Some(score_id) = token.score_id {
         return match services.scores.find_score(score_id).await {
             Ok(Some(score)) => (StatusCode::OK, Json(score_response(&score))).into_response(),
@@ -390,6 +298,12 @@ pub async fn submit_score_endpoint(
                 StatusCode::INTERNAL_SERVER_ERROR.into_response()
             }
         };
+    }
+
+    // New submission: the token must be pending and unexpired.
+    // Expired tokens answer 404 like unknown ones.
+    if !token.is_live(Timestamp::now()) {
+        return error_response(StatusCode::NOT_FOUND, "score token not found");
     }
 
     // Field validation (osu-web `Score::assertCompleted` subset).
@@ -480,7 +394,33 @@ pub async fn submit_score_endpoint(
 
     match services.scores.submit(user_id, submission).await {
         Ok(outcome) => {
-            services.tokens.mark_submitted(token_id, outcome.score.id);
+            // Atomically consume the token. A concurrent retry may have
+            // won the race; both paths recorded the same score (the
+            // (user, submission key) unique index is the final guard),
+            // so return the stored score either way.
+            match services
+                .tokens
+                .consume_token(token_id, outcome.score.id)
+                .await
+            {
+                Ok(TokenConsumeResult::Consumed) => {}
+                Ok(TokenConsumeResult::AlreadyConsumed { score_id }) => {
+                    if score_id != outcome.score.id {
+                        debug!(
+                            token = token_id,
+                            consumed_by = score_id.0,
+                            score = outcome.score.id.0,
+                            "token consumed by a different score"
+                        );
+                    }
+                }
+                Ok(TokenConsumeResult::NotPending) => {
+                    debug!(token = token_id, "token not pending after submission");
+                }
+                Err(err) => {
+                    debug!(%err, "token consumption failed after submission");
+                }
+            }
             (StatusCode::OK, Json(score_response(&outcome.score))).into_response()
         }
         Err(SubmitError::Rejected(err)) => {
@@ -664,29 +604,6 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn token_store_is_bounded_and_expiring() {
-        let store = ScoreTokenStore::new(Duration::from_secs(3600), 2);
-        let user = UserId::new_trusted(3);
-        let beatmap = BeatmapId::new_trusted(75);
-        let a = store.create(user, beatmap, Ruleset::Osu);
-        let b = store.create(user, beatmap, Ruleset::Osu);
-        let c = store.create(user, beatmap, Ruleset::Osu);
-        assert_eq!(store.len(), 2, "capacity bound evicts the oldest");
-        assert!(store.get(a).is_none());
-        assert!(store.get(b).is_some());
-        assert!(store.get(c).is_some());
-
-        // Idempotency marker.
-        store.mark_submitted(b, ScoreId(42));
-        assert_eq!(store.get(b).unwrap().score_id, Some(ScoreId(42)));
-
-        // Expiry.
-        let expiring = ScoreTokenStore::new(Duration::ZERO, 10);
-        let id = expiring.create(user, beatmap, Ruleset::Osu);
-        assert!(expiring.get(id).is_none(), "zero TTL expires immediately");
-    }
 
     #[test]
     fn statistics_mapping_covers_all_rulesets() {

@@ -35,7 +35,7 @@ use nagoya_beatmaps::{RateLimitedProvider, RetryingProvider};
 use nagoya_core::{AccountService, AuthRateLimit, PresenceService, SessionService};
 use nagoya_domain::CredentialKind;
 use nagoya_lazer_gateway::{
-    router as lazer_router, ClientRegistry, LazerGatewayState, ScoreServices, ScoreTokenStore,
+    router as lazer_router, ClientRegistry, LazerGatewayState, ScoreServices,
 };
 use nagoya_performance::PerformanceCalculator;
 use nagoya_social::{ChannelKind, MessageRouter, SocialConfig, SocialService};
@@ -303,6 +303,13 @@ impl Storage {
     }
 
     fn score_repository(&self) -> Arc<dyn nagoya_core::ScoreRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
+    fn score_token_repository(&self) -> Arc<dyn nagoya_core::ScoreTokenRepository> {
         match self {
             Self::Memory(s) => s.clone(),
             Self::Postgres(s) => s.clone(),
@@ -967,7 +974,13 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             .with_score_services(ScoreServices {
                 scores: score_service,
                 beatmaps: beatmap_provider.clone(),
-                tokens: ScoreTokenStore::default(),
+                tokens: storage.score_token_repository(),
+                token_ttl: Duration::from_secs(
+                    std::env::var("NAGOYA_SCORE_TOKEN_TTL_SECS")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(3600),
+                ),
             })
             .with_beatmaps(beatmap_provider)
             .with_social(social);
