@@ -7,11 +7,17 @@ architecture, UX principles, input handling, audio/timing, rendering,
 ruleset extension, framework evaluation, skin compatibility, deterministic
 gameplay, verification, and an implementation roadmap.
 
-> **Status:** research only. No production client implementation exists
-> yet. Claims are labeled as observed, derived, established, proposed, or
-> unresolved as described below. Current implementation priority is skin
-> format compatibility and gameplay precision/verification before extensive
-> menu or interface development.
+> **Status:** research only, alongside the client foundation crates
+> (`feat/client-foundation`: `nagoya-client-skin`, `nagoya-client-render`,
+> `nagoya-client-gameplay`, … — see ADR-0015). Claims are labeled as
+> observed, derived, established, proposed, or unresolved as described
+> below. Current implementation priority is skin format compatibility
+> and gameplay precision/verification before extensive menu or interface
+> development. The 2026-12-20 stable skinning research cycle
+> (branch `research/stable-skinning`) extended the skin documents listed
+> below; stable actual-client skin observation remains BLOCKED on the
+> development host (ADR-0012) with reproducible macOS lab procedures
+> defined in `skin-behavioral-tests.md` §4.
 
 ## Documents
 
@@ -26,8 +32,15 @@ gameplay, verification, and an implementation roadmap.
 | [framework-evaluation.md](framework-evaluation.md) | Framework evaluation | Rendering, audio, input, UI framework comparison with licensing, maintenance, performance, portability analysis |
 | [implementation-roadmap.md](implementation-roadmap.md) | Client architecture proposal | Two presentation styles (old-skool + modern), shared gameplay infrastructure, SDK integration, independent theme/skin packages, skin/gameplay/verification-first phased roadmap |
 | [stable-behavioral-study.md](stable-behavioral-study.md) | osu!stable behavioral study | Black-box/public-documentation study of stable input, timing, audio, navigation, state transitions and interop; measurable benchmark tables; original nagoya! engineering requirements (REQ-IN/TI/AU/UX/ST/INT); reproducible lab measurement plan (M1–M6) |
-| [skinning.md](skinning.md) | Skin format specification | Legacy package and skin.ini semantics, asset lookup, SD/HD, animation, audio, colors/scaling, fallback, rulesets, import/cache/validation, and original fixture recipes |
-| [skin-compatibility.md](skin-compatibility.md) | Skin conformance | Feature/evidence matrix, unresolved stable questions, profiles, independent expected traces, acceptance thresholds, and actual-client comparison method |
+| [skinning.md](skinning.md) | Skin format specification | Legacy package and skin.ini semantics, asset lookup, SD/HD, animation, audio, colors/scaling, fallback, rulesets, import/cache/validation, original fixture recipes, and §15 reference-confirmed semantics (2026-12-20 cycle) |
+| [skin-compatibility.md](skin-compatibility.md) | Skin conformance | Feature/evidence matrix (SK-F01…SK-F94), unresolved stable questions, profiles, independent expected traces, acceptance thresholds, and actual-client comparison method |
+| [skin-resource-catalog.md](skin-resource-catalog.md) | Skin resource catalog (2026-12-20) | Authoritative element catalog: all four rulesets (47/32/18/33 elements), Interface (161), Sounds (107), 104 skin.ini keys with wiki/reference/nagoya default comparison, fallback contracts (F-1…F-32), UNKNOWN/CONFLICTING register |
+| [skin-behavioral-tests.md](skin-behavioral-tests.md) | Skin test procedures (2026-12-20) | Reproducible headless conformance procedures (BT-C00…C17) and differential actual-client procedures (BT-D01…D15) with the `tools/client-lab/scripts/skin-lab.py` synthetic fixture toolkit |
+| [skin-implementation-gap-analysis.md](skin-implementation-gap-analysis.md) | Skin implementation audit (2026-12-20) | Discrepancies between the current `nagoya-client-skin`/`render`/`beatmap`/`audio` code and research findings (GAP-P01…P16, GAP-R01…R20, GAP-V01…V04, GAP-A01…A02, GAP-S01) with evidence, proposed changes, regression tests, priorities |
+| [skin-screen-coverage.md](skin-screen-coverage.md) | Full-client screen coverage (2026-12-20) | Per-screen legacy customization surface: startup, main menu, song select, gameplay ×4, pause/fail, ranking/results, replay, multiplayer, settings/skin selection, global overlays — every element filename with evidence class and verification procedure |
+| [skin-screen-compatibility-matrix.md](skin-screen-compatibility-matrix.md) | Screen support matrix (2026-12-20) | 53-row supported/partial/unsupported/unverified matrix vs the current implementation, with stable verification status and an 11-step macOS lab roadmap |
+| [ux-behavior.md](ux-behavior.md) | UX behavior research (2026-12-20) | Observable interaction characteristics: screen lifecycle, input responsiveness, transitions, scrolling, hover feedback, keyboard navigation, loading/error states, audio feedback, replay controls, skin switching; measurement procedures M7–M14 |
+| [motion-system.md](motion-system.md) | Motion system proposal (2026-12-20) | Original configurable motion system [PROPOSED]: independently designed curves, durations, state machines, frame-rate independence, accessibility settings, old-skool/modern profiles sharing one motion core and the shared skin loader/resolver/gameplay/audio stack |
 | [gameplay-engine.md](gameplay-engine.md) | Gameplay engineering | Timestamp/clock domains, hit detection, judgement profiles, deterministic scheduling, object lifecycle, hitsounds, replay, mods, session consistency, quantitative targets, and G00–G21 tests |
 | [gameplay-verification.md](gameplay-verification.md) | Gameplay + skin verification | ADR-0006 evidence model, measurable V-metric thresholds, reproducible synthetic/actual-client procedures, stable boundary bracket, uncertainty controls, and milestone exit criteria |
 
