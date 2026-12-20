@@ -5,6 +5,7 @@ members = [
     "crates/nagoya-bancho-gateway",
     "crates/nagoya-bancho-protocol",
     "crates/nagoya-beatmaps",
+    "crates/nagoya-client",
     "crates/nagoya-client-audio",
     "crates/nagoya-client-beatmap",
     "crates/nagoya-client-gameplay",

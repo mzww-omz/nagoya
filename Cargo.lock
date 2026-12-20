@@ -1550,6 +1550,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nagoya-client"
+version = "0.4.2"
+dependencies = [
+ "nagoya-client-audio",
+ "nagoya-client-beatmap",
+ "nagoya-client-gameplay",
+ "nagoya-client-input",
+ "nagoya-client-platform",
+ "nagoya-client-render",
+ "nagoya-client-replay",
+ "nagoya-client-resources",
+ "nagoya-client-skin",
+ "nagoya-domain",
+ "thiserror",
+]
+
+[[package]]
 name = "nagoya-client-audio"
 version = "0.4.2"
 dependencies = [
