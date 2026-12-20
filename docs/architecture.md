@@ -36,6 +36,35 @@ Crates are created incrementally as they acquire real responsibilities.
 Planned but not yet created (no empty placeholders): `nagoya-multiplayer`,
 `nagoya-spectator`, `nagoya-economy`.
 
+### Client crates (foundation milestone, ADR-0015)
+
+The nagoya! client shares this workspace under the same incremental,
+no-placeholder rule. Its blueprint is `docs/research/client/`; the
+foundation milestone establishes the independently testable engine
+before any UI work:
+
+```text
+nagoya-client (binary)          wiring, CLI, application lifecycle
+nagoya-client-render            renderer abstraction + headless recorder
+nagoya-client-replay            native event replay codec
+nagoya-client-gameplay          deterministic simulation (no UI/render/audio)
+nagoya-client-skin             legacy skin package/config/resolver
+nagoya-client-beatmap           .osu/.osz parsing
+nagoya-client-audio             clock correlation + hitsound scheduling
+nagoya-client-input             timestamped input events + bounded queue
+nagoya-client-resources         content hash, bounded LRU, bounded ZIP
+nagoya-client-platform          monotonic clocks + clock maps (std only)
+```
+
+Client dependency rules mirror the server's: gameplay depends only on
+platform/input/beatmap/domain (never render/audio/skin/UI/network);
+skin resolves immutable content-hashed packages and never mutates
+judgement state; replay codecs consume canonical gameplay events;
+render/audio consume gameplay and skin outputs; the binary owns all
+wiring. All gameplay-relevant time is integer nanoseconds, rates are
+integer ppm, positions fixed-point 1/256 px, and canonical hashes are
+SHA-256 over a deterministic little-endian encoding. See ADR-0015.
+
 ## Dependency rules (enforced by review)
 
 - `nagoya-domain` depends only on `std` — transport-independent.
@@ -126,3 +155,4 @@ lazer consumes the same event stream merged with history
 | [0012](adr/0012-macos-stable-laboratory.md) | macOS Stable laboratory runtime and observability tooling (v0.4.2) |
 | [0013](adr/0013-legacy-cipher-provider.md) | Isolated legacy Rijndael-256 cipher provider (v0.4.3) |
 | [0014](adr/0014-spectator-replay-transport.md) | Lazer spectator replay upload transport and operations hardening (v0.4.3) |
+| [0015](adr/0015-client-workspace.md) | nagoya! client workspace and crate boundaries (foundation milestone) |
