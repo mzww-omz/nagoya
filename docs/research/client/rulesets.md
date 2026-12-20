@@ -613,16 +613,18 @@ score submission flow is fully implemented and actual-client verified.
 
 **[ESTABLISHED]** From AGENTS.md and project policy:
 
-1. **No proprietary code extraction**: ILSpy or similar tools may be
-   used for narrowly scoped, authorized interoperability inspection
-   (e.g. verifying a packet format), but **not** for extracting UI
-   implementations, assets, or source code for reproduction.
+1. **Permitted research**: under AGENTS.md section 3, lawful and authorized
+   reverse engineering, including ILSpy inspection, behavioral observation,
+   technical investigation, and interoperability research, is expressly
+   permitted. Record independently phrased observations, measurements,
+   provenance, and original design proposals. Proprietary UI implementations,
+   game code, and assets must not be extracted for reproduction.
 2. **No integrity check bypass**: client integrity checks, anti-cheat
    mechanisms, and server-side validation must not be bypassed.
-3. **Format support is not code copying**: implementing a parser for
-   the documented `.osu` or `.osr` format is interoperability, not
-   copyright infringement. The format specifications are publicly
-   documented (osu! wiki).
+3. **Independent format support**: use public specifications (such as the
+   osu! wiki), permitted observations, and independently derived fixtures
+   for `.osu` and `.osr` interoperability. Respect applicable licensing and
+   legal constraints; do not copy proprietary implementation material.
 4. **Evidence citation**: all protocol behavior must cite
    repo/commit/file/symbol per `docs/references.md`.
 5. **Original implementation**: Nagoya code is written independently;
