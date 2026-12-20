@@ -7,6 +7,7 @@ members = [
     "crates/nagoya-beatmaps",
     "crates/nagoya-core",
     "crates/nagoya-domain",
+    "crates/nagoya-legacy-crypto",
     "crates/nagoya-storage",
     "crates/nagoya-lazer-gateway",
     "crates/nagoya-performance",

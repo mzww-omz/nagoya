@@ -1503,6 +1503,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nagoya-legacy-crypto"
+version = "0.4.2"
+dependencies = [
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "nagoya-performance"
 version = "0.4.2"
 dependencies = [
