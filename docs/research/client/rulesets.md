@@ -416,7 +416,7 @@ impl Beatmap {
 
 ### Observed formats
 
-**[OBSERVED-PUB][OBSERVED-REF]** Stable and lazer use a versioned legacy
+**[OBSERVED-PUB] [OBSERVED-REF]** Stable and lazer use a versioned legacy
 `.osr` container; lazer does not have a separate generic JSON replay-frame
 file format in the pinned reference. Public format documentation:
 ppy/osu-wiki @ `f7a76278011d3de649cf1ccf6b2b0b02a0512669`,
