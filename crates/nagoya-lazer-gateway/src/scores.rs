@@ -125,7 +125,14 @@ impl ScoreTokenStore {
                 break;
             }
         }
-        let id: u64 = rand::thread_rng().gen();
+        // The client deserializes the token id into a signed 64-bit
+        // long (ppy/osu @ 88a1332 APIScoreToken.ID); a random u64 above
+        // Int64::MAX overflows its Newtonsoft reader (actual-client
+        // evidence 2026-12-20: "Can not convert from BigInteger to
+        // System.Int64" — the token request returned 200 but the client
+        // discarded the response and skipped submission). osu-web issues
+        // ids within the signed range; do the same.
+        let id: u64 = rand::thread_rng().gen_range(1..=i64::MAX as u64);
         inner.tokens.insert(
             id,
             PendingToken {

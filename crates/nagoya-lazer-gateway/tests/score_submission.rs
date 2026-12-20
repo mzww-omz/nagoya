@@ -479,6 +479,9 @@ async fn token_creation_accepts_actual_client_multipart_body() {
     assert_eq!(response.status, 200, "body: {:?}", response.json());
     let token = response.json();
     assert!(token["id"].is_number());
+    // The client reads the id into a signed 64-bit long
+    // (APIScoreToken.ID); ids above Int64::MAX overflow its reader.
+    assert!(token["id"].as_u64().unwrap() <= i64::MAX as u64);
     assert_eq!(token["beatmap_id"].as_u64(), Some(BEATMAP_ID));
 
     // The issued token must be usable for submission (full flow).
