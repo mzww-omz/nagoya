@@ -507,11 +507,16 @@ maximum allowed hit error **centred on the hit object's time**, i.e.
 | 100 | `140 − 8 × OD` |
 | 50 | `200 − 10 × OD` |
 
-Stable rounding (same wiki section): a hit counts as inside a window if
-`hit error < round(hit window)` in osu!/osu!taiko, so effective windows
-can be **up to 0.5 ms shorter on both sides** than the formula (in
-osu!mania the comparison is `<=`, up to 0.5 ms longer). Example given by
-the wiki: taiko Great at OD5 is effectively ±34.5 ms instead of ±35 ms.
+**Stable rounding is [UNRESOLVED] because the public pages conflict at
+the same wiki snapshot.** `Beatmap/Overall_difficulty` says a hit counts
+as inside a window if `hit error < round(hit window)` in osu!/osu!taiko,
+making effective windows up to **0.5 ms shorter on both sides** (mania
+uses `<=`, up to 0.5 ms longer). `Gameplay/Judgement/osu!` instead says
+the hit error is rounded and maximum windows are truncated, making
+windows up to **1.5 ms shorter on both sides**. Both pages were present
+at ppy/osu-wiki commit `f7a76278011d3de649cf1ccf6b2b0b02a0512669`.
+No stable effective-window value is asserted here until an actual-client
+boundary test resolves the contradiction.
 
 **[OBSERVED-REF]** osu!lazer implements the same ranges with explicit
 rounding (ppy/osu @ `88a1332`):
@@ -530,32 +535,33 @@ actual hittable range is double this)";
 spec".
 
 Because both segments of each lazer range have the same slope, the
-ranges equal the stable formulas exactly (`80−6·OD`, `140−8·OD`,
-`200−10·OD`); the `Floor(...) − 0.5` then reproduces stable's effective
-rounded-down windows:
+ranges equal the public nominal formulas exactly (`80−6·OD`,
+`140−8·OD`, `200−10·OD`). The following values are **lazer-reference
+values only**, computed from `Floor(...) − 0.5`; they are not asserted as
+stable's effective values while the public rounding descriptions
+conflict:
 
-| OD | 300 nominal ± | 300 effective ± (stable & lazer) | 100 effective ± | 50 effective ± |
+| OD | 300 nominal ± | 300 lazer ± | 100 lazer ± | 50 lazer ± |
 |---|---|---|---|---|
 | 0 | 80 ms | 79.5 ms | 139.5 ms | 199.5 ms |
 | 5 | 50 ms | 49.5 ms | 99.5 ms | 149.5 ms |
 | 8 | 32 ms | 31.5 ms | 75.5 ms | 119.5 ms |
 | 10 | 20 ms | 19.5 ms | 59.5 ms | 99.5 ms |
 
-(OD8 100: `140−64 = 76` → effective 75.5; OD8 50: `200−80 = 120` →
-effective 119.5. Lazer miss window is a fixed 400 ms; the wiki defines a
-miss as failing to hit the object at all.)
+(Lazer miss window is a fixed 400 ms; the wiki defines a miss as failing
+to hit the object at all.)
 
 Rate-changing mods scale windows (wiki, same section): Double Time
 (50% speed increase) makes hit windows 33% shorter; Half Time (25%
 speed decrease) makes them 33% larger. Easy halves OD; Hard Rock
 multiplies OD by 1.4 (max 10).
 
-At OD10 the effective 300 window is ±19.5 ms. To judge accurately
-within a ±19.5 ms window, input timestamps need **at least 1 ms
-precision**, ideally **sub-millisecond**. Stable's integer-ms rounding
-(`round(hit window)`) additionally quantizes judgement boundaries to
-whole milliseconds — a precision floor nagoya! can exceed (see
-`stable-behavioral-study.md`).
+At OD10 the nominal 300 window is ±20 ms and the lazer-reference value
+is ±19.5 ms. To judge accurately within that scale of window, input
+timestamps need **at least 1 ms precision**, ideally **sub-millisecond**.
+The exact stable boundary quantization remains an actual-client measurement
+item (see `gameplay-verification.md`); nagoya!'s native mode should not
+inherit an unverified rounding bias.
 
 ### Timestamp precision by source
 

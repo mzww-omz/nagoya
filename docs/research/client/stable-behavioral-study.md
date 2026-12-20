@@ -170,17 +170,20 @@ honestly in nagoya! (section 5.5, REQ-ST-04).
 
 ### 3.5 Judgement quantization
 
-**[OBSERVED-PUB]** wiki `Beatmap/Overall_difficulty`: stable considers a
-hit inside a window if `hit error < round(hit window)` (osu!/taiko) —
-judgement boundaries are quantized to whole milliseconds and effective
-windows shrink by up to 0.5 ms per side. **[OBSERVED-REF]** lazer
-reproduces this with `Floor(x) − 0.5` (see `input.md` §8 for the full
-corrected table).
+**[OBSERVED-PUB]** The public wiki is internally inconsistent at commit
+`f7a76278011d3de649cf1ccf6b2b0b02a0512669`. `Beatmap/Overall_difficulty`
+describes `hit error < round(hit window)` and windows up to 0.5 ms
+shorter per side; `Gameplay/Judgement/osu!` describes rounded hit error
+plus truncated maximum windows and says up to 1.5 ms shorter per side.
+Stable's exact boundary rule is therefore **[UNRESOLVED]**.
+**[OBSERVED-REF]** lazer independently specifies `Floor(x) − 0.5` in
+`OsuHitWindows.SetDifficulty`; that is a lazer fact, not proof of the
+stable rule.
 
-**Engineering significance:** stable's effective timing precision floor
-is ~1 ms with a systematic −0.5 ms bias. nagoya! can exceed this with
-unquantized float windows while remaining stable-compatible when
-required (REQ-TI-01).
+**Engineering significance:** nagoya! must not inherit an unverified
+rounding bias. Its native mode can use unquantized float windows; a
+stable-compatibility profile is enabled only after boundary measurements
+resolve the conflict (REQ-TI-01 and `gameplay-verification.md`).
 
 ### 3.6 Laboratory input-injection constraints (environmental)
 
@@ -218,7 +221,8 @@ window (removed under ScoreV2).
 **[OBSERVED-REF]** lazer osu! ruleset cross-check (ppy/osu @ `88a1332`
 `OsuHitWindows.cs`): ranges `(80,50,20)`, `(140,100,60)`, `(200,150,100)`
 with `Floor(...) − 0.5`; fixed `MISS_WINDOW = 400`; `WindowFor` returns
-± ms. Computed effective values (stable rounding and lazer agree):
+± ms. Computed **lazer-reference** values (not asserted as stable values
+while the public stable rounding descriptions conflict):
 
 | OD | 300 ± | 100 ± | 50 ± |
 |---|---|---|---|
@@ -227,10 +231,10 @@ with `Floor(...) − 0.5`; fixed `MISS_WINDOW = 400`; `WindowFor` returns
 | 8 | 31.5 ms | 75.5 ms | 119.5 ms |
 | 10 | 19.5 ms | 59.5 ms | 99.5 ms |
 
-**[DERIVED]** At OD10 + Double Time, the effective 300 window is
-≈ 19.5 / 1.5 = **13 ms** — the tightest common competitive case, and the
-reason sub-millisecond input timestamps are required (REQ-IN-01,
-REQ-TI-02).
+**[DERIVED]** At OD10 + Double Time, the lazer-reference 300 window is
+≈ 19.5 / 1.5 = **13 ms**; the nominal formula gives ≈ 20 / 1.5 =
+**13.33 ms** before stable's unresolved rounding. Either scale requires
+sub-millisecond input timestamps (REQ-IN-01, REQ-TI-02).
 
 ### 4.2 Frame limiter and frame-time behavior
 
@@ -473,9 +477,9 @@ label.
 
 | Metric | osu!stable value | nagoya! target [PROPOSED] |
 |---|---|---|
-| 300 window formula (osu!) | `80 − 6×OD` nominal ±; effective −0.5 ms/side from `round()` [OBSERVED-PUB] | Stable-compatible mode: identical effective windows; Native mode: unquantized float windows, documented difference (REQ-TI-01) |
-| Tightest common window (OD10+DT, 300) | ≈13 ms effective [DERIVED] | Judgement timestamp precision ≤1 ms, target ≤0.1 ms (REQ-TI-02) |
-| Judgement boundary quantization | Whole-ms `round()`; systematic −0.5 ms bias [OBSERVED-PUB] | No integer quantization in native mode; deterministic rounding rule documented for compat mode |
+| 300 window formula (osu!) | `80 − 6×OD` nominal ± [OBSERVED-PUB]; stable effective rounding [UNRESOLVED] | Stable-compatible mode only after boundary evidence; Native mode: unquantized float windows (REQ-TI-01) |
+| Tightest common window (OD10+DT, 300) | ≈13 ms lazer-reference / ≈13.33 ms nominal [DERIVED] | Judgement timestamp precision ≤1 ms, target ≤0.1 ms (REQ-TI-02) |
+| Judgement boundary quantization | Wiki pages conflict: 0.5 vs 1.5 ms shorter per side [OBSERVED-PUB] | No inherited bias in native mode; compat rule fixed by boundary tests |
 | Miss window (lazer cross-check) | Fixed 400 ms [OBSERVED-REF] | Ruleset-declared miss windows; osu! compat = 400 ms |
 | Rate-mod scaling | DT ÷1.5, HT ×1.33 windows [OBSERVED-PUB] | Identical scaling in compat mode; exact rational arithmetic |
 | Frame limiter default | `Optimal` = 8× refresh cap 960 FPS [OBSERVED-PUB] | Adaptive default targeting ≤2 ms frame time with VRR awareness (REQ-TI-03) |
@@ -556,10 +560,12 @@ unit/integration tests (T), or lab actual-client suites (L).
 
 **Timing and audio**
 
-- **REQ-TI-01** — Two judgement modes: *stable-compat* (exact effective
-  windows incl. −0.5 ms rounding) and *native* (unquantized float
-  windows). Metric: compat-mode windows match section 4.1 table
-  exactly. Verify: T (golden window tables per OD 0–10, all rulesets).
+- **REQ-TI-01** — Two judgement modes: *stable-compat* (boundary rule
+  established by actual-client measurements) and *native* (unquantized
+  float windows). Metric: compat-mode windows match the measured
+  boundary cases exactly; native mode has no inherited rounding bias.
+  Verify: T (golden window tables per OD 0–10, all rulesets) and the
+  boundary procedure in `gameplay-verification.md`.
 - **REQ-TI-02** — Input timestamp precision ≤1 ms guaranteed, ≤0.1 ms
   target, in a single monotonic clock domain shared with the audio
   clock. Verify: T (clock correlation tests), M1.
@@ -663,24 +669,33 @@ client restrictions.
   (wiki stable formulas + ppy/osu `OsuHitWindows.cs`); see commit
   `ad30a03`. The correction method — public wiki plus pinned reference
   cross-check — is the pattern for all future numeric claims.
+- A later cross-check found that `Beatmap/Overall_difficulty` and
+  `Gameplay/Judgement/osu!` disagree about stable rounding (0.5 versus
+  1.5 ms shorter per side) at the same wiki commit. This document and
+  `input.md` now mark stable's effective boundaries **[UNRESOLVED]**;
+  only the nominal formulas and lazer-reference values are asserted.
 
 ### Open questions
 
-1. **Stable audio-clock drift behavior** — undocumented publicly;
+1. **Stable judgement-boundary rounding** — the two public descriptions
+   conflict. Measure hits immediately around integer and fractional
+   boundaries using the procedure in `gameplay-verification.md` before
+   implementing a stable-compat rounding profile.
+2. **Stable audio-clock drift behavior** — undocumented publicly;
    M3 required before any compat claim about drift handling.
-2. **Frame-polled input at high frame rates** — does stable's effective
+3. **Frame-polled input at high frame rates** — does stable's effective
    input sampling actually reach sub-2 ms at `Optimal` on high-refresh
    displays, or is gameplay update rate decoupled from render rate?
    M2 answers this.
-3. **Poll cadence variance** — is the observed ~320 ms Bancho cadence
+4. **Poll cadence variance** — is the observed ~320 ms Bancho cadence
    fixed, load-dependent, or endpoint-dependent? M5.
-4. **Local offset precision steps** — the wiki notes `Alt` changes
+5. **Local offset precision steps** — the wiki notes `Alt` changes
    precision for `+`/`−` but not the step sizes; needs observation
    (trivial lab addition to M4).
-5. **Replay-mode speed keys are cuttingedge-only** — should nagoya!
+6. **Replay-mode speed keys are cuttingedge-only** — should nagoya!
    gate any equivalent feature behind a release stream, or make it
    universally available? [PROPOSED: universally available.]
-6. **Compat vs native judgement modes** — serving both stable-compat
+7. **Compat vs native judgement modes** — serving both stable-compat
    and higher-precision native windows raises leaderboard-fairness
    questions; proposal: per-ruleset/per-server ruleset config with
    explicit score flagging, mirroring Nagoya's ranking-category
