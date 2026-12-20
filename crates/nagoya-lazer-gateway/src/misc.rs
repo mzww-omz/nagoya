@@ -136,6 +136,55 @@ pub async fn chat_ack(State(state): State<Arc<LazerGatewayState>>, headers: Head
     (StatusCode::OK, axum::Json(json!({ "silences": [] }))).into_response()
 }
 
+/// `GET /api/v2/news` — the news listing.
+///
+/// Contract (ppy/osu @ `88a1332`):
+/// - `GetNewsRequest.cs`: `Target => "news"`, optional `year` query
+///   parameter and cursor pagination (`cursor[...]` pairs).
+/// - `GetNewsResponse.cs`: `news_posts` (list of `APINewsPost`),
+///   `news_sidebar` (`APINewsSidebar`: `current_year`, `news_posts`,
+///   `years`) and an optional `cursor`.
+///
+/// Observed 2026-12-20: opening the News overlay issued this request
+/// and the 404 surfaced in the client as "An unobserved error has
+/// occurred" (docs/verification/actual-client-report.md). Nagoya has
+/// no news publishing system, so the honest response is an empty
+/// listing — no posts, no years, no cursor. The pinned client renders
+/// that without error (NewsSidebar returns early on empty post lists,
+/// ArticleListing hides "show more" when the cursor is null).
+/// Like osu-web, the endpoint is public (no authentication required);
+/// the `year` parameter is accepted and ignored (there are no posts
+/// in any year).
+pub async fn news() -> Response {
+    #[derive(Serialize)]
+    struct Sidebar {
+        current_year: i64,
+        news_posts: [(); 0],
+        years: [i64; 0],
+    }
+
+    #[derive(Serialize)]
+    struct NewsResponse {
+        news_posts: [(); 0],
+        news_sidebar: Sidebar,
+        cursor: Option<serde_json::Value>,
+    }
+
+    (
+        StatusCode::OK,
+        axum::Json(NewsResponse {
+            news_posts: [],
+            news_sidebar: Sidebar {
+                current_year: nagoya_domain::Timestamp::now().year(),
+                news_posts: [],
+                years: [],
+            },
+            cursor: None,
+        }),
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,5 +202,21 @@ mod tests {
         // ends_at must parse as a DateTimeOffset for Newtonsoft.Json.
         let ends_at = parsed["ends_at"].as_str().expect("ends_at string");
         assert!(ends_at.contains('T') && ends_at.contains("+00:00"));
+    }
+
+    #[tokio::test]
+    async fn news_matches_client_contract() {
+        let response = news().await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 4096).await.expect("body");
+        let parsed: serde_json::Value = serde_json::from_slice(&bytes).expect("valid json");
+        // ppy/osu GetNewsResponse JSON names.
+        assert_eq!(parsed["news_posts"].as_array().map(Vec::len), Some(0));
+        let sidebar = &parsed["news_sidebar"];
+        assert!(sidebar["current_year"].as_i64().unwrap() >= 2026);
+        assert_eq!(sidebar["news_posts"].as_array().map(Vec::len), Some(0));
+        assert_eq!(sidebar["years"].as_array().map(Vec::len), Some(0));
+        // A null cursor tells the client no more pages exist.
+        assert!(parsed["cursor"].is_null());
     }
 }

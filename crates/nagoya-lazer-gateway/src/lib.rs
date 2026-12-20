@@ -70,6 +70,11 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/seasonal-backgrounds",
             get(misc::seasonal_backgrounds),
         )
+        // Requested by the actual lazer client when the News overlay
+        // opens (observed 2026-12-20; 404 surfaced as an unobserved
+        // error). Honest empty listing — Nagoya has no news system.
+        // Contract per ppy/osu @ 88a1332 GetNewsRequest/GetNewsResponse.
+        .route("/api/v2/news", get(misc::news))
         // Requested by the actual lazer client after login (observed
         // 2026-12-19): the notifications bundle advertising the
         // realtime socket URL, and the chat/presence heartbeat.

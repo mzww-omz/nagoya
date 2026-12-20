@@ -29,6 +29,25 @@ impl Timestamp {
     pub fn add_seconds(self, seconds: i64) -> Self {
         Self(self.0.saturating_add(seconds))
     }
+
+    /// The civil (UTC) year of this timestamp.
+    ///
+    /// std-only civil-from-days conversion (Howard Hinnant's
+    /// algorithm, the inverse of the `days_from_civil` used by
+    /// [`Timestamp::parse_rfc3339`]); only the year is recovered.
+    pub fn year(self) -> i64 {
+        let z = self.0.div_euclid(86_400) + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+        let mut y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        if mp >= 10 {
+            y += 1;
+        }
+        y
+    }
 }
 
 impl Timestamp {
@@ -134,6 +153,26 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn year_recovers_the_civil_year() {
+        assert_eq!(Timestamp::from_unix(0).year(), 1970);
+        assert_eq!(Timestamp::from_unix(-1).year(), 1969);
+        // 2026-12-20T01:15:04Z (round-trips with parse_rfc3339).
+        assert_eq!(Timestamp::from_unix(1_797_729_304).year(), 2026);
+        // 2000-02-29 (leap day) and 1900-03-01 (non-leap century).
+        assert_eq!(Timestamp::from_unix(951_782_400).year(), 2000);
+        assert_eq!(Timestamp::from_unix(-2_203_977_600).year(), 1900);
+        // Round-trip: parsing then year() agrees with the input year.
+        for (text, year) in [
+            ("1970-01-01T00:00:00Z", 1970),
+            ("2026-12-01T00:00:00Z", 2026),
+            ("2000-02-29T12:00:00Z", 2000),
+            ("1969-12-31T23:59:59Z", 1969),
+        ] {
+            assert_eq!(Timestamp::parse_rfc3339(text).unwrap().year(), year);
+        }
+    }
 
     #[test]
     fn rfc3339_parses_zulu_and_offsets() {
