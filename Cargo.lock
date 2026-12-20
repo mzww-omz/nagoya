@@ -1589,6 +1589,19 @@ name = "nagoya-client-platform"
 version = "0.4.2"
 
 [[package]]
+name = "nagoya-client-render"
+version = "0.4.2"
+dependencies = [
+ "nagoya-client-beatmap",
+ "nagoya-client-gameplay",
+ "nagoya-client-input",
+ "nagoya-client-platform",
+ "nagoya-client-resources",
+ "nagoya-client-skin",
+ "nagoya-domain",
+]
+
+[[package]]
 name = "nagoya-client-resources"
 version = "0.4.2"
 dependencies = [
