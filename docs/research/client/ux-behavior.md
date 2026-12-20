@@ -269,12 +269,13 @@ motion), the evidence base is:
   missing/zero/negative → `1000/frameCount` (whole animation = 1 s). Mania
   judgements use an explicit `frameLength: 1000/20` (20 fps)
   (`ManiaLegacySkinTransformer.cs`, `getResult`).
-- **[CONFLICTING]** nagoya!'s resolver defaults to 60 fps for non-positive
-  `AnimationFramerate` (`crates/nagoya-client-skin/src/resolver.rs`
-  [INSPECTED]) — this differs from **both** the wiki `-1` semantics and the
-  lazer `1000/frameCount` fallback. Recorded as a profile difference per the
-  audit context honesty rules; resolution tracked in
-  [skin-compatibility.md](skin-compatibility.md).
+- **[INSPECTED]** Profile difference: nagoya!'s resolver defaults to 60 fps
+  for non-positive `AnimationFramerate`
+  (`crates/nagoya-client-skin/src/resolver.rs`) — this differs from **both**
+  the wiki `-1` semantics and the lazer `1000/frameCount` fallback (which
+  agree with each other: whole animation in one second). Stated explicitly
+  as a profile difference per the audit context honesty rules; resolution
+  tracked in [skin-compatibility.md](skin-compatibility.md).
 
 ---
 
