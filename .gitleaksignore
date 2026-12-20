@@ -1,0 +1,11 @@
+# Individually reviewed historical false positives (Gitleaks 8.24.3).
+# Synthetic skin fixture description, no credential.
+cb756c1b5757ef8f727454269568f0ba117b9166:docs/research/client/skinning.md:generic-api-key:652
+# Synthetic password redaction unit fixtures.
+72d8d15cfc68033fd06c51f36f70358bf122739c:tools/osu-stable-opener-macos/src/eventlog.rs:generic-api-key:241
+14c84be90b4161b68b578eb0fc2a4a2e089b07c9:tools/client-lab/macos/tests/test_lab.py:generic-api-key:21
+# Documented development MD5 test vector.
+ad88b25a0bf62ea7ba2d4d67b1245b4c32c8c17f:docs/development.md:generic-api-key:67
+# Local OAuth invalid-grant test form and Bancho login parser test vector.
+88d0390cc766e6f88a5575006bf22c8932e99aa2:crates/nagoya-lazer-gateway/tests/lazer_integration.rs:generic-api-key:302
+a780bc2504b64d31923efabad0f084afc0097e30:crates/nagoya-bancho-gateway/src/login.rs:generic-api-key:231
