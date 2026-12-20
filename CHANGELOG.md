@@ -4,6 +4,81 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [0.4.3] — unreleased (`feat/v0.4.3`) — "Gameplay Completion & Operational Hardening"
+
+### Added
+
+- **Rust-first, not Rust-only policy** (AGENTS.md §5, ADR-0005): non-Rust
+  libraries admitted only with a narrow documented interface, license
+  compatibility, version pinning, algorithm-specific security assessment,
+  reproducible build, integration tests, minimal runtime requirements and
+  optional deployment.
+- **Isolated legacy cipher provider** (`tools/legacy-crypto-provider/`,
+  `nagoya-legacy-crypto`, ADR-0013): pinned Bouncy Castle C# 2.6.2
+  NativeAOT helper doing only Rijndael-256-CBC + PKCS#7 decryption over
+  length-prefixed stdin/stdout, fixed 32-byte key/IV, ≤64 KiB bounded
+  input, 2 s timeout, kill/restart recovery, no network/DB access;
+  published Gladman/NIST vector self-test + independent CBC KAT, bounds,
+  concurrency and timeout-recovery tests. Optional deployment via
+  `NAGOYA_RIJNDAEL_PROVIDER` (unset keeps endpoint 404).
+- **Stable score submission** (`POST /web/osu-submit-modular-selector.php`):
+  bounded multipart parsing, reference form/decryption contract, actual
+  client observed without `token` header (accepted), 18-field payload
+  decoding, online StableMd5Hex auth + presence, beatmap identity,
+  shared `ScoreService` validation/server accuracy/pp, idempotent
+  online-checksum keys, transactional persistence, ranking/PB update,
+  `.osr` replay attach via `ReplayService`, bancho.py-compatible charts
+  and error responses. Integration-tested; captured actual Stable client
+  request accepted (HTTP 200, persisted row, replay blob). Live GUI
+  actual-client re-run was BLOCKED by the host display session locking
+  (see verification report).
+- **Lazer spectator replay upload transport** (ADR-0014): SignalR
+  `/signalr/spectator` negotiate + WebSocket, positional MessagePack
+  decoding for `BeginPlaySessionV2`/`SendFrameDataV2`/`EndPlaySessionV2`,
+  timestamp-extension support in `nagoya-signalr`, bounded frame
+  accumulation (4 sessions/connection, 1024 frames/bundle, 300k
+  frames/session, 1024 pauses), legacy `.osr` + `LegacyReplaySoloScoreInfo`
+  JSON + LZMA (`lzma-rs = 0.3.0`), token→score association, atomic
+  `ReplayService` attach, `UserScoreProcessed`, download retrieval,
+  `has_replay` truthfulness. Live spectating intentionally not implemented
+  (`StartWatchingUser` explicit error). Integration-tested end-to-end;
+  actual-client upload/playback NOT TESTED/BLOCKED on this host.
+- **Operational hardening**: portable stdlib-only soak script
+  `tools/client-lab/scripts/soak_test.py` (concurrent submissions,
+  duplicate-token race, replay storage growth/download, reconnect after
+  dropped WebSocket, token expiry, RSS/FD/DB connection sampling);
+  measured macOS M5 results in the verification report (128 submissions
+  in 0.139 s, 16-way duplicate race one score id, 12 replay uploads
+  682 B each, +8184 B store growth, token expiry 404, reconnect PASS,
+  SIGTERM graceful exit 0).
+- **macOS lab update**: `lab.py` enables the legacy provider and replay
+  store and classifies persisted stable submissions (DB + replay file).
+
+### Verification / quality gates (v0.4.3 branch)
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
+  --all-features -- -D warnings`, `cargo test --workspace --all-features`,
+  `cargo build --workspace --release` (run on the branch; see final
+  verification section/report for counts).
+- PostgreSQL integration tests via `NAGOYA_TEST_DATABASE_URL`; Python
+  macOS lab unit tests (42); legacy crypto KATs; new stable-submission
+  and spectator-replay integration tests; soak script measurements.
+
+### Known limits (honest)
+
+- Actual Stable full gameplay→submission GUI re-run: **BLOCKED** by the
+  host macOS display session locking (`loginwindow` shield) and
+  intermittent Wine startup crashes after the first gameplay run;
+  captured actual-client request acceptance verified separately.
+- Actual Lazer replay upload/retrieval/playback and two-actual-client
+  coexistence on the macOS host: **NOT TESTED/BLOCKED** (no lab-patched
+  lazer endpoint on the host; display locked). Prior v0.4.0/v0.4.1 actual
+  Lazer gameplay/submission evidence remains historical; v0.4.3 replay
+  transport is synthetic-integration/soak verified.
+- Live spectating remains out of scope; `lzma-rs` encoder is literal-only
+  (compatible LZMA with modest compression); long-duration multi-hour
+  soak and Ubuntu VPS execution remain follow-up runs (script is portable).
+
 ## [0.4.2] — 2026-12-20 — "macOS Stable Laboratory & Interoperability"
 
 ### Added

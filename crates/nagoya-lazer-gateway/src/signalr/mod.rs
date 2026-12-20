@@ -22,6 +22,8 @@
 //! (ADR-0001).
 
 mod metadata;
+mod osr;
+mod spectator;
 mod transport;
 
 pub use metadata::{MetadataRegistry, UserStatus};
@@ -45,6 +47,8 @@ use crate::oauth::LazerGatewayState;
 
 /// The hub paths this gateway serves.
 pub const METADATA_HUB_PATH: &str = "/metadata";
+/// The spectator hub path (replay upload subset, v0.4.3).
+pub const SPECTATOR_HUB_PATH: &str = "/spectator";
 
 /// Shared SignalR state for the lazer gateway.
 pub struct SignalrState {
@@ -78,6 +82,8 @@ pub fn router() -> Router<Arc<LazerGatewayState>> {
     Router::new()
         .route("/signalr/metadata/negotiate", post(negotiate_metadata))
         .route("/signalr/metadata", get(metadata_socket))
+        .route("/signalr/spectator/negotiate", post(negotiate_spectator))
+        .route("/signalr/spectator", get(spectator_socket))
         // Honest 404s for the unimplemented hubs: the actual client
         // negotiates all of them at startup and retries harmlessly.
         .route(
@@ -219,6 +225,92 @@ async fn metadata_socket(
             .await
             {
                 debug!(%err, "metadata hub connection ended");
+            }
+        })
+        .into_response()
+}
+
+/// `POST /signalr/spectator/negotiate` — issue a connection token for
+/// the spectator hub (replay upload subset, v0.4.3).
+async fn negotiate_spectator(
+    State(state): State<Arc<LazerGatewayState>>,
+    Query(query): Query<NegotiateQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(signalr) = state.signalr.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let user_id = match authenticate_request(&state, &headers, None).await {
+        Ok(user_id) => user_id,
+        Err(response) => return response,
+    };
+    let token = signalr
+        .negotiate
+        .issue(SPECTATOR_HUB_PATH, Some(user_id.get().to_string()));
+    let version = query.negotiate_version.unwrap_or(0);
+    debug!(%version, user_id = user_id.get(), "signalr negotiate (spectator)");
+    (
+        StatusCode::OK,
+        Json(json!({
+            "negotiateVersion": 1,
+            "connectionId": token.id,
+            "connectionToken": token.id,
+            "availableTransports": [
+                { "transport": "WebSockets", "transferFormats": ["Text", "Binary"] }
+            ],
+        })),
+    )
+        .into_response()
+}
+
+/// `GET /signalr/spectator?id=…` — the spectator WebSocket transport
+/// (replay upload methods only; live spectating is intentionally out of
+/// scope).
+async fn spectator_socket(
+    State(state): State<Arc<LazerGatewayState>>,
+    Query(query): Query<SocketQuery>,
+    headers: HeaderMap,
+    upgrade: axum::extract::ws::WebSocketUpgrade,
+) -> Response {
+    let Some(signalr) = state.signalr.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(token_id) = query.id else {
+        return (StatusCode::BAD_REQUEST, "missing connection id").into_response();
+    };
+    let Some(token) = signalr.negotiate.consume(&token_id, SPECTATOR_HUB_PATH) else {
+        return (StatusCode::NOT_FOUND, "unknown connection id").into_response();
+    };
+    let user_id = match authenticate_request(&state, &headers, query.access_token.as_deref()).await
+    {
+        Ok(user_id) => user_id,
+        Err(response) => return response,
+    };
+    if token.principal.as_deref() != Some(user_id.get().to_string().as_str()) {
+        warn!(
+            token_user = ?token.principal,
+            socket_user = user_id.get(),
+            "signalr socket user does not match the negotiate token"
+        );
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+
+    let gateway = state.clone();
+    let shutdown = signalr.shutdown.subscribe();
+    upgrade
+        .on_upgrade(move |socket| async move {
+            let hub = spectator::SpectatorHub::new(user_id, gateway);
+            let transport = transport::AxumTransport::new(socket);
+            if let Err(err) = nagoya_signalr::hub::run_connection(
+                transport,
+                hub,
+                token.id.clone(),
+                nagoya_signalr::HubConfig::default(),
+                shutdown,
+            )
+            .await
+            {
+                debug!(%err, "spectator hub connection ended");
             }
         })
         .into_response()

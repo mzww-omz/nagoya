@@ -15,6 +15,7 @@ nagoya-domain = { path = "../nagoya-domain" }
 nagoya-core = { path = "../nagoya-core" }
 nagoya-auth = { path = "../nagoya-auth" }
 nagoya-storage = { path = "../nagoya-storage", features = ["postgres"] }
+nagoya-legacy-crypto = { path = "../nagoya-legacy-crypto" }
 nagoya-bancho-protocol = { path = "../nagoya-bancho-protocol" }
 nagoya-bancho-gateway = { path = "../nagoya-bancho-gateway" }
 nagoya-lazer-gateway = { path = "../nagoya-lazer-gateway" }

@@ -10,11 +10,14 @@ mandatory Redis or external workers.
 nagoya-server          executable: wiring, CLI, lifecycle (owns all deps)
  ├── nagoya-bancho-gateway   osu!stable HTTP transport → core commands/events
  ├── nagoya-lazer-gateway    osu!lazer OAuth2 + API v2 + solo scores + SignalR hubs → core
- │    └── signalr module     hub endpoints (metadata hub, v0.4.0) → nagoya-signalr
+ │    └── signalr module     hub endpoints (metadata hub v0.4.0; spectator
+ │                           replay-upload subset + .osr/LZMA, v0.4.3) → nagoya-signalr
  ├── nagoya-signalr         SignalR MessagePack hub protocol driver (v0.4.0, ADR-0009)
  ├── nagoya-core             application services + storage ports
  │    ├── nagoya-domain      transport-independent domain model (std only)
  │    ├── nagoya-auth        Argon2id, session tokens, rate limiting
+ │    ├── nagoya-legacy-crypto  narrow client for the isolated legacy
+ │    │                      Rijndael-256 helper (v0.4.3, ADR-0013)
  │    ├── nagoya-beatmaps    beatmap metadata/file providers, cache, retry
  │    ├── nagoya-scoring     submission domain + validation, incl. lazer
  │    │                      judgement-weight accuracy recomputation (v0.4.1)
@@ -121,3 +124,5 @@ lazer consumes the same event stream merged with history
 | [0010](adr/0010-persistent-score-tokens.md) | Persistent score token lifecycle (v0.4.1) |
 | [0011](adr/0011-replay-storage.md) | Replay storage and availability honesty (v0.4.1) |
 | [0012](adr/0012-macos-stable-laboratory.md) | macOS Stable laboratory runtime and observability tooling (v0.4.2) |
+| [0013](adr/0013-legacy-cipher-provider.md) | Isolated legacy Rijndael-256 cipher provider (v0.4.3) |
+| [0014](adr/0014-spectator-replay-transport.md) | Lazer spectator replay upload transport and operations hardening (v0.4.3) |

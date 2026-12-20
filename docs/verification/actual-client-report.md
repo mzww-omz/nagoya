@@ -1,13 +1,164 @@
-# Actual-Client Verification Report — Nagoya v0.3.1 / v0.4.0 / v0.4.1 / v0.4.2
+# Actual-Client Verification Report — Nagoya v0.3.1 / v0.4.0 / v0.4.1 / v0.4.2 / v0.4.3
 
 Milestone: verify Nagoya against the **actual** osu!stable and osu!lazer
 clients (synthetic clients are not promoted to actual-client verification).
 
-Report dates: 2026-12-19 (v0.3.1), **2026-12-20 (v0.4.0, v0.4.1 and
-v0.4.2 — see the sections below)**. Nagoya commits: `9871f88` … `6003af4`
+Report dates: 2026-12-19 (v0.3.1), **2026-12-20 (v0.4.0, v0.4.1, v0.4.2
+and v0.4.3 branch — see the sections below)**. Nagoya commits: `9871f88` … `6003af4`
 (v0.3.1), `b351675` … `ad43383` (v0.4.0), `9eac507` … `32c81b5` (v0.4.1),
 `411538c` … v0.4.2 release (see "Server commits" per section and the
 compatibility-driven fix log).
+
+## v0.4.3 branch verification — Gameplay Completion & Operational Hardening (2026-12-20, UTC)
+
+Branch: `feat/v0.4.3` from `v0.4.2` (`03f878f`). Server commits on the
+branch: `78a5fc9` (policy), `ebb8cb3` (legacy provider), `bdc791d` /
+`7e06442` (stable submission + observed client header fix), `cf70b46`
+(spectator replay transport), `04521f1` (macOS lab provider/replay
+classification), `042a92d` (portable soak + provider recovery test),
+plus documentation commits. Host: MacBook Air Apple M5, macOS 27.2.1,
+16 GiB, Rosetta 2, existing macOS Stable laboratory (`tools/client-lab/
+work/macos`, Whisky 4.8.11 / Wine 11.19, PostgreSQL 55433, TLS proxy
+443). No system trust/DNS changes; no client binaries/assets/credentials
+committed.
+
+### Result summary (honest classification)
+
+| Area | Result | Evidence |
+|---|---|---|
+| Engineering policy (Rust-first, not Rust-only) | **PASS** (documented) | AGENTS.md §5, ADR-0005 amendment; non-Rust dependency checklist in ADR-0013 |
+| Legacy Rijndael-256 provider | **PASS** | `tools/legacy-crypto-provider` NativeAOT self-test (published Gladman vector); `nagoya-legacy-crypto` 8 tests (independent CBC KAT from Bouncy Castle Java 1.87, bad padding, bounds, concurrency, missing helper, timeout kill + recovery); helper has no network/DB access, bounded 64 KiB, 2 s timeout |
+| Stable submission endpoint | **PASS** (integration + captured actual-client request accepted) | `stable_score_submission.rs` 3 tests; captured actual-client POST (fixture `0dde4fc85efa`, 2026-12-20T09:25:36Z) accepted with HTTP 200 charts, PostgreSQL row 232 (`stable`, `server_computed`, total 450, accuracy 18.75, `competitive=true`, `stable_osr`, replay 2294 B); duplicate → `error: no`, no second row |
+| Stable actual client: live gameplay → fixed endpoint → DB | **BLOCKED** (host display session locked) | Actual client gameplay/import/metadata/results/login PASS in `20261220-092400-v043-gameplay-suite` (mouse counts 300:1 100:1 50:1, captured submission POST); pre-fix endpoint returned empty 200 (bug fixed in `7e06442`). Subsequent GUI attempts (`093027`, `093541`) hit known intermittent Wine `AccessViolation` startup crashes; host GUI probe then reported `frontmost_app=loginwindow` + `Display 1 Shield` (locked screen), so no further GUI input was possible. No bypass attempted. |
+| Lazer replay transport (SignalR spectator) | **PASS** (synthetic integration + portable soak) | `spectator_replay.rs`: negotiate → WebSocket → handshake → positional Begin/Send/End (including MessagePack-CSharp DateTimeOffset timestamp extension) → HTTP score PUT → `ReplayService` attach → authenticated download of valid `.osr`; token ownership rejection, oversized bundle error, honest live-spectating error; soak script upload/download + reconnect; `lzma-rs` blocks independently decoded with Python `lzma FORMAT_ALONE` |
+| Lazer actual client: gameplay → replay upload → retrieval/playback | **BLOCKED / NOT TESTED** | No lab-patched lazer build/endpoint on this macOS host (installed `osu!.app` is production-endpoint; host display locked); previous v0.4.0/v0.4.1 actual Lazer gameplay/submission evidence remains historical, v0.4.3 replay path not driven with actual binary |
+| Two-client interoperability (Stable + Lazer same instance) | **BLOCKED / NOT TESTED** (actual); integration PASS | Workspace cross-client integration suite (`social_cross_client.rs`, social/moderation tests) PASS; previous v0.4.2 actual Stable social and v0.4.1 actual Lazer chat evidence remains historical; current simultaneous actual-client run blocked by locked display / no lab-patched Lazer endpoint |
+| Restart recovery | Integration **PASS**; actual v0.4.3 **NOT TESTED** | `restart_recovery.rs` and storage suites pass; soak reconnect upload PASS; previous actual Stable (v0.4.2) and actual Lazer (v0.4.1) restart recovery remains historical; no new actual-client restart run due host blocker |
+| Social and moderation operations | Integration **PASS** (regression) | `cargo test --workspace --all-features`: 466 passed / 52 suites; PostgreSQL-gated: 76 passed / 9 suites (disposable `nagoya_test_v043`); Python macOS lab tests 42 passed |
+| Operational hardening | **PASS** (measured) | Two reproducible soak runs (below); provider failure/recovery test; SIGTERM graceful exit 0 |
+| Research branch inspection | **PASS** (reviewed, nothing merged) | Published `origin/research/client` (b189272; separately merged to `origin/main` in d4d8d33) inspected: `docs/research/client/stable-behavioral-study.md` contains no verified finding contradicting/needing adoption for this milestone. Requested `research/stable-protocol` branch was not present at `git ls-remote`. Nothing from research branches was merged. |
+
+### Stable score submission evidence detail
+
+1. **Actual client request captured**: experiment
+   `20261220-092400-v043-gameplay-suite` ran actual Stable
+   `b20261118.1`, imported synthetic `9101.osz`, played with real
+   CGEvent input, reached results, and POSTed
+   `/web/osu-submit-modular-selector.php` (fixture `0dde4fc85efa`,
+   4297 bytes; second POST `a55a50723d7c`, 3628 bytes). The request
+   multipart fields (`x=0`, `ft=0`, `score` base64, `fs`, `bmk`,
+   `c1`, `st`, `pass`, `osuver=20261118`, `s`, `i`, `iv=32-byte
+   base64`, `score` replay 1620/2294 bytes) were decrypted locally with
+   an independent Bouncy Castle Java 1.87 check to confirm the 18-field
+   payload exactly (score fields: beatmap MD5 `53f01e0d…`, username
+   `labstable`, checksum, counts 1/1/1/0/0/5, score 450, combo 2,
+   `False`, grade `D`, mods 0, `True`, mode 0, client time,
+   `20261118`). The actual client did **not** send the reference
+   `token` header; Nagoya now accepts its absence (bounded if present).
+2. **Bug found & fixed**: the first fixed run returned empty HTTP 200
+   because of the strict `token` header requirement; fixed in
+   `7e06442` and covered by the integration suite.
+3. **Captured-request acceptance through the real server**: with a
+   synthetic online Stable session for `labstable` (test credential from
+   git-ignored lab secrets) and the captured actual client body POSTed
+   to `127.0.0.1:8080`, Nagoya answered **200** with a 707-byte
+   bancho.py-compatible charts body (`beatmapId:91011|…|chartId:beatmap|
+   …|chartId:overall|…`). PostgreSQL `scores` row:
+   `id=232 user_id=3 beatmap_id=91011 submission_key=5e7d8510… client_kind=stable
+   total_score=450 accuracy_percent=18.75 accuracy_source=server_computed
+   competitive=t replay_format=stable_osr replay_key=232.osr`;
+   `lab/replays/232.osr` is 2294 bytes. A repeat POST returned
+   `error: no` with no duplicate row. The lab still contains the two
+   explicitly lab-seeded leaderboard rows (100000/123456) used for
+   separate leaderboard rendering evidence; the new online row is
+   separate from those seeds.
+4. **Limitation**: a fully live post-fix actual-client
+   gameplay→results→submission→client leaderboard refresh could not be
+   repeated because the host display session locked (GUI probe:
+   `loginwindow` + `Display 1 Shield`) and Wine startup crashes were
+   observed before that; classed **BLOCKED (environment)**, not FAIL.
+   The reproducible procedure is in `docs/manual-verification.md` for a
+   future unlocked session.
+
+### Lazer replay transport evidence detail
+
+- Integration test `crates/nagoya-lazer-gateway/tests/spectator_replay.rs`
+  covers both the full flow and another-user token rejection.
+- Stored `.osr` layout verified by unit tests and offline inspection of
+  `lab/replays/29.osr`: ruleset 0, version 30000019, beatmap MD5,
+  username, score hash, counts/score/combo/perfect/mods, empty health
+  graph, .NET UTC ticks, LZMA replay block (decoded to
+  `1000|64|192|1,…, -12345|0|0|0`), legacy online id `-1`, LZMA
+  `LegacyReplaySoloScoreInfo` JSON
+  (`online_id=29, mods=[], statistics={great:40}, maximum_statistics={great:40},
+  rank=X, user_id=5, total_score_without_mods=1000000, pauses=[]`).
+- **Actual-client gap**: the macOS host has no lab-patched lazer build
+  and the display is locked; actual-client replay upload/retrieval/play
+  is **NOT TESTED/BLOCKED**. No compatibility claim is promoted from
+  synthetic evidence.
+
+### Operational measurements (2026-12-20, UTC)
+
+Tooling: `tools/client-lab/scripts/soak_test.py` (stdlib only; portable
+to the Ubuntu VPS), release binary (`cargo build -p nagoya-server
+--release`), local PostgreSQL 55433 (`nagoya_lab`), local synthetic map
+`91011` (`53f01e0d…`), test account `lablazer`. Server started on
+loopback `18082` with `NAGOYA_SCORE_TOKEN_TTL_SECS=5`,
+`NAGOYA_MAINTENANCE_INTERVAL_SECS=1`, local replay dir.
+
+Long run (128 submissions, 16 workers, 16-way duplicate race, 12 replays
+× 60 frames, 30 s idle polling):
+
+| Metric | Measured |
+|---|---|
+| Concurrent submissions | 128/128 HTTP 200, 128 unique ids, 0 errors, 0.139 s wall |
+| Duplicate-token race | 16/16 HTTP 200, 1 unique score id, 0 errors |
+| Replay uploads | 12/12 PASS; each download 682 B, valid `.osr` header; replay dir 0 → 12 files / 8184 B (+ reconnect file → 13 / 8567 B) |
+| Reconnect after dropped WebSocket | PASS (fresh connection uploads same token, download 200, >32 B) |
+| Score-token expiry (TTL 5 s) | submit after expiry → HTTP 404 PASS; maintenance log `expired score tokens expired=1` |
+| Idle polling | 30 GET `/api/v2/me` over 30 s, 0 errors |
+| RSS (sampled) | 30,474,240 B start → 33,062,912 B after scores → 33,570,816 B after replays → 11,517,952 B end (allocator release; ~30–34 MB peak sampled) |
+| File descriptors | 15 → 21 → 21 → 21 |
+| DB connections (shared database) | 11 → 17 → 17 → 17 (includes the other lab server instance; pool cap is 8 per instance) |
+| Graceful shutdown | SIGTERM → exit code 0, log `nagoya server stopped`; no data loss of committed rows |
+| Provider failure/recovery | Rust test: timed-out helper killed, next request spawns fresh helper and decrypts KAT PASS; missing helper → unavailable |
+
+Short run (32 submissions, 8 workers, 8 replays × 30 frames, 5 s idle)
+also PASS with 0 errors (32 unique ids; duplicate race 8/8 one id;
+replay files 8 / 4295 B; token expiry 404; SIGTERM exit 0). Earlier
+v0.4.1 REST load baseline (230–245 req/s, RSS ~90 MB, 4-core Ubuntu lab)
+is retained in the v0.4.1 section; figures here describe this Apple M5
+host only. Limitations: short-duration measurements (not multi-hour
+soak), single host/loopback, shared DB, no VPS execution yet.
+
+### Quality gates (branch)
+
+- `cargo fmt --all -- --check` — PASS
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+  — PASS
+- `cargo test --workspace --all-features` — PASS, 466 tests across 52
+  suites
+- `NAGOYA_TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55433/nagoya_test_v043
+  cargo test -p nagoya-storage --all-features` — PASS, 76 tests across 9
+  suites (disposable DB)
+- `cargo build --workspace --release` — PASS
+- Python macOS lab unit tests — PASS, 42 tests
+- `tools/legacy-crypto-provider/bin/nagoya-legacy-crypto-provider
+  --self-test` — `self-test ok`
+
+### Honest limitations added by v0.4.3
+
+- Live actual Stable submission GUI re-run after fix blocked by locked
+  host display / intermittent Wine startup crashes.
+- Actual Lazer replay upload/retrieval/playback and simultaneous
+  two-actual-client verification not tested on this host.
+- Live spectating remains out of scope; `lzma-rs` encoder literal-only;
+  long-duration soak/VPS run is a follow-up using the portable script.
+- Research branch requested as `research/stable-protocol` was not
+  published at verification time; only `research/client` was present and
+  was reviewed without merging.
+
+---
 
 ## v0.4.2 macOS Stable laboratory verification (2026-12-20, UTC)
 

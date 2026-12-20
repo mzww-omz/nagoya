@@ -1816,10 +1816,20 @@ def classify_gameplay_suite(evidence: dict) -> dict:
             "detail": "output device present; audible verification requires manual listening",
         }
     submission = evidence.get("score_submission") or {}
-    if submission.get("observed_404"):
+    if submission.get("ok"):
+        criteria["score_submission"] = {
+            "status": "PASS",
+            "detail": submission.get("detail", "stable score submission persisted"),
+        }
+    elif submission.get("observed_404"):
         criteria["score_submission"] = {
             "status": "BLOCKED",
             "detail": "stable /web/osu-submit-modular-selector.php 404; Rijndael-256 blocker (ADR-0005) retained",
+        }
+    elif submission.get("observed_error"):
+        criteria["score_submission"] = {
+            "status": "FAIL",
+            "detail": submission.get("detail", "stable score submission failed"),
         }
     else:
         criteria["score_submission"] = {
@@ -2016,11 +2026,52 @@ def run_gameplay_suite(lab: "Lab", exp_dir: Path) -> dict:
         and str(r.get("path", "")).startswith("/web/osu-submit-modular-selector.php"),
         timeout=3.0,
     )
-    evidence["score_submission"] = {
+    submission_evidence = {
         "observed_404": bool(submit and int(submit.get("status", 0)) == 404),
         "status": submit.get("status") if submit else None,
         "detail": "stable score submission endpoint remains blocked (Rijndael-256)",
     }
+    try:
+        rows = lab.psql(
+            "SELECT id, total_score, accuracy_percent, competitive, replay_format, replay_key "
+            "FROM scores WHERE user_id=3 AND beatmap_id=91011 "
+            "AND submission_key NOT LIKE 'lab-seed%' AND client_kind='stable' "
+            "ORDER BY id DESC LIMIT 10"
+        )
+        parsed = []
+        for row in rows:
+            if len(row) < 6:
+                continue
+            score_id, total_score, accuracy, competitive, replay_format, replay_key = row[:6]
+            replay_exists = False
+            if replay_key:
+                replay_path = lab.lab_dir / "replays" / replay_key
+                replay_exists = replay_path.is_file() and replay_path.stat().st_size > 24
+            parsed.append({
+                "id": score_id, "total_score": total_score, "accuracy": accuracy,
+                "competitive": competitive, "replay_format": replay_format,
+                "replay_key": replay_key, "replay_exists": replay_exists,
+            })
+        submission_evidence["db_scores"] = parsed
+        if submit and int(submit.get("status", 0)) == 200 and parsed:
+            scored = parsed[0]
+            submission_evidence["ok"] = bool(
+                int(scored["total_score"]) > 0
+                and scored.get("replay_exists")
+            )
+            submission_evidence["detail"] = (
+                f"stable submission HTTP 200; persisted score id={scored['id']} "
+                f"total_score={scored['total_score']} accuracy={scored['accuracy']} "
+                f"replay={scored['replay_format']} exists={scored['replay_exists']}"
+            )
+        elif submit and int(submit.get("status", 0)) not in (0, 404):
+            submission_evidence["observed_error"] = True
+            submission_evidence["detail"] = (
+                f"stable submission HTTP {submit.get('status')} without a persisted score"
+            )
+    except Exception as exc:
+        submission_evidence["db_error"] = redact_text(str(exc))
+    evidence["score_submission"] = submission_evidence
     result = classify_gameplay_suite(evidence)
     sanitized = sanitize_record(evidence)
     write_json(exp_dir / "gameplay-result.json", result)
@@ -2475,6 +2526,8 @@ class Lab:
         self.ensure_gameplay_set(beatmaps)
         oauth = self.lab_dir / "oauth-clients.json"
         oauth.write_text(json.dumps({"clients": [{"client_id": "5", "confidential": False, "grants": ["password", "refresh_token"]}]}))
+        replays_dir = self.lab_dir / "replays"
+        replays_dir.mkdir(parents=True, exist_ok=True)
         env = os.environ.copy()
         env.update({
             "NAGOYA_BIND": f"127.0.0.1:{GO_HTTP_PORT}",
@@ -2484,7 +2537,13 @@ class Lab:
             "NAGOYA_BEATMAPS_DIR": str(beatmaps),
             "NAGOYA_NOTIFICATIONS_WS_URL": "wss://osu.localhost/api/v2/notifications/ws",
             "NAGOYA_LOG": "info",
+            "NAGOYA_REPLAY_DIR": str(replays_dir),
         })
+        # v0.4.3: isolated Bouncy Castle Rijndael-256 provider enables
+        # stable score submission in the laboratory when built.
+        provider = REPO_ROOT / "tools" / "legacy-crypto-provider" / "bin" / "nagoya-legacy-crypto-provider"
+        if provider.is_file():
+            env["NAGOYA_RIJNDAEL_PROVIDER"] = str(provider)
         log = self.logs / "nagoya.log"
         with open(log, "ab") as out:
             out.write(f"\n=== {utc_now()} starting Nagoya ===\n".encode())

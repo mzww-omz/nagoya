@@ -965,9 +965,52 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             None
         };
 
+    // Replay service (v0.4.1/v0.4.3): local filesystem blob store when
+    // NAGOYA_REPLAY_DIR is set; unset = replay storage disabled (404,
+    // has_replay stays false). Shared by the lazer download endpoint and
+    // stable score submission replay association.
+    let replay_service: Option<Arc<nagoya_core::ReplayService>> =
+        match std::env::var("NAGOYA_REPLAY_DIR") {
+            Ok(dir) => {
+                let blobs = nagoya_storage::FileReplayBlobStore::open(std::path::Path::new(&dir))
+                    .map_err(|e| anyhow::anyhow!("invalid NAGOYA_REPLAY_DIR: {e}"))?;
+                info!(%dir, "using the local filesystem replay store");
+                Some(Arc::new(nagoya_core::ReplayService::new(
+                    storage.score_repository(),
+                    Arc::new(blobs),
+                )))
+            }
+            Err(_) => None,
+        };
+
+    // Isolated legacy cipher provider (v0.4.3, ADR-0005): stable score
+    // submission is enabled only when the Bouncy Castle helper binary is
+    // configured and present; otherwise the endpoint answers honest 404.
+    let legacy_crypto: Option<Arc<nagoya_legacy_crypto::Rijndael256Provider>> = match std::env::var(
+        "NAGOYA_RIJNDAEL_PROVIDER",
+    ) {
+        Ok(path) => {
+            let program = std::path::PathBuf::from(&path);
+            if program.is_file() {
+                info!(%path, "legacy Rijndael-256 provider configured (stable score submission enabled)");
+                Some(Arc::new(nagoya_legacy_crypto::Rijndael256Provider::new(
+                    nagoya_legacy_crypto::ProviderConfig::new(program),
+                )))
+            } else {
+                warn!(%path, "NAGOYA_RIJNDAEL_PROVIDER is not a file; stable score submission disabled");
+                None
+            }
+        }
+        Err(_) => {
+            info!("NAGOYA_RIJNDAEL_PROVIDER unset: stable score submission disabled");
+            None
+        }
+    };
+
     // The Bancho gateway gets the same shared services as Lazer plus the
     // beatmap/ranking services needed by the actual-client stable web
-    // endpoints (osu-getbeatmapinfo, osu-osz2-getscores).
+    // endpoints (osu-getbeatmapinfo, osu-osz2-getscores, and since v0.4.3
+    // score submission).
     let mut bancho_state = BanchoGatewayState::new(
         accounts.clone(),
         sessions.clone(),
@@ -976,7 +1019,14 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     )
     .with_social(social.clone())
     .with_beatmaps(beatmap_provider.clone())
-    .with_ranking(ranking_service.clone());
+    .with_ranking(ranking_service.clone())
+    .with_scores(score_service.clone());
+    if let Some(replays) = &replay_service {
+        bancho_state = bancho_state.with_replays(replays.clone());
+    }
+    if let Some(crypto) = &legacy_crypto {
+        bancho_state = bancho_state.with_legacy_crypto(crypto.clone());
+    }
     if let Some(sets) = &beatmap_sets {
         bancho_state = bancho_state.with_beatmap_sets(sets.clone());
     }
@@ -1050,7 +1100,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         };
         let state = state
             .with_score_services(ScoreServices {
-                scores: score_service,
+                scores: score_service.clone(),
                 beatmaps: beatmap_provider.clone(),
                 tokens: storage.score_token_repository(),
                 token_ttl: Duration::from_secs(
@@ -1064,20 +1114,9 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             .with_social(social);
         let state = state.with_signalr(Arc::new(signalr_state));
         let state = state.with_ranking(ranking_service);
-        // Replay service (v0.4.1): local filesystem blob store when
-        // NAGOYA_REPLAY_DIR is set; unset = replay download disabled
-        // (404) and has_replay stays false.
-        let state = match std::env::var("NAGOYA_REPLAY_DIR") {
-            Ok(dir) => {
-                let blobs = nagoya_storage::FileReplayBlobStore::open(std::path::Path::new(&dir))
-                    .map_err(|e| anyhow::anyhow!("invalid NAGOYA_REPLAY_DIR: {e}"))?;
-                info!(%dir, "using the local filesystem replay store");
-                state.with_replays(Arc::new(nagoya_core::ReplayService::new(
-                    storage.score_repository(),
-                    Arc::new(blobs),
-                )))
-            }
-            Err(_) => state,
+        let state = match &replay_service {
+            Some(replays) => state.with_replays(replays.clone()),
+            None => state,
         };
         let state = match beatmap_sets {
             Some(sets) => state.with_beatmap_sets(sets),

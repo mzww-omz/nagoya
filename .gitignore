@@ -29,3 +29,9 @@ __pycache__/
 /tools/client-lab/work/
 /tools/client-lab/*.log
 /tools/client-lab/*.pid
+
+# Non-Rust helper build artifacts (v0.4.3)
+/tools/legacy-crypto-provider/bin/
+/tools/legacy-crypto-provider/obj/
+/tools/legacy-crypto-provider/*/bin/
+/tools/legacy-crypto-provider/*/obj/

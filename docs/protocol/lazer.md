@@ -105,14 +105,14 @@ Nagoya notes:
   `statistics_rulesets` (no ranking data yet), achievements, ranks,
   kudosu, profile customization.
 
-## 4. Realtime (SignalR) — metadata hub implemented (v0.4.0)
+## 4. Realtime (SignalR) — metadata hub (v0.4.0) + spectator upload subset (v0.4.3)
 
 ppy/osu-server-spectator @ `69129dd` `Startup.cs` maps four hubs with
 stateful reconnects enabled:
 
-| Hub path | Purpose | Status (v0.4.1) |
+| Hub path | Purpose | Status (v0.4.3) |
 |---|---|---|
-| `/spectator` | Spectator sessions, score processing, replay upload | Not implemented — honest 404 on negotiate |
+| `/spectator` | Spectator sessions, score processing, replay upload | **Replay-upload subset implemented** (`BeginPlaySessionV2`, `SendFrameDataV2`, `EndPlaySessionV2`); live spectating not implemented (`StartWatchingUser` returns explicit error) |
 | `/multiplayer` | Lazer multiplayer rooms (playlist-based) | Not implemented — honest 404 on negotiate |
 | `/metadata` | Beatmap metadata updates **and user presence** (`UserPresenceUpdated`/`FriendPresenceUpdated`) | **Implemented** (`nagoya-signalr` + gateway module; actual client connects) |
 | `/referee` | Tournament referee tooling | Not implemented — honest 404 on negotiate |
@@ -178,12 +178,19 @@ Nagoya implements both since v0.2.0 and **verified the full chain with
 the actual client in v0.4.0** (gameplay → token → submission → 200 →
 PostgreSQL → PB + leaderboard rendered in the client; see
 [verification/actual-client-report.md](../verification/actual-client-report.md)).
-Replay upload (spectator hub `IScoreProcessor` pipeline, ppy/osu-server-spectator
-`Hubs/ScoreUploader.cs`, `ScoreBuffer.cs`) is **not implemented**;
-v0.4.1 ships the transport-independent replay service + filesystem
-blob store + `GET /api/v2/scores/{id}/download` (ADR-0011), and
-`has_replay` is honestly false until an upload transport lands.
-Client-provided pp values are never trusted — pp is recomputed
+Replay upload (v0.4.3) is implemented on the SignalR `/spectator` hub:
+`BeginPlaySessionV2(scoreToken, SpectatorState)`,
+`SendFrameDataV2(scoreToken, FrameDataBundle)` and
+`EndPlaySessionV2(scoreToken, SpectatedUserState)` decode the positional
+MessagePack shapes (including the `DateTimeOffset` timestamp extension
+of `FrameHeader.ReceivedTime`), accumulate bounded frames, serialize
+legacy `.osr` with the lazer extension block and LZMA blocks, and attach
+the blob through `ReplayService` after resolving the consumed score
+token. `GET /api/v2/scores/{id}/download` serves the stored replay and
+`has_replay` reflects durable attachment (ADR-0011/ADR-0014, see
+[score-submission.md](score-submission.md)). Live spectating
+(`StartWatchingUser` frame broadcast) is intentionally not implemented
+in v0.4.3. Client-provided pp values are never trusted — pp is recomputed
 server-side (`nagoya-performance` with rosu-pp).
 
 **v0.4.1 additions** (`9eac507`, `0b9f1cd`): accuracy is recomputed

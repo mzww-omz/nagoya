@@ -283,12 +283,13 @@ async fn negotiate_requires_auth_and_issues_single_use_tokens() {
     .await;
     assert_eq!(response.status, 401);
 
-    // Unimplemented hubs answer honestly.
+    // Unimplemented hubs answer honestly (spectator is implemented for
+    // replay upload since v0.4.3; multiplayer/referee remain 404).
     let access = server.login("alice", "hunter2").await;
     let response = http_request(
         server.addr,
         "POST",
-        "/signalr/spectator/negotiate?negotiateVersion=1",
+        "/signalr/multiplayer/negotiate?negotiateVersion=1",
         &[("Authorization", &format!("Bearer {access}"))],
         &[],
     )

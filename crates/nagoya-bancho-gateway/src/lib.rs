@@ -20,6 +20,7 @@
 
 mod handler;
 mod login;
+mod stable_submit;
 mod stable_web;
 mod translate;
 mod web;
@@ -51,6 +52,10 @@ pub fn router(state: Arc<BanchoGatewayState>) -> Router {
         .route(
             "/web/osu-osz2-getscores.php",
             get(stable_web::osu_osz2_getscores),
+        )
+        .route(
+            "/web/osu-submit-modular-selector.php",
+            post(stable_submit::osu_submit_modular_selector),
         )
         // osu!stable avatar host (`a.localhost/{user_id}`). The path is
         // served only when the Host header is the lab/operator avatar
