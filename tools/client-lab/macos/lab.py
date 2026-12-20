@@ -3209,6 +3209,13 @@ def perform_login(lab: Lab, exp_dir: Path, username: str = "labstable", password
     if not has_login_form(ocr):
         evidence["detail"] = "login form not detected in client window (OCR)"
         return evidence
+    # The panel slides into its final position; wait for it to settle and
+    # re-OCR so field coordinates do not come from an in-transition frame.
+    time.sleep(1.0)
+    path, shot, ocr = screenshot("login-settled.png")
+    if not has_login_form(ocr):
+        evidence["detail"] = "login form disappeared after settling (OCR)"
+        return evidence
     username_line = find_ocr_line(ocr, "Username")
     password_line = find_ocr_line(ocr, "Password")
     signin_line = find_ocr_line(ocr, "Sign In")
@@ -3218,20 +3225,40 @@ def perform_login(lab: Lab, exp_dir: Path, username: str = "labstable", password
     password = password_override if password_override is not None else lab.secrets()[username]
     ux, uy = login_field_point(win, username_line)
     px, py = login_field_point(win, password_line)
-    # Username.
-    call_gui_probe(root, "input", "click", f"{ux:.0f}", f"{uy:.0f}")
-    time.sleep(0.2)
-    call_gui_probe(root, "input", "clear", "80")
-    call_gui_probe(root, "input", "type-stdin", stdin_text=username)
-    time.sleep(0.25)
+    # Username. Verify the visible field actually contains the account name
+    # and retry once with settled coordinates if a click missed the input.
+    for _ in range(2):
+        call_gui_probe(root, "input", "click", f"{ux:.0f}", f"{uy:.0f}")
+        time.sleep(0.35)
+        call_gui_probe(root, "input", "clear", "80")
+        time.sleep(0.15)
+        call_gui_probe(root, "input", "type-stdin", stdin_text=username)
+        time.sleep(0.4)
+        path, _, ocr_check = screenshot("login-username.png")
+        if username in (ocr_check.get("texts") or []):
+            ocr = ocr_check
+            break
+    else:
+        evidence["detail"] = "username field was not populated"
+        write_json(exp_dir / "logs" / "login.json", sanitize_record(evidence))
+        return evidence
+    username_line = find_ocr_line(ocr, "Username") or username_line
+    password_line = find_ocr_line(ocr, "Password") or password_line
+    signin_line = find_ocr_line(ocr, "Sign In") or signin_line
+    px, py = login_field_point(win, password_line)
     # Password.
     call_gui_probe(root, "input", "click", f"{px:.0f}", f"{py:.0f}")
-    time.sleep(0.2)
+    time.sleep(0.35)
     call_gui_probe(root, "input", "clear", "80")
+    time.sleep(0.15)
     call_gui_probe(root, "input", "type-stdin", stdin_text=password)
-    time.sleep(0.25)
+    time.sleep(0.45)
     path_filled, _, ocr_filled = screenshot("login-filled.png")
     evidence["form_filled"] = username in (ocr_filled.get("texts") or [])
+    if not evidence["form_filled"]:
+        evidence["detail"] = "login form fill was not visible in OCR"
+        write_json(exp_dir / "logs" / "login.json", sanitize_record(evidence))
+        return evidence
     bb = signin_line["bbox"]
     sx = X + W * (bb[0] + bb[2] / 2)
     sy = Y + H * (1.0 - (bb[1] + bb[3] / 2))
