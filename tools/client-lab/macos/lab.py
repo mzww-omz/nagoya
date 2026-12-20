@@ -3234,6 +3234,10 @@ def perform_login(lab: Lab, exp_dir: Path, username: str = "labstable", password
         time.sleep(0.15)
         call_gui_probe(root, "input", "type-stdin", stdin_text=username)
         time.sleep(0.4)
+        # Move the in-game cursor off the input field so skinned cursor
+        # textures cannot occlude the username during OCR verification.
+        call_gui_probe(root, "input", "move", f"{X + W * 0.85:.0f}", f"{Y + H * 0.8:.0f}")
+        time.sleep(0.45)
         path, _, ocr_check = screenshot("login-username.png")
         if username in (ocr_check.get("texts") or []):
             ocr = ocr_check
@@ -3252,6 +3256,8 @@ def perform_login(lab: Lab, exp_dir: Path, username: str = "labstable", password
     call_gui_probe(root, "input", "clear", "80")
     time.sleep(0.15)
     call_gui_probe(root, "input", "type-stdin", stdin_text=password)
+    time.sleep(0.45)
+    call_gui_probe(root, "input", "move", f"{X + W * 0.85:.0f}", f"{Y + H * 0.8:.0f}")
     time.sleep(0.45)
     path_filled, _, ocr_filled = screenshot("login-filled.png")
     evidence["form_filled"] = username in (ocr_filled.get("texts") or [])
