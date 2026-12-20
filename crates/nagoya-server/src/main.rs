@@ -981,6 +981,38 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     ));
     let signalr_shutdown = signalr_state.shutdown.clone();
 
+    // Periodic maintenance (v0.4.1): purge expired sessions and score
+    // tokens. A single bounded task; correctness never depends on it
+    // (expiry is enforced at read time) — it bounds storage growth.
+    // Aborted when the server stops.
+    let maintenance_interval = Duration::from_secs(
+        std::env::var("NAGOYA_MAINTENANCE_INTERVAL_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(300),
+    );
+    let maintenance_sessions = sessions.clone();
+    let maintenance_tokens = storage.score_token_repository();
+    let maintenance = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(maintenance_interval);
+        loop {
+            interval.tick().await;
+            match maintenance_sessions.purge_expired().await {
+                Ok(n) if n > 0 => info!(purged = n, "purged expired sessions"),
+                Ok(_) => {}
+                Err(err) => warn!(%err, "session purge failed"),
+            }
+            match maintenance_tokens
+                .expire_tokens(nagoya_domain::Timestamp::now())
+                .await
+            {
+                Ok(n) if n > 0 => info!(expired = n, "expired score tokens"),
+                Ok(_) => {}
+                Err(err) => warn!(%err, "token expiry failed"),
+            }
+        }
+    });
+
     let lazer_state = {
         let state = LazerGatewayState::new(accounts, sessions, presence, session_ttl);
         let state = match std::env::var("NAGOYA_OAUTH_CLIENTS_FILE") {
@@ -1059,6 +1091,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         let _ = signalr_shutdown.send(true);
     })
     .await?;
+    maintenance.abort();
     info!("nagoya server stopped");
     Ok(())
 }
