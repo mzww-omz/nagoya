@@ -9,6 +9,17 @@ Status: research specification, not an implementation or a claim of
 actual-client compatibility. No proprietary skin assets were copied or
 used. The default nagoya! skin must be independently created.
 
+Research cycle 2026-12-20 (branch `research/stable-skinning`): this
+document was extended with reference-confirmed semantics (§15), and the
+companion documents `skin-resource-catalog.md` (full element catalog),
+`skin-behavioral-tests.md` (reproducible procedures),
+`skin-implementation-gap-analysis.md` (implementation audit),
+`skin-screen-coverage.md`, `skin-screen-compatibility-matrix.md`,
+`ux-behavior.md` and `motion-system.md` were added. Stable actual-client
+observation remains BLOCKED on the development host (ADR-0012); all
+stable-specific claims below stay DOCUMENTED/UNKNOWN until the
+procedures in `skin-behavioral-tests.md` §4 run on the macOS lab host.
+
 ## 1. Evidence and scope
 
 Labels used below:
@@ -24,6 +35,12 @@ Labels used below:
 - **[PROPOSED]** — original nagoya! requirement or design.
 - **[UNRESOLVED]** — requires a focused actual-client comparison before
   a compatibility claim.
+
+Mission evidence-scheme mapping (used by the 2026-12-20 companion
+documents): OBSERVED-PUB ≡ **DOCUMENTED**, OBSERVED-REF ≡ **REFERENCE**,
+UNRESOLVED ≡ **UNKNOWN**/open; additional labels **OBSERVED**
+(actual-client), **INSPECTED** (authorized implementation inspection),
+**INFERRED**, **CONFLICTING**, **PROPOSED**.
 
 Two related but distinct targets are recognized:
 
@@ -687,3 +704,156 @@ implementation being tested.
 
 Feature-by-feature evidence status, unresolved stable questions, and
 conformance cases are maintained in `skin-compatibility.md`.
+
+---
+
+## 15. Reference-confirmed semantics (2026-12-20 research cycle)
+
+This section records what the 2026-12-20 research cycle **established**
+by inspecting the pinned ppy/osu @ `88a1332` legacy skin
+implementation (REFERENCE — lazer behavior, not automatically stable)
+and re-reading the pinned wiki (DOCUMENTED). Every claim below carries
+its `file:symbol` or wiki-page citation inline; the curated outputs are
+`skin-resource-catalog.md` (which includes a full reference section map
+in its §2.2) and `skin-implementation-gap-analysis.md`.
+Stable actual-client confirmation for every row below is still required
+(procedures BT-D01…BT-D15 in `skin-behavioral-tests.md` §4); rows are
+labeled with what is established and what remains UNKNOWN for stable.
+
+### 15.1 Lexical semantics confirmed by reference inspection
+
+| Construct | Reference behavior (REFERENCE) | Stable status |
+|---|---|---|
+| Line skipping | Whitespace-only lines and lines whose left-trimmed form starts with `//` are skipped (`LegacyDecoder.ShouldSkipLine`) | DOCUMENTED-consistent; stable UNKNOWN |
+| Inline comments | A line is cut at the first `//` occurring at index > 0 — inline comments **are** stripped for `skin.ini` (`LegacyDecoder.StripComments`) | UNKNOWN — nagoya strict profile does not strip (GAP-P01); procedure BT-D01 |
+| Section headers | `[Name]` switches section via enum parse; an **unknown section logs a warning and resets the current section to `[General]`** — following keys parse as General (`LegacyDecoder.ParseStreamInto`) | UNKNOWN — nagoya isolates unknown-section keys (GAP-P02); procedure BT-D02 |
+| Key/value split | First `:` only, both parts trimmed; a line without `:` yields an empty value (`LegacyDecoder.SplitKeyVal`) | Consistent with §2.2; stable UNKNOWN |
+| Error recovery | Each line parses inside try/catch; a failing line is logged with line number and parsing continues (`LegacyDecoder.ParseStreamInto`) | Consistent with §2.2 |
+| Booleans | `true`/`false` strings accepted, else any integer via `Convert.ToInt32` — `2` is true (ppy/osu#18579) (`LegacySkin.genericLookup`) | CONFLICTING with wiki «0/1 only» (GAP-P03); procedure BT-D03 |
+| Duplicate scalars | Dictionary last-wins (`SkinConfiguration.ConfigDictionary`) | Consistent with nagoya; stable UNKNOWN (OPEN-03) |
+| Duplicate combo colours | **Appended in file order; duplicates accumulate** (`LegacyDecoder.HandleColours` → `CustomComboColours.Add`) | CONFLICTING with nagoya slot model (GAP-P04); wiki ordinal notes internally inconsistent; procedure BT-D04 |
+| Combo colour selection | 0-based index modulo list length; ini `Combo1` == index 0 (`LegacySkin.GetComboColour`) | Wiki ordering text CONFLICTING; procedure BT-D04 |
+| Version value | Any decimal accepted (gates are numeric comparisons); `latest` → 2.7; unparseable value **silently ignored** → template default 1.0 (`LegacySkinDecoder.ParseLine`) | UNKNOWN (OPEN-01); nagoya reports a compat mode instead (GAP-P05) |
+| Absent `skin.ini` | Configuration defaults to `LATEST_VERSION` (2.7) with `IsLatestVersion` (`Skin` ctor) | DOCUMENTED-consistent (§2.3) |
+| Beatmap skin version | Beatmap-local skins **never report a version** (`LegacyBeatmapSkin.GetConfig`) | UNKNOWN for stable |
+| Filename cleaning | Doubled backslashes collapsed, quotes trimmed, separators standardized (`LegacyDecoder.CleanFilename`, stable-supported user error ppy/osu#21204) | UNKNOWN; nagoya stores paths verbatim (GAP-P14) |
+| Encoding | UTF-8 `StreamReader` with BOM detection (`LineBufferedReader`); legacy ANSI behavior UNCLEAR | UNKNOWN (OPEN-02) |
+| Mania parsing | Second decoder pass over the same stream; lines buffered until `Keys:` arrives; duplicate keycount: **first config wins**, duplicate section silently discarded (`LegacyManiaSkinDecoder`) | First-wins consistent with nagoya; stable UNKNOWN (OPEN-08) |
+| Mania invalid array entries | Unparseable entries read as **0** (ppy/osu#26464, commented as stable parity) | REFERENCE claim of stable parity; nagoya strict diagnoses (GAP-P13) |
+| `[CatchTheBeat]` section | **Every** line treated as a colour definition with alpha allowed, regardless of key name (`LegacySkinDecoder.ParseLine`) | Wiki documents 3 keys; stable UNKNOWN (GAP-P16) |
+| `[Colours]` alpha | 4-component values accepted; 4th component **silently ignored** (alpha forced 255) | Consistent with nagoya RGB-only policy (§7.1) |
+
+### 15.2 Version gates implemented in the reference
+
+The reference implements these gates as numeric comparisons against the
+resolved version (REFERENCE; wiki Versions table is DOCUMENTED but less
+specific). Nagoya currently parses the version but applies **no** gates
+(GAP-R04):
+
+| Gate | Behavior | Citation |
+|---|---|---|
+| `< 2.0` | `sliderpoint30`/`sliderpoint10` judgement textures looked up | `OsuLegacySkinTransformer.getSliderPointTexture` |
+| `> 1.0` | Hit-circle number fades in ¼ of the normal 240 ms (v2+ behavior) | `LegacyMainCirclePiece.updateStateTransforms` |
+| `<= 1` | Reverse arrow rotates+pulses; `> 1` only pulses | `LegacyReverseArrow.load` |
+| `> 1` | Ranking screen uses new-layout positions | `LegacySkin.GetDrawableComponent` |
+| `< 2.3` | catch old-style catcher (`fruit-ryuuta`) may be used | `CatchLegacySkinTransformer.GetDrawableComponent` |
+| `>= 2.1` | taiko input-drum half positions use newer layout constants | `LegacyInputDrum.load` |
+| `>= 2.4` | mania right-side column line drawn (unless last column) | `LegacyStageBackground.ColumnBackground.load` |
+| `< 2.5` / `>= 2.5` | mania `NoteBodyStyle` default `Stretch` vs `RepeatBottom`; `ExplosionScale`/`HoldNoteLightScale` forced to 1 below 2.5 | `LegacySkin.lookupForMania` |
+
+### 15.3 Configuration key breadth and default mismatches
+
+The complete key catalog (17 `[General]` + 18 `[Colours]` + 6 `[Fonts]`
++ 3 `[CatchTheBeat]` + 59 `[Mania]` keys, with types, defaults and
+semantics) is curated in `skin-resource-catalog.md` §7 from
+DOCUMENTED `Skinning/skin.ini` (+ Blank templates) and REFERENCE
+`SkinConfiguration`/`LegacyManiaSkinConfiguration`. Mismatches between
+the current nagoya defaults and the documented/reference defaults
+(audited in `skin-implementation-gap-analysis.md` §2):
+
+| Key | Nagoya current | Documented / reference | Class |
+|---|---|---|---|
+| `HitCircleOverlap` | default 0 | default **−2** | DOCUMENTED + REFERENCE agree — nagoya wrong (GAP-P06) |
+| `AnimationFramerate` ≤ 0/absent | 60 FPS frame duration | wiki: default −1 = all frames in one second; reference: `1000/frameCount` for config-rate animations | DOCUMENTED + REFERENCE vs nagoya (GAP-P07) |
+| `CustomComboBurstSounds` | bool | comma-split list of positive integers | DOCUMENTED type mismatch (GAP-P08) |
+| mania `ColumnWidth` default | 30 (logical) | 30 raw × 1.6 = 48 logical | REFERENCE transform missing (GAP-P12) |
+| combo colour default list | original nagoya colours | (255,192,0), (0,202,0), (18,124,255), (242,24,57) | DOCUMENTED + REFERENCE; nagoya original list is PROPOSED for the native default skin only (GAP-R08) |
+| missing `[General]` keys | — | `ComboBurstRandom`, `CursorTrailRotate`, `SpinnerFadePlayfield`, `SpinnerFrequencyModulate`, `SpinnerNoBlink` | DOCUMENTED (GAP-P09) |
+| missing `[Colours]` keys | — | `InputOverlayText`, `MenuGlow`, `SongSelectActiveText`, `SongSelectInactiveText`, `SpinnerBackground`, `StarBreakAdditive` | DOCUMENTED (GAP-P10) |
+| missing `[Mania]` keys | only `Keys`/`ColumnWidth`/`NoteImage{N}`/`KeyImage{N}` | ~55 further keys incl. hold parts `NoteImage#H/L/T`, `KeyImage#D`, stage/lighting images, positions, colours, arrays | DOCUMENTED + REFERENCE (GAP-P11) |
+
+### 15.4 Resolution semantics confirmed by reference inspection
+
+- **Texture candidates** (REFERENCE `LegacySkin.GetTexture`): an
+  existing `@2x` marker is stripped from the requested name; the
+  `@2x` candidate is tried first when high-resolution sprites are
+  allowed (`ScaleAdjust = 2`), then the plain name (`ScaleAdjust = 1`).
+  Name remaps exist (e.g. `Menu/fountain-star` → `star2`). Extension
+  probing (`.png`/`.jpg`) lives in the framework texture store
+  (EXTERNAL to the pinned tree). Beatmap-local skins disable
+  high-resolution lookup entirely (`LegacyBeatmapSkin.AllowHighResolutionSprites`
+  = false) — the documented «HD exception».
+- **Loader-store special cases** (REFERENCE `LegacyTextureLoaderStore`):
+  `button-left/middle/right` are spliced into one nine-slice source;
+  `taiko-bar-right`, `taikobigcircle`, `taikohitcircle`,
+  `taikohitcircleoverlay` are converted to grayscale at load time.
+- **Animation** (REFERENCE `LegacySkinExtensions.GetTextures` /
+  `GetAnimation` / `getFrameLength`): the first provider with frame 0
+  or the static texture is selected; frames enumerate from 0 and stop
+  at the first missing index; static fallback when no frames; default
+  frame length 1000/60 ms; with config rate > 0 → `1000/rate`; with
+  config rate missing/≤ 0 (config-rate animations only) →
+  `1000/frameCount` (one second total). Per-element timing classes are
+  listed in `skin-implementation-gap-analysis.md` GAP-R05 (judgements
+  60 fps; followpoint/sliderfollowcircle config-rate looping; `sliderb`
+  empty-separator frames with velocity-scaled delay; `sliderscorepoint`
+  static-only; mania judgements 20 fps; hold body 30 ms; column light
+  `LightFramePerSecond`; catcher config-rate looping).
+- **Samples** (REFERENCE `HitSampleInfo.LookupNames`,
+  `LegacySkin.GetSample`/`getFallbackSampleNames`): candidates
+  `Gameplay/{bank}-{name}{suffix}`, `Gameplay/{bank}-{name}`,
+  `Gameplay/{name}`, each also tried as its basename; custom-bank
+  suffix filtering by `EndsWith`; universal bare-name last resort;
+  extension order wav → mp3 → ogg (`Skin.RecycleSamples`); taiko
+  inserts a `taiko-` prefix into every candidate
+  (`LegacyTaikoSampleInfo`); mania suppresses layered samples on
+  mania-native maps; `LayeredHitSounds: 0` mutes layered samples
+  (`LegacySkinTransformer.GetSample`); looping is a property of the
+  consuming sound, not the lookup.
+- **Beatmap-local skins** (REFERENCE `LegacyBeatmapSkin`): configuration
+  is parsed from the `.osu` file itself; combo colours come from the
+  beatmap `[Colours]` with default-fallback disabled; combo selection
+  uses the offset-inclusive index (`ComboIndexWithOffsets`); custom
+  sample banks enabled; mania config lookups disabled; version
+  suppressed; gated by three independent options (skins / colours /
+  hitsounds) in `BeatmapSkinProvidingContainer`.
+- **Combo colours**: reference default list (255,192,0), (0,202,0),
+  (18,124,255), (242,24,57) (`SkinConfiguration.DEFAULT_COMBO_COLOURS`);
+  zero-alpha colours are rewritten to alpha 1 and some drawables apply
+  doubled alpha (`LegacyColourCompatibility`) — stable quirks noted in
+  the reference, stable verification UNKNOWN.
+- **Mania coordinate transforms** (REFERENCE `LegacyManiaSkinDecoder` /
+  `LegacyManiaSkinConfiguration` / `LegacySkin.lookupForMania`):
+  positions are based on a 480-pixel height and converted with
+  `STABLE_MAGIC_SCALE_FACTOR = 1.6`; `HitPosition` is clamped to
+  [240, 480] before the flip `(480 − v) × 1.6`; `LightPosition`
+  unclamped; `ColumnWidth` default 30 × 1.6 = 48; `ColumnLineWidth`
+  default 2 (not scaled); per-column lookups `NoteImage{col}`,
+  `NoteImage{col}H/T/L`, `KeyImage{col}`, `KeyImage{col}D`; shared
+  `LightingN`, `LightingL`, `StageLeft/Right/Bottom/Light/Hint`,
+  `Hit0…Hit300g`; missing keycount config → an empty default config is
+  synthesized on demand; column indices are absolute across stages.
+
+### 15.5 Profile divergence register
+
+Where the current nagoya implementation deliberately differs from the
+reference (each is a selectable-profile decision, never a silent
+blend — skin-compatibility.md §4), the full audited list with proposed
+changes and regression tests is `skin-implementation-gap-analysis.md`
+§2–§4 (GAP-P01…P16, GAP-R01…R19, GAP-V01…V04, GAP-A01…A02, GAP-S01).
+Headline divergences: inline-comment stripping, unknown-section reset,
+boolean integer acceptance, combo colour list model, version parsing,
+`AnimationFramerate` ≤ 0 semantics, mania array read-as-zero,
+`[CatchTheBeat]` permissive parsing, case-insensitive lookup policy,
+root-folder archive policy, and the original nagoya default combo
+colours.
