@@ -4,24 +4,32 @@
 osu!stable and osu!lazer — the server engine of the **oss!** project.
 Nagoya is an interoperability server, not a replacement for the game client.
 
-- Status: **v0.4.1 — gameplay integrity & reliability** (v0.4.2 macOS
-  Stable laboratory work in progress): the full lazer chain
-  (login → beatmap selection → gameplay → score submission → personal
-  best → leaderboard) is **verified with the actual osu!lazer client**,
-  with server-side judgement-weight accuracy recomputation,
-  PostgreSQL-backed score tokens that survive restarts, replay storage
-  infrastructure with an honest download endpoint, ranking
-  recalculation tooling, and persistent chat mark-as-read. Actual
+- Status: **v0.4.2 — macOS Stable laboratory & interoperability**
+  (2026-12-20): the full lazer chain (login → beatmap selection →
+  gameplay → score submission → personal best → leaderboard) remains
+  **verified with the actual osu!lazer client**, with server-side
+  judgement-weight accuracy recomputation, PostgreSQL-backed score
+  tokens surviving restarts, replay storage + honest download endpoint,
+  ranking recalculation and persistent chat mark-as-read. Actual
   **osu!stable is now actual-client verified on macOS** (Apple M5,
   Whisky 4.8.11 / Wine 11.19) for login success/failure, session,
-  polling/PING-PONG, channel auto-join, peer→client chat delivery and
-  server-restart recovery using the new isolated
+  polling/PING-PONG, stats/presence, channel discovery/auto-join/join/
+  part, friends list/add/remove, client-authored public/PM chat,
+  peer→client chat and status updates, explicit logout/re-login,
+  server-restart recovery, stable web endpoints (`bancho_connect.php`,
+  `osu-getfriends.php`, `osu-getbeatmapinfo.php`,
+  `osu-osz2-getscores.php`), synthetic beatmap import/metadata,
+  lab-seeded Stable leaderboard retrieval, gameplay rendering,
+  mouse + keyboard play and results screens using the isolated
   `tools/osu-stable-opener-macos/` and `tools/client-lab/macos/`
-  laboratory; remaining UI/audio/gameplay items and v0.4.2 release
-  status are tracked in the
+  laboratory. Known disclosed limits: audible audio is NOT TESTED
+  (manual listening), stable score submission is BLOCKED on
+  Rijndael-256/ADR-0005, and non-core observed web endpoints answer
+  honest 404s. Evidence and details:
   [actual-client verification report](docs/verification/actual-client-report.md),
   [macOS environment report](docs/verification/macos-stable-environment.md),
-  [roadmap](docs/roadmap.md) and ADR-0012.
+  [compatibility matrix](docs/compatibility.md), [roadmap](docs/roadmap.md)
+  and ADR-0012.
 - License: AGPL-3.0-only (see `LICENSE`)
 - Reference instance: nagoya.mzww.net
 

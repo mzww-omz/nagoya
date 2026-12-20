@@ -41,8 +41,12 @@
    weighted totals are recomputed from best-per-beatmap performances
    before the record.
 8. **Stable submission endpoint blocked on cryptography.** The stable
-   client encrypts submissions with Rijndael-256-CBC; no audited Rust
-   implementation exists and ADR-0005 prohibits hand-rolling. See
+   client encrypts submissions with Rijndael-256-CBC; no maintained,
+   audited Rust implementation exists (re-evaluated 2026-12-20:
+   `commonware-cryptography-aes` is an empty placeholder,
+   `oqs-native-aes` is encryption-only with no decryption/CBC, and the
+   pure-Rust alternatives are unaudited/unmaintained or variable-time)
+   and ADR-0005 prohibits hand-rolling. See
    `docs/protocol/score-submission.md`.
 
 ## Consequences

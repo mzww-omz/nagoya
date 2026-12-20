@@ -1,12 +1,13 @@
-# Actual-Client Verification Report — Nagoya v0.3.1 / v0.4.0 / v0.4.1
+# Actual-Client Verification Report — Nagoya v0.3.1 / v0.4.0 / v0.4.1 / v0.4.2
 
 Milestone: verify Nagoya against the **actual** osu!stable and osu!lazer
 clients (synthetic clients are not promoted to actual-client verification).
 
-Report dates: 2026-12-19 (v0.3.1), **2026-12-20 (v0.4.0 and v0.4.1 —
-see the sections below)**. Nagoya commits: `9871f88` … `6003af4` (v0.3.1),
-`b351675` … `ad43383` (v0.4.0), `9eac507` … `32c81b5` (v0.4.1; see
-"Server commits" per section and the compatibility-driven fix log).
+Report dates: 2026-12-19 (v0.3.1), **2026-12-20 (v0.4.0, v0.4.1 and
+v0.4.2 — see the sections below)**. Nagoya commits: `9871f88` … `6003af4`
+(v0.3.1), `b351675` … `ad43383` (v0.4.0), `9eac507` … `32c81b5` (v0.4.1),
+`411538c` … v0.4.2 release (see "Server commits" per section and the
+compatibility-driven fix log).
 
 ## v0.4.2 macOS Stable laboratory verification (2026-12-20, UTC)
 
@@ -14,6 +15,12 @@ Tooling: `tools/osu-stable-opener-macos/` and
 `tools/client-lab/macos/` (see their READMEs and ADR-0012). Client-
 runtime artifacts and credentials live under the git-ignored
 `tools/client-lab/work/macos/`; nothing proprietary is committed.
+Server commits since v0.4.1: `411538c` (stable filename resolution in
+the local beatmap provider), `b832fb6` (stable web endpoints + avatar
+host), `38b8b82` (category-specific PostgreSQL leaderboard ordering +
+personal-best rank), `ffe2a2c` (restore presence/chat routing for
+persisted sessions after restart), `0074ae2` (clippy), plus laboratory
+tooling `caca562`/`213734b`.
 
 ### Host environment (macOS)
 
@@ -24,7 +31,7 @@ runtime artifacts and credentials live under the git-ignored
 | Display / audio | Built-in 2560×1664 Liquid Retina, Metal 4; default output JBL Go 5 (Bluetooth) + built-in devices |
 | Wine runtime | Whisky 4.8.11 engine = Wine **11.19** (CrossOver sources + macOS patches), pinned SHA-256 `3eaf9e3679942b614ad7360ee99edbdb4fd4e053653d1adefa680b3d4307b852`; isolated WoW64 prefix with .NET 4.8 + native GDI+ |
 | Client | actual osu!stable `Stable40`, build `b20261118.1`; `osu!.exe` SHA-256 `512b7f90…`; binaries staged from an authorized local install, no assets |
-| Server | Nagoya `release` build from this working tree (dirty over v0.4.1 commit `99b171b`), PostgreSQL 16.15 local disposable cluster port 55433, local synthetic beatmap set |
+| Server | Nagoya `release` build from the v0.4.2 tree (server code through `ffe2a2c`; lab tooling `213734b`), PostgreSQL 16.15 local disposable cluster port 55433, local synthetic beatmap sets 9001 and 9101 |
 | Network lab | Docker/OrbStack-published TLS proxy `127.0.0.1:443` + `[::1]:443` → container adapter; per-prefix lab CA trust only; isolated prefix Windows hosts mapping to IPv4 loopback |
 | Permissions | Accessibility and Screen Recording available to the lab helper; no system trust/DNS/hosts changes |
 
@@ -43,16 +50,20 @@ Environment investigation and sources: `docs/verification/macos-stable-environme
 | 7 | Login failure | **PASS** | `experiment --name login-failure --login-wrong-password` (`20261220-062830-login-failure`): `USER_ID=-1`, notification `Nagoya: Incorrect credentials`; classified expected failure |
 | 8 | Session establishment | **PASS** | PostgreSQL `sessions` row created for user 3 client_kind `stable`; token persisted; subsequent polls authenticated |
 | 9 | Ping/pong + polling | **PASS** | 15 s logged-in run: 47 client PING packets / 47 server PONG packets over HTTP transport, all 200 |
-| 10 | User stats / presence packets | **PASS** (packet contract) | login response contains USER_PRESENCE + USER_STATS; channel/status request response includes USER_STATS; UI rendering of a second user's presence NOT TESTED |
-| 11 | Channel discovery + auto-join | **PASS** | login response CHANNEL_INFO #osu/#japanese + CHANNEL_INFO_END; client sent `CHANNEL_JOIN #osu`; server returned CHANNEL_JOIN_SUCCESS + CHANNEL_INFO; manual channel part/join via UI NOT TESTED |
-| 12 | Friends list at login | **PASS** (login packet) | FRIENDS_LIST sent in login response; actual-client add/remove UI NOT TESTED |
-| 13 | Chat delivery (peer → actual client) | **PASS** | `core-ops2`: `labpeer` logged in over Bancho HTTPS via lab proxy, joined `#osu`, sent public message; actual client's subsequent polling response decoded SEND_MESSAGE with matching sender/text; peer logout performed |
-| 14 | Chat client → server authored message | NOT TESTED | not yet driven through the actual client chat overlay |
-| 15 | Logout / reconnect via client UI | NOT TESTED | peer logout exercised; actual-client logout UI not driven |
-| 16 | Server restart recovery | **PASS** | `core-ops2`: Nagoya stopped/restarted mid-session; client stayed alive and received 24 Bancho 200 responses after restart (polling resumed; sessions persisted in PostgreSQL) |
-| 17 | Endpoint audit (args/DNS/Host headers/external traffic) | **PASS** | `network/audit.json`: launch args `["-devserver","localhost"]`; lab names resolve loopback; Host headers observed `osu.localhost`, `assets.localhost`, `c.localhost`, `a.localhost`; `u`/`h`/`ch` query values redacted; one un-intercepted official Cloudflare endpoint recorded separately from lab Bancho login POST; proxy rejects unknown hosts |
-| 18 | Audio playback | NOT TESTED | output device detected by doctor/lab; automated audible verification unavailable — manual listening check required |
-| 19 | Gameplay / beatmap metadata / leaderboards / score submission | NOT TESTED / BLOCKED | not attempted this session; stable score submission remains blocked by documented Rijndael-256/ADR-0005 limitation (no unaudited crypto) |
+| 10 | User stats / presence packets | **PASS** (packet + peer observed) | login response contains USER_PRESENCE + USER_STATS; channel/status request response includes USER_STATS; social suite: actual client polling decoded peer `USER_STATS action=2` for `labpeer`, and peer observed actual client logout (`USER_LOGOUT`) + re-login presence (`USER_PRESENCE`/`USER_STATS`) |
+| 11 | Channel discovery + auto-join + join/part | **PASS** | login response CHANNEL_INFO #osu/#japanese + CHANNEL_INFO_END; client sent `CHANNEL_JOIN #osu`; social suite: actual client `/join #japanese` sent packet 63 + DB membership and `/part` sent packet 78 + DB removal (`20261220-080959-social-suite3`) |
+| 12 | Friends list / add / remove | **PASS** | FRIENDS_LIST sent in login response; social suite: `/addfriend labpeer` packet 73 + PostgreSQL row, `/delfriend labpeer` packet 74 + row removed; after logout/re-login `/web/osu-getfriends.php` returned 200 body `4` and the persisted friend row survived |
+| 13 | Chat delivery (peer → actual client) | **PASS** | `core-ops2`: `labpeer` logged in over Bancho HTTPS via lab proxy, joined `#osu`, sent public message; actual client's subsequent polling response decoded SEND_MESSAGE with matching sender/text; social suite also verified post-restart peer message delivery |
+| 14 | Chat client → server (actual client authored) | **PASS** | social suite: actual client authored public `#osu` message (packet 1, DB persisted, OCR rendered, peer received SEND_MESSAGE) and a private message to `labpeer` (packet 25, DB persisted in PM channel, OCR rendered, peer received SEND_MESSAGE) |
+| 15 | Logout / re-login via actual client UI | **PASS** | social suite: Options → Sign Out click sent packet 2, session revoked in PostgreSQL, signed-out login UI rendered, peer observed `USER_LOGOUT`; re-login succeeded (`USER_ID=3`), friend row remained, peer observed re-login presence |
+| 16 | Server restart recovery | **PASS** | `core-ops2`: Nagoya stopped/restarted mid-session; client stayed alive and received 24 Bancho 200 responses after restart; social suite restart step (`18824→22690`) kept client alive, delivered peer chat after restart and persisted message row; `ffe2a2c` restores persisted-session presence/chat routing on the next poll |
+| 17 | Endpoint audit (args/DNS/Host headers/external traffic) | **PASS** | `network/audit.json`: launch args `["-devserver","localhost"]`; lab names resolve loopback; Host headers observed `osu.localhost`, `assets.localhost`, `c.localhost`, `a.localhost` (`b.localhost` in gameplay); `u`/`h`/`ch`/`us`/`ha`/`p`/`pass` query values + `osu-token`/credentials redacted; one un-intercepted official Cloudflare endpoint recorded separately from lab Bancho login POST; proxy rejects unknown hosts |
+| 18 | Audio playback | NOT TESTED | output device detected by doctor/lab; automated audible verification unavailable — manual listening check required (marked NOT TESTED in gameplay suite) |
+| 19 | Stable web endpoints (actual client) | **PASS** | `bancho_connect.php` 200 empty; `osu-getfriends.php` 200 body `4`; `osu-getbeatmapinfo.php` 200 line `0\|91011\|9101\|53f01e0d30c8ef99acf46f4374dd9058\|1\|S\|N\|N\|N`; `osu-osz2-getscores.php` 200 seeded rows; avatar `a.localhost/{id}` honest 404 (no operator avatar dir configured) |
+| 20 | Synthetic beatmap import + metadata | **PASS** | gameplay suite (`20261220-082659-gameplay-suite4`): original `9101.osz` (8 center circles, `start_ms=8000`, `interval=2000`, `countdown=0`, sha256 `905dd24e…`) imported through `osu!.exe C:\lab_import\9101.osz`; actual client rendered title/mapper/length 00:22/BPM 120/Objects 8/Circles 8/CS4 AR6 OD6 HP6/star rating/Clockwork |
+| 21 | Leaderboard retrieval (actual client) | **PASS** | `osu-osz2-getscores.php` returned 200 with Stable-partition rows; actual client rendered `labpeer 123,456 (8x)` and `labstable 100,000 (8x)` in song select. **These rows are lab-seeded synthetic PostgreSQL data, explicitly not online client score submissions.** |
+| 22 | Gameplay rendering / mouse + keyboard input / completion / results | **PASS** | mouse run (real CGEvent clicks) reached results screen score 2440 / `100 1x`; keyboard run (held Z key taps, 75 ms hold, 8 objects) reached results screen score 3851 / `300 8x 100 0x 50 0x` / 8 combo / 100.00%; screenshots `gameplay-mouse-*`, `gameplay-keyboard-*` and `gameplay-result.json` |
+| 23 | Stable score submission | **BLOCKED** | actual client sent `POST /web/osu-submit-modular-selector.php` → 404 and displayed "Score submission is disabled"; Rijndael-256 blocker retained after v0.4.2 crates.io re-evaluation (docs/protocol/score-submission.md; ADR-0005) |
 
 ### Verified flow and fixes discovered during macOS bring-up
 
@@ -77,10 +88,39 @@ Environment investigation and sources: `docs/verification/macos-stable-environme
    `Content-Length` to the upstream gateway (without it login bodies were
    truncated → malformed-login `-1`), decode notification/message/login
    reply packets, and redact `u`/`h`/`ch` query parameters.
-5. Observed stable web 404s (not required for verified core flow):
-   `/web/bancho_connect.php`, `/web/osu-getfriends.php`,
-   `a.localhost/{user_id}`; `/web/osu-getseasonal.php` and
-   `/menucontent.json` returned 200 from Nagoya.
+5. Observed stable web 404s at first: `/web/bancho_connect.php`,
+   `/web/osu-getfriends.php`, `a.localhost/{user_id}`, plus later
+   observed `/web/osu-getbeatmapinfo.php` and
+   `/web/osu-osz2-getscores.php`; `/web/osu-getseasonal.php` and
+   `/menucontent.json` returned 200 from Nagoya. The missing stable web
+   contracts were then implemented in `b832fb6` (shared services,
+   filename resolution from `411538c`, category-specific Stable
+   leaderboard ordering + personal-best rank in `38b8b82`) and
+   re-verified with the actual client. Remaining observed but
+   unimplemented endpoints (`/web/osu-markasread.php`, `/web/lastfm.php`,
+   `/web/osu-rate.php`) answer honest 404s and are not part of the core
+   social/gameplay acceptance flow.
+6. Persisted-session restart recovery (`ffe2a2c`): PostgreSQL sessions
+   survived a Nagoya restart while presence and the social router were
+   process-local; the next client poll now restores ephemeral presence
+   and router registration, so post-restart presence/chat delivery
+   works. Laboratory runs also stop any leftover managed client before
+   restarting Nagoya so a still-polling old session cannot re-register
+   stale presence and suppress join/leave broadcasts for the fresh login.
+7. Actual-client input findings for gameplay: Stable gameplay polls key
+   state per frame (UI buttons saw discrete key events, but 15 ms taps
+   were missed); the GUI probe timeline now supports bounded key hold
+   durations and keyboard runs use 75 ms Z holds/90 ms taps. Results
+   screen score/hit-count OCR can split/misread stylized digits
+   (`Scorc`, `737 12345`), so classification parses grouped digits and
+   waits for the results screen to settle; failed-play screens are
+   explicitly distinct from passed results. The synthetic 9101 map puts
+   all 8 circles at the playfield center with no countdown.
+8. Proxy observability hardening: fixtures are captured for observed
+   `osu.localhost/web/*` and `a.localhost/*` requests, server packet
+   decoding covers `USER_STATS`/`USER_PRESENCE`/`USER_LOGOUT`/messages,
+   and `us`/`ha`/`p`/`pass`/`ch` query parameters join `u`/`h` in the
+   default redaction set; the trace size cap was raised to 64 MiB.
 
 ### Reproducibility
 
@@ -95,21 +135,39 @@ python3 tools/client-lab/macos/lab.py experiment --name login8 --login --duratio
 python3 tools/client-lab/macos/lab.py experiment --name core-ops2 --login \
   --peer-message "nagoya macos lab hello" --restart-server-delay 5 --duration-secs 20
 python3 tools/client-lab/macos/lab.py experiment --name login-failure --login-wrong-password --duration-secs 5
+python3 tools/client-lab/macos/lab.py experiment --name social-suite --social-suite \
+  --duration-secs 10 --launch-timeout-secs 120 --attempts 5
+python3 tools/client-lab/macos/lab.py experiment --name gameplay-suite --gameplay-suite \
+  --duration-secs 10 --launch-timeout-secs 120 --attempts 5
 python3 tools/client-lab/macos/lab.py qualify --runs 3 --login --duration-secs 10
 python3 tools/client-lab/macos/lab.py down
 ```
 
+Executed suites for this report:
+- Social interoperability: `work/macos/experiments/20261220-080959-social-suite3/`
+  (`social-result.json` overall PASS, all 12 criteria PASS; sanitized
+  evidence `logs/social-evidence.json`, screenshots, fixtures/trace).
+- Gameplay/leaderboards: `work/macos/experiments/20261220-082659-gameplay-suite4/`
+  (`gameplay-result.json` core criteria PASS, audio NOT TESTED, score
+  submission BLOCKED; sanitized `logs/gameplay-evidence.json`).
+
 ### Honest status
 
-Core macOS runtime, modal handling, login success/failure, session,
-polling/ping-pong, stats/presence packets, channel discovery/auto-join,
-friends list, peer→client chat, and server-restart recovery are
-**actual-client verified** on macOS. Remaining actual-client items
-(client-authored chat UI, channel part, friends add/remove UI,
-actual-client logout UI, audible audio, gameplay/score submission) are
-NOT TESTED/BLOCKED. Accordingly the v0.4.2 milestone is reported as
-**in progress, not tagged/pushed as complete**; existing Lazer
-compatibility remains intact (no gateway changes; full tests below).
+macOS runtime, modal handling, login success/failure, session,
+polling/ping-pong, stats/presence packets, channel discovery/auto-join
+and join/part, friends list/add/remove, client-authored public and
+private chat, peer→client chat, explicit logout/re-login, peer-observed
+presence, server-restart recovery, synthetic beatmap import/metadata,
+Stable leaderboard retrieval (lab-seeded synthetic rows), gameplay
+rendering, mouse + keyboard gameplay, completion and results screens,
+and the observed stable web/avatar endpoints are **actual-client
+verified** on macOS. Remaining items: audible audio playback is
+**NOT TESTED** (manual listening required); stable score submission is
+**BLOCKED** by the documented Rijndael-256/ADR-0005 limit (v0.4.2
+re-evaluation retained the blocker); observed non-core endpoints
+(`osu-markasread.php`, `lastfm.php`, `osu-rate.php`) remain honest
+404s. These limitations are documented in `docs/compatibility.md` and
+`CHANGELOG.md`; v0.4.2 releases with them explicit.
 
 ## Result states
 

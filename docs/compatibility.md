@@ -13,23 +13,30 @@ Evidence sources: **primary** (ppy repositories), **community-verified**
 (independent community implementations, cross-checked), **assumed**
 (not allowed for implemented behavior).
 
-> **Honest status (v0.4.2 in progress, 2026-12-20):** the
-> **actual osu!stable client is now actual-client verified on macOS
-> (Apple M5, macOS 27.2.1, Whisky 4.8.11 = Wine 11.19 with CrossOver
-> patches)** against Nagoya for: login success and wrong-password
-> failure, session establishment, polling/ping-pong (47/47),
-> presence/stats packet delivery, channel info/auto-join, friends list
-> packet, peer→client chat delivery, and server-restart recovery after
-> modal acknowledgment and isolated TLS proxy routing. Remaining
-> actual-client items (client-authored chat UI, channel part,
-> friends add/remove UI, logout UI, audible audio, gameplay/score
-> submission) are NOT TESTED/BLOCKED — see the
+> **Honest status (v0.4.2, 2026-12-20):** the **actual osu!stable
+> client is actual-client verified on macOS (Apple M5, macOS 27.2.1,
+> Whisky 4.8.11 = Wine 11.19 with CrossOver patches)** against Nagoya
+> for: login success and wrong-password failure, session establishment,
+> polling/ping-pong, stats/presence packets, channel info/auto-join/
+> join/part, friends list/add/remove and `osu-getfriends.php`,
+> client-authored public and private chat, peer→client chat and status
+> updates, explicit logout/re-login with peer-observed presence,
+> server-restart recovery, stable web endpoints (`bancho_connect.php`,
+> `osu-getbeatmapinfo.php`, `osu-osz2-getscores.php`), avatar host
+> honest 404, synthetic beatmap import/metadata display, gameplay
+> rendering, mouse + keyboard gameplay, completion/results screens,
+> and Stable leaderboard retrieval (explicitly **lab-seeded synthetic
+> rows**, not online score submissions). Remaining items: audible audio
+> is **NOT TESTED** (manual listening required); stable score submission
+> is **BLOCKED** on the documented Rijndael-256/ADR-0005 limit (v0.4.2
+> crates.io re-evaluation retained the blocker); observed non-core
+> endpoints (`osu-markasread.php`, `lastfm.php`, `osu-rate.php`) remain
+> honest 404s. See the
 > [actual-client verification report](verification/actual-client-report.md)
 > and [macOS environment report](verification/macos-stable-environment.md).
-> v0.4.2 is **not yet tagged/released** because those acceptance items
-> remain open. The v0.4.1 Lazer status below remains valid: the lazer
-> login → beatmap selection → gameplay → score submission → personal best
-> → leaderboard chain **has been verified with the actual osu!lazer
+> The v0.4.1 Lazer status below remains valid: the lazer login →
+> beatmap selection → gameplay → score submission → personal best →
+> leaderboard chain **has been verified with the actual osu!lazer
 > client**, as has bidirectional realtime chat and the SignalR metadata
 > hub connection.
 > v0.4.1 additionally verified live: server-side accuracy recomputation
@@ -38,9 +45,6 @@ Evidence sources: **primary** (ppy repositories), **community-verified**
 > rejection), mark-as-read (204 + persisted read state), and an honest
 > replay-download 404. Not yet verified: two-client presence display,
 > client-triggered mark-as-read, replay upload transport.
-> osu!stable remains verified with synthetic clients only (GUI login
-> blocked environmentally — see the
-> [actual-client verification report](verification/actual-client-report.md)).
 > Every row below carries its own evidence level; level-6 claims cite the
 > report.
 
@@ -60,18 +64,20 @@ All stable-protocol evidence is **community-verified** (bancho.py @
 | Unknown token → notification + restart | community | Integration-tested | Reference behavior |
 | Ping/Pong | community | **Actual-client verified** (macOS v0.4.2) | byte-exact PING (4) → PONG (8) over live HTTPS proxy |
 | Status updates (CHANGE_ACTION) | community | Integration-tested | Incl. Relax/Autopilot mode-byte semantics |
-| Presence broadcast to other users | community | Integration-tested | Via bounded domain event outboxes; actual-client USER_PRESENCE/USER_STATS login packets verified, second-user UI rendering NOT TESTED |
+| Presence broadcast to other users | community | **Actual-client verified** (macOS v0.4.2) | USER_PRESENCE/USER_STATS login packets verified; social suite: peer observed actual client logout (`USER_LOGOUT`) and re-login presence; actual client polling received peer `USER_STATS action=2` for `labpeer` |
 | User stats/presence requests (85/97/98) | community | Integration-tested | |
-| Logout (client 2, server 12) | community | Integration-tested | Peer logout exercised in lab; actual-client logout UI NOT TESTED |
-| Channel join/part (63/78) | community | **Actual-client verified (join)** / Integration-tested (part) | macOS actual client sent `CHANNEL_JOIN #osu` → `CHANNEL_JOIN_SUCCESS` + `CHANNEL_INFO`; manual part UI NOT TESTED |
+| Logout (client 2, server 12) | community | **Actual-client verified** (macOS v0.4.2) | explicit client Sign Out (packet 2) → session revoked in PostgreSQL, signed-out UI rendered, peer saw `USER_LOGOUT`, re-login succeeded; peer logout also exercised in lab |
+| Channel join/part (63/78) | community | **Actual-client verified** (macOS v0.4.2) | macOS actual client sent `CHANNEL_JOIN #osu` → `CHANNEL_JOIN_SUCCESS` + `CHANNEL_INFO`; social suite `/join #japanese` (packet 63 + DB membership) and `/part` (packet 78 + DB removal) |
 | Channel info/auto-join at login (65/67/89) | community | **Actual-client verified** (macOS v0.4.2) | `#osu` and `#japanese` CHANNEL_INFO + CHANNEL_INFO_END in login reply |
-| Chat messages (1/25, server 7) | community | **Actual-client verified (server→client)** / Integration-tested (client→server) | macOS lab: peer public message delivered as SEND_MESSAGE in actual client's polling trace; client-authored chat via UI NOT TESTED; error packets 100/101 and PM paths integration-tested |
-| Friends list (72, 73/74) | community | **Actual-client verified (list)** / Integration-tested (add/remove) | FRIENDS_LIST packet received at login; actual-client add/remove UI NOT TESTED |
+| Chat messages (1/25, server 7) | community | **Actual-client verified** (macOS v0.4.2) | server→client peer message delivered as SEND_MESSAGE in actual client polling; social suite client-authored public `#osu` (packet 1, DB, OCR rendered) and private PM to labpeer (packet 25, DB, OCR rendered) each delivered to peer via SEND_MESSAGE; error packets 100/101 integration-tested |
+| Friends list (72, 73/74) | community | **Actual-client verified** (macOS v0.4.2) | FRIENDS_LIST at login; social suite actual-client `/addfriend labpeer` (packet 73 + DB row), `/delfriend labpeer` (packet 74 + DB removal), persisted friend survives logout/re-login and `osu-getfriends.php` returns id `4` |
 | User blocking / muting | community (block) + Nagoya policy (mute) | Integration-tested | v0.3.0: block = one-directional delivery filter + PM rejection (bancho.py semantics); mute = channel-message filter for the muter only, PMs unaffected; **no stable wire operation for mute** (service-level only) |
 | Privileges packet (71) | community | Integration-tested | Nagoya sends actual privileges; reference ORs SUPPORTER (documented difference) |
 | Multiplayer packets (26–61, 70–91…) | community | Investigated | Registry documented; not implemented |
 | Spectator packets (13–18, 42/43) | community | Investigated | Not implemented |
-| Score submission (`/web/osu-submit-modular-selector.php`) | community | Investigated (blocked) | v0.2.0: contract documented in docs/protocol/score-submission.md; endpoint NOT implemented — no audited Rijndael-256 crate exists and ADR-0005 prohibits hand-rolling crypto |
+| Stable web endpoints (`bancho_connect.php`, `osu-getfriends.php`, `osu-getbeatmapinfo.php`, `osu-osz2-getscores.php`) | community | **Actual-client verified** (macOS v0.4.2) | `b832fb6` + `411538c` + `38b8b82`: shared Beatmap/BeatmapSet/Ranking/Social services; actual client received 200s (`getfriends` body `4`; beatmapinfo line for 91011; getscores seeded Stable rows rendered; connect empty 200); unknown/unranked/unsupported scopes honest markers/empty; leaderboard rows were **lab-seeded synthetic rows** |
+| Avatar host (`a.localhost/{id}`) | community | **Actual-client verified (404)** / Integration-tested (file serving) | Optional operator `NAGOYA_AVATARS_DIR`; bound numeric id/default.jpg; actual client requested ids and received honest 404 with no operator files; integration tests cover serving |
+| Stable score submission (`/web/osu-submit-modular-selector.php`) | community | Investigated (blocked) | v0.2.0 contract documented in docs/protocol/score-submission.md; actual client POST observed → 404 (v0.4.2); endpoint intentionally NOT implemented — v0.4.2 crates.io re-evaluation found no maintained audited Rijndael-256-CBC implementation and ADR-0005 prohibits hand-rolling crypto |
 | Stable-format submissions via core ScoreService | community | Integration-tested | v0.2.0: legacy bitmasks, online-checksum idempotency keys, full lifecycle verified at service level |
 | Raw TCP transport (port 13381-style) | — | Not investigated | Future milestone; necessity not established by protocol evidence |
 | Tournament client | community | Not investigated | |
@@ -138,25 +144,36 @@ ppy/osu-server-spectator @ `69129dd`).
 
 ## Known limitations (v0.4.1)
 
-1. **osu!stable actual-client verification is partial (v0.4.2 in
-   progress).** On macOS (Apple M5, Whisky Wine 11.19) login
-   success/failure, session, polling/ping-pong, stats/presence packets,
-   channel discovery/auto-join, friends list, peer→client chat and
-   server-restart recovery are actual-client verified; client-authored
-   chat UI, channel part, friends add/remove UI, logout UI and audible
-   audio remain NOT TESTED; gameplay/score submission remain
-   NOT TESTED/BLOCKED. Startup can intermittently exit with Wine-side
-   access violations (opener retries), an `Unsupported operating system`
-   modal must be acknowledged via normal GUI interaction (never
-   disabled/bypassed), and official updater/asset HTTPS traffic is
-   un-intercepted and distinct from lab Bancho traffic. Summary here:
+1. **osu!stable actual-client verification is substantial but has
+   disclosed gaps (v0.4.2).** On macOS (Apple M5, Whisky Wine 11.19)
+   login success/failure, session, polling/ping-pong, stats/presence
+   packets, channel discovery/auto-join/join/part, friends list/add/
+   remove, client-authored public and private chat, peer→client chat,
+   peer status updates, explicit logout/re-login with peer-observed
+   presence, server-restart recovery, stable web endpoints, synthetic
+   beatmap import/metadata/leaderboard retrieval (lab-seeded rows),
+   gameplay rendering, mouse + keyboard gameplay and results screens
+   are actual-client verified. Remaining: audible audio is NOT TESTED
+   (manual listening required); stable score submission is BLOCKED
+   (Rijndael-256/ADR-0005); non-core web endpoints (`osu-markasread.php`,
+   `lastfm.php`, `osu-rate.php`) are honest 404s. Startup can
+   intermittently exit with Wine-side access violations (opener retries),
+   an `Unsupported operating system` modal must be acknowledged via
+   normal GUI interaction (never disabled/bypassed), and official
+   updater/asset HTTPS traffic is un-intercepted and distinct from lab
+   Bancho traffic. Summary here:
    [verification/actual-client-report.md](verification/actual-client-report.md)
    and [verification/macos-stable-environment.md](verification/macos-stable-environment.md).
 2. Stable evidence is community-sourced; packet layouts could differ from
    current official Bancho behavior in unverified ways.
 3. **Stable score submission endpoint is not implemented** — blocked on an
-   audited Rijndael-256 implementation (docs/protocol/score-submission.md).
-   Stable-format submissions are verified at the service level instead.
+   audited, maintained Rijndael-256-CBC implementation
+   (docs/protocol/score-submission.md). The v0.4.2 crates.io
+   re-evaluation found an empty `commonware-cryptography-aes`
+   placeholder, encryption-only/no-CBC `oqs-native-aes`, variable-time
+   `tc_misc_block_cipher`, and unmaintained/unaudited
+   `simple-rijndael`; the blocker is retained (ADR-0005).
+   Stable-format submissions remain verified at the service level.
 4. ~~Lazer slider-tick accuracy~~ **Resolved in v0.4.1** (`9eac507`):
    accuracy is recomputed server-side from submitted `statistics` +
    `maximum_statistics` with pinned ruleset-specific judgement weights.
@@ -231,12 +248,14 @@ ppy/osu-server-spectator @ `69129dd`).
     graph** — play counts are not yet aggregated from stored scores and
     no ratings system exists; the fields are honest zeros, not fabricated
     values.
-25. **Stable web endpoints observed but not implemented (macOS actual
-    client, `b20261118.1`)**: `/web/osu-getseasonal.php` and
-    `menu-content.json` returned 200; `/web/bancho_connect.php`,
-    `/web/osu-getfriends.php`, and avatar `a.localhost/{id}` returned
-    404. Core login/polling/chat delivery still worked; these web
-    contracts remain future work.
+25. ~~Stable web endpoints observed but not implemented~~ **Resolved/
+    updated in v0.4.2**: `bancho_connect.php`, `osu-getfriends.php`,
+    `osu-getbeatmapinfo.php` and `osu-osz2-getscores.php` are
+    implemented in the Bancho gateway with shared services and verified
+    with the actual macOS client; `a.localhost/{id}` serves optional
+    operator files or answers honest 404. Non-core endpoints observed
+    from the client (`osu-markasread.php`, `lastfm.php`, `osu-rate.php`)
+    remain honest 404s.
 26. **macOS Stable laboratory runtime constraints**: requires an
     Apple Silicon/x86_64 host with Rosetta 2 (Apple Silicon), Xcode CLT
     `swiftc`, Docker/OrbStack for rootless loopback :443 publishing

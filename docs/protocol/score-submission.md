@@ -144,6 +144,27 @@ client kind, online-checksum idempotency keys) directly to
 When an audited Rijndael-256 implementation becomes available, the
 endpoint maps onto the existing `ScoreService` unchanged.
 
+### Re-investigation (v0.4.2, 2026-12-20)
+
+A fresh crates.io search (`rijndael`, 2026-12-20) and source inspection
+of the candidates confirmed the blocker remains; no dependency was
+added:
+
+| Candidate | Finding (2026-12-20) | Verdict |
+|---|---|---|
+| `commonware-cryptography-aes` 0.0.1 (2026-12-16, MIT/Apache-2.0) | Published crate is a 1,190-byte placeholder; docs state "Version 0.0.1 contains no code yet. The first release follows with the next version". | Rejected: no implementation yet. |
+| `oqs-native-aes` 0.16.0 (2026-11-10, MIT) | Pure-Rust translation of liboqs/MQOM bitsliced code; provides `Rijndael256` for **ECB encryption only** (two 32-byte blocks, no inverse/decrypt, no CBC or padding); crate requires Rust 1.97 (workspace MSRV is 1.85 / current lab toolchain 1.96); 111 downloads, no independent security audit stated. | Rejected: no decryption/CBC and no audit/maintenance evidence meeting ADR-0005. |
+| `tc_misc_block_cipher` 0.1.0 (2026-11-04, MIT/Apache-2.0) | Pure-Rust Rijndael port with 256-bit blocks and keys, no unsafe, KATs from Bouncy Castle; single initial release, 122 downloads, no independent audit, and README documents table-lookup/branching **variable-time** implementation that leaks key timing. | Rejected: not established/audited and variable-time. |
+| `simple-rijndael` 0.3.2 (2022-05-17, MIT) | Pure-Rust osu!-oriented Rijndael-CBC with 32-byte blocks, PKCS#7/zero padding and an osu! test vector; last release 2022, single maintainer, no independent audit or security analysis. | Rejected: not maintained/audited under ADR-0005. |
+| `aes` (RustCrypto) / existing crates | Remains AES-128-bit-block only; no published RustCrypto wider-block Rijndael crate and no open RustCrypto `block-ciphers` Rijndael PR found. | Unchanged: wrong block size. |
+
+**Decision:** retain the documented blocker and do not implement
+`/web/osu-submit-modular-selector.php`. ADR-0005 still prohibits a
+hand-written cipher and the candidates above do not meet the
+"maintained, audited implementation" bar. Re-check again when an
+audited Rijndael-256-CBC implementation lands; the endpoint can then
+map onto the existing `ScoreService` unchanged.
+
 Additional stable-contract notes for that future endpoint:
 
 - Authentication: username (score field 1) + form `pass` (password

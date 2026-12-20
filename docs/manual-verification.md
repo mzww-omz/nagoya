@@ -136,6 +136,11 @@ environment investigation is in
      hash/build, profile, permissions), timestamped logs/client log
      copies, screenshots + OCR, sanitized network trace/fixtures,
      `network/audit.json`, modals evidence and final classification.
+     `--social-suite` and `--gameplay-suite` run the bounded
+     actual-client interoperability/gameplay suites and write
+     `social-result.json`/`logs/social-evidence.json` or
+     `gameplay-result.json`/`logs/gameplay-evidence.json` alongside the
+     experiment `result.json`.
 3. **Modal acknowledgment (no bypassing restrictions)**:
    - The client shows an `Unsupported operating system` warning modal at
      startup. The lab detects this exact window, captures/OCRs it,
@@ -156,22 +161,44 @@ environment investigation is in
    lab Bancho login traffic (`POST c.localhost /` with `USER_ID` reply)
    versus un-intercepted official updater/asset sockets. Proxy trace
    redacts passwords/tokens and `u`/`h`/`ch` query values.
-6. **Verification sequence** (all automated; run with `--login` etc.):
-   cold launch (repeated, 3/3 PASS) → modal acknowledgment → main menu
-   render (window screenshot/image stats/OCR) → login success
-   (`labstable`, USER_ID=3) and wrong-password failure (`USER_ID=-1`,
-   `Nagoya: Incorrect credentials`) → session establishment → polling
-   PING/PONG (47/47) → login packet user stats/presence/friends list/
-   channel info → auto-join `#osu` → peer→client chat delivery
-   (`SEND_MESSAGE` in client polling) → Nagoya restart recovery
-   (24 responses after restart). Record each result in the verification
-   report.
-7. **Still NOT TESTED / manual**: client-authored chat UI, channel
-   part, actual-client friends add/remove UI and logout UI, audible
-   audio verification, gameplay/leaderboards/score submission. Stable
-   score submission remains **BLOCKED** on the documented Rijndael-256
-   limitation (docs/protocol/score-submission.md, ADR-0005) — do not
-   bypass validation/encryption or implement unaudited crypto.
+6. **Verification sequence** (all automated; run with `--login`,
+   `--social-suite`, `--gameplay-suite`):
+   - cold launch (repeated, 3/3 PASS) → modal acknowledgment → main
+     menu render (window screenshot/image stats/OCR) → login success
+     (`labstable`, USER_ID=3) and wrong-password failure (`USER_ID=-1`,
+     `Nagoya: Incorrect credentials`) → session establishment → polling
+     PING/PONG (47/47) → login packet user stats/presence/friends list/
+     channel info → auto-join `#osu` → peer→client chat delivery
+     (`SEND_MESSAGE` in client polling) → Nagoya restart recovery.
+   - `--social-suite` (bounded actual-client GUI run): client-authored
+     public `#osu` and private PM, peer copies received, channel
+     `/join #japanese` + `/part`, `/addfriend` + `/delfriend`, peer
+     status update received in client polling, peer-observed logout/
+     re-login presence, explicit Options → Sign Out (packet 2, session
+     revoked, signed-out UI), re-login with persisted friend and
+     `osu-getfriends.php` body, restart recovery. Expected result:
+     overall PASS, 12/12 criteria (`20261220-080959-social-suite3`).
+   - `--gameplay-suite`: imports original synthetic `9101.osz` (8 center
+     circles, `start_ms=8000`, `interval=2000`, `countdown=0`, sha256
+     `905dd24e…`), checks metadata OCR, reads seeded Stable leaderboard
+     rows (`osu-osz2-getscores.php`), runs real CGEvent mouse clicks and
+     held-Z keyboard play to completion, detects results screens and
+     parses score/counts, checks `osu-submit-modular-selector.php`
+     observation. Leaderboard rows are **lab-seeded synthetic
+     PostgreSQL rows, explicitly not online submissions**. Expected
+     result: core PASS, audio NOT TESTED, score submission BLOCKED
+     (`20261220-082659-gameplay-suite4`).
+   - Run each per-suite step and record PASS/FAIL/BLOCKED/NOT TESTED in
+     the verification report; inspect saved screenshots/OCR, sanitized
+     fixtures/trace and `logs/nagoya.log`.
+7. **Known limits / manual checks**: audible audio playback requires
+   manual listening (output device is detected, automated audible check
+   is NOT TESTED). Stable score submission remains **BLOCKED** on the
+   documented Rijndael-256 limitation (docs/protocol/score-submission.md,
+   ADR-0005; re-evaluated 2026-12-20) — do not bypass validation/
+   encryption or implement unaudited crypto. Non-core observed endpoints
+   (`osu-markasread.php`, `lastfm.php`, `osu-rate.php`) answer honest
+   404s.
 8. **Evidence discipline**: never commit credentials, prefixes, client
    binaries/assets, screenshots or runtime artifacts (`tools/client-lab/
    work/` is git-ignored); record only sanitized versions, hashes,

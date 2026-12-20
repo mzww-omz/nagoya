@@ -1,7 +1,7 @@
 # ADR-0012: macOS Stable laboratory runtime and observability tooling (v0.4.2)
 
-Status: accepted (in progress; see verification report for remaining
-actual-client UI items).
+Status: accepted (implemented; v0.4.2 actual-client verification complete
+with documented limits — see verification report).
 
 ## Context
 
@@ -70,9 +70,13 @@ client's online restrictions.
    PASS/FAIL/BLOCKED/NOT TESTED classification, plus network audit
    separating Bancho lab proxy traffic from un-intercepted official
    updater/asset connections. Artifacts stay outside tracked source.
-9. **Preserve Lazer**: no protocol/gateway code changes were required for
-   the verified Stable operations; existing Lazer gateways/services and
-   tests remain untouched.
+9. **Shared services, no duplicated protocol logic**: v0.4.2 added the
+   missing stable web endpoints in `nagoya-bancho-gateway` on top of the
+   existing `BeatmapProvider`/`BeatmapSetProvider`/`RankingService`/
+   `SocialService` ports (`411538c`, `b832fb6`, `38b8b82`), restored
+   persisted-session presence/chat routing after restart (`ffe2a2c`),
+   and kept the Lazer gateways/services intact (workspace + PostgreSQL
+   tests and Lazer fixtures regressed cleanly).
 
 ## Consequences
 
@@ -81,9 +85,16 @@ client's online restrictions.
 - Startup remains subject to intermittent Wine-side
   AccessViolation crashes; bounded retries are required and failures are
   classified honestly.
-- Remaining gaps: actual-client UI-side channel part/friends add/remove/
-  logout and client-authored chat are not yet driven/verified; audible
-  audio needs manual confirmation; stable score submission remains
-  blocked by the documented Rijndael-256/ADR-0005 security blocker.
-- v0.4.2 release tagging/pushing is deferred until acceptance criteria
-  and remaining actual-client verification items are fully satisfied.
+- Actual-client social and gameplay suites were driven end-to-end
+  (client-authored public/PM chat, channel join/part, friends add/remove,
+  explicit logout/re-login, peer-observed presence, server-restart
+  recovery, synthetic beatmap import/metadata, lab-seeded Stable
+  leaderboard retrieval, mouse + keyboard gameplay, completion/results)
+  and classified PASS with the evidence above.
+- Remaining gaps: audible audio needs manual confirmation (NOT TESTED);
+  stable score submission remains BLOCKED by the documented
+  Rijndael-256/ADR-0005 blocker (v0.4.2 re-evaluation retained it);
+  non-core observed endpoints (`osu-markasread.php`, `lastfm.php`,
+  `osu-rate.php`) remain honest 404s.
+- v0.4.2 is released/tagged with these limitations documented; the
+  laboratory remains the reproducible procedure for future clients.

@@ -17,7 +17,15 @@ Nagoya's server-side accuracy recomputation cross-checkable (scores
 can be competitive; see `docs/adr/0007-score-lifecycle-and-ranking-partitions.md`).
 
 Options: `--set-id`, `--diff-id`, `--objects`, `--interval-ms`,
+`--start-ms` (first object timestamp, default 3000), `--pattern`
+`zigzag|center` (center stacks every circle at 256,192 for deterministic
+input verification), `--countdown` (`0` disables the in-game countdown),
 `--bpm`, `--title`, `--artist`, `--creator`, `--version`, `--status`.
+
+The client laboratory's gameplay set is generated deterministically as
+`9101`/`91011` with `--objects 8 --interval-ms 2000 --start-ms 8000
+--pattern center --countdown 0 --bpm 120 --title "Nagoya Lab Gameplay"
+--version Clockwork --creator-user-id 3 --status ranked`.
 
 Run the server against the generated content:
 

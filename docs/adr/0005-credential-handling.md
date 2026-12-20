@@ -32,6 +32,15 @@ Limitations are documented in `docs/security.md`: the stable client's
 MD5-digest credential is a client limitation we cannot fix; TLS termination
 is required in front of both gateways in production.
 
+The stable score-submission Rijndael-256 blocker was re-evaluated on
+2026-12-20 (v0.4.2). No maintained, audited Rust implementation capable
+of Rijndael-256-CBC decryption was found; `commonware-cryptography-aes`
+is an empty placeholder, `oqs-native-aes` is encryption-only with no
+decryption/CBC, and the pure-Rust alternatives (`tc_misc_block_cipher`,
+`simple-rijndael`) are unaudited/unmaintained (the former explicitly
+variable-time). The endpoint remains **BLOCKED**; see
+`docs/protocol/score-submission.md` for the full evaluation.
+
 ## Consequences
 
 No cryptographic primitives are implemented from scratch; established

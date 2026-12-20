@@ -4,10 +4,51 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
-## [Unreleased] — v0.4.2 macOS Stable Laboratory (in progress)
+## [0.4.2] — 2026-12-20 — "macOS Stable Laboratory & Interoperability"
 
 ### Added
 
+- **Stable web endpoints** (`411538c`, `b832fb6`):
+  `GET /web/bancho_connect.php` (empty 200 probe),
+  `GET /web/osu-getfriends.php` (authenticated friend IDs),
+  `POST /web/osu-getbeatmapinfo.php` (canonical stable filename /
+  `<diff_id>.osu` alias resolution, status codes, shared-ranking
+  grades), `GET /web/osu-osz2-getscores.php` (authenticated Stable-
+  partition leaderboard, category-separated ordering, personal best
+  with rank, bounded params, honest empty unsupported scopes and
+  unknown/needs-update/unranked markers), plus the avatar host
+  `a.localhost/{id}` (optional operator `NAGOYA_AVATARS_DIR`, bounded
+  numeric ids/default.jpg, honest 404 otherwise). All use shared
+  domain services; integration-tested (`web_integration.rs`).
+- **Stable filename resolution** in `LocalDirectoryProvider` (`411538c`):
+  `BeatmapSetProvider::beatmap_by_filename` indexes canonical
+  `Artist - Title (Creator) [Version].osu` (case-insensitive) and the
+  provider content alias.
+- **PostgreSQL leaderboard ordering + personal-best rank** (`38b8b82`):
+  category-specific ordering (Vanilla by pp, Relax/Autopilot by total
+  score) and `player_best_with_rank` matching the global total order;
+  in-memory/PostgreSQL tests (`services_postgres.rs`).
+- **Persisted-session restart recovery** (`ffe2a2c`): session polling
+  restores ephemeral presence and social-router registration after a
+  Nagoya restart so stats/presence broadcasts and chat delivery resume
+  (`restart_recovery.rs`).
+- **Native macOS laboratory** `tools/client-lab/macos/`: PostgreSQL/
+  Nagoya orchestration, rootless loopback :443 TLS proxy via Docker/
+  OrbStack (IPv4+IPv6), observability proxy with correlation IDs,
+  TLS/packet decoding/redaction/fixtures, network audit separating lab
+  Bancho login traffic from un-intercepted official updater/asset
+  sockets, Swift native GUI probe (windows/focus/permissions/
+  screenshots/OCR/image stats/physical-key input/AX press/timeline),
+  experiment manifests/artifacts under git-ignored work root, bounded
+  timeouts, PASS/FAIL/BLOCKED/NOT TESTED classifier, `Unsupported
+  operating system` modal detection + normal GUI acknowledgment +
+  diagnostic evidence + readiness re-evaluation, peer chat and
+  server-restart scenarios, wrong-password login-failure check,
+  repeated cold-launch qualification. `213734b`/`caca562` add actual-
+  client social/gameplay suites, persistent peer session, proxy
+  web/avatar fixture capture + expanded query redaction + server packet
+  decoding, timeline key hold support, and configurable synthetic
+  beatmap start offset/center layout/countdown.
 - **macOS Stable opener** `tools/osu-stable-opener-macos/`: pinned
   Whisky 4.8.11 engine (Wine 11.19 + CrossOver macOS patches, SHA-256
   verified), isolated WoW64 prefix (`.NET 4.8` + native GDI+), client
@@ -18,45 +59,51 @@ ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
   structured redacted JSONL logs, Apple Silicon/Rosetta diagnostics,
   stale `.require_update` force-repair marker cleanup, modal-blocked
   readiness classification (stale updater/modal never success).
-- **Native macOS laboratory** `tools/client-lab/macos/`: PostgreSQL/
-  Nagoya orchestration, rootless loopback :443 TLS proxy via Docker/
-  OrbStack (IPv4+IPv6), observability proxy with correlation IDs,
-  TLS/packet decoding/redaction/fixtures, network audit separating lab
-  Bancho login traffic from un-intercepted official updater/asset
-  sockets, Swift native GUI probe (windows/focus/permissions/
-  screenshots/OCR/image stats/physical-key input/AX press), experiment
-  manifests/artifacts under git-ignored work root, bounded timeouts,
-  PASS/FAIL/BLOCKED/NOT TESTED classifier, `Unsupported operating
-  system` modal detection + normal GUI acknowledgment + diagnostic
-  evidence + readiness re-evaluation, peer chat and server-restart
-  scenarios, wrong-password login-failure check, repeated cold-launch
-  qualification.
-- **Actual-client verification (macOS, 2026-12-20)**: actual
+- **Actual-client verification (macOS, 2026-12-20)** with actual
   osu!stable `b20261118.1` on Apple M5/macOS 27.2.1/Rosetta 2:
   3/3 cold launches PASS, modal acknowledged, main menu rendered, login
   success (`USER_ID=3`) and wrong-password failure (`USER_ID=-1`),
-  session persistence, 47/47 PING/PONG cycles, login stats/presence/
-  channel info/auto-join `#osu`/friends list, peer→client chat delivery
-  (`SEND_MESSAGE`), server-restart recovery (24 Bancho responses after
-  restart). Remaining items (client-authored chat UI, channel part,
-  friends add/remove UI, logout UI, audible audio, gameplay/score
-  submission) are NOT TESTED/BLOCKED; v0.4.2 not yet tagged/pushed.
-- Docs: `docs/verification/macos-stable-environment.md`, ADR-0012,
-  updated actual-client report, manual verification, compatibility,
-  roadmap, tools READMEs.
-- No Bancho/Lazer protocol or gateway code changes were required; all
-  existing synthetic and Lazer tests remain intact.
+  session persistence, 47/47 PING/PONG cycles, stats/presence packets,
+  channel info/auto-join/join/part, friends list/add/remove,
+  client-authored public + private chat, peer→client chat/status,
+  explicit logout/re-login with peer-observed presence, server-restart
+  recovery, observed stable web/avatar endpoints, synthetic beatmap
+  import/metadata, gameplay rendering, mouse + keyboard play,
+  completion/results screens, and Stable leaderboard retrieval
+  (explicitly **lab-seeded synthetic rows**, not online submissions).
+  Social suite `20261220-080959-social-suite3` PASS 12/12; gameplay
+  suite `20261220-082659-gameplay-suite4` core PASS.
+- Docs: `docs/verification/macos-stable-environment.md`,
+  `docs/verification/actual-client-report.md` (v0.4.2 section),
+  `docs/manual-verification.md`, `docs/compatibility.md`,
+  `docs/protocol/score-submission.md` (2026-12-20 Rijndael-256 crate
+  re-evaluation), ADR-0005/0007/0012, roadmap, tools READMEs.
+
+### Known limits (honest)
+
+- **Audible audio playback** is NOT TESTED (output device detected; no
+  automated audible check).
+- **Stable score submission** remains BLOCKED: actual client
+  `POST /web/osu-submit-modular-selector.php` observed → 404. The
+  2026-12-20 crates.io re-evaluation found `commonware-cryptography-aes`
+  is an empty placeholder, `oqs-native-aes` is encryption-only with no
+  decryption/CBC, `tc_misc_block_cipher` is variable-time/unaudited and
+  `simple-rijndael` is unmaintained/unaudited; ADR-0005 prohibits
+  hand-rolling, so the endpoint remains intentionally absent.
+- Non-core observed endpoints (`/web/osu-markasread.php`,
+  `/web/lastfm.php`, `/web/osu-rate.php`) answer honest 404s.
 
 ### Verification
 
 - Quality gates (2026-12-20, macOS host with Rust 1.96.0):
   `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
   --all-features -- -D warnings`, `cargo test --workspace --all-features`
-  (428 passed; includes 54 new opener tests), `cargo build --workspace
-  --release`, Python macOS lab tests (33 passed), and PostgreSQL
-  integration tests via `NAGOYA_TEST_DATABASE_URL` (75 passed). Live
-  macOS lab qualification 3/3 PASS; `login8`, `core-ops2`,
-  `login-failure` experiments PASS. See
+  (436 passed; includes 54 opener tests and protocol conformance
+  suites), `cargo build --workspace --release`, Python macOS lab tests
+  (42 passed), and PostgreSQL integration tests via
+  `NAGOYA_TEST_DATABASE_URL` (76 passed). Live macOS lab qualification
+  3/3 PASS; `login8`, `core-ops2`, `login-failure`, social and gameplay
+  suite experiments PASS as reported. See
   `docs/verification/actual-client-report.md` v0.4.2 section.
 
 ## [0.4.1] — 2026-12-20 — "Gameplay Integrity & Reliability"

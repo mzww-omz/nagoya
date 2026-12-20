@@ -120,4 +120,4 @@ lazer consumes the same event stream merged with history
 | [0009](adr/0009-signalr-transport-driver.md) | SignalR transport as a dedicated driver crate (v0.4.0) |
 | [0010](adr/0010-persistent-score-tokens.md) | Persistent score token lifecycle (v0.4.1) |
 | [0011](adr/0011-replay-storage.md) | Replay storage and availability honesty (v0.4.1) |
-| [0012](adr/0012-macos-stable-laboratory.md) | macOS Stable laboratory runtime and observability tooling (v0.4.2, in progress) |
+| [0012](adr/0012-macos-stable-laboratory.md) | macOS Stable laboratory runtime and observability tooling (v0.4.2) |

@@ -224,16 +224,20 @@ section).
 - [ ] Two simultaneous actual clients: presence display matrix.
 - [ ] Client-triggered mark-as-read observation (endpoint verified via
       REST + integration tests).
-- [ ] Stable compatibility (deferred to v0.4.2; environmental
-      blockers unchanged).
+- [x] Stable compatibility (completed in v0.4.2 — Milestone 10;
+      stable score submission remains BLOCKED per ADR-0005).
 
-## Milestone 10 — macOS Stable laboratory & interoperability (v0.4.2, in progress 2026-12-20)
+## Milestone 10 — macOS Stable laboratory & interoperability (v0.4.2, complete 2026-12-20)
 
-Status: **in progress** — macOS runtime, opener and observability lab
-are implemented and actual-client login/core Bancho operations verified
-on Apple M5 + Whisky 4.8.11 (Wine 11.19 CrossOver patches). v0.4.2 is
-**not yet tagged/pushed** because remaining Phase 5/6 actual-client
-items are open.
+Status: **complete — released as v0.4.2 (2026-12-20)**. macOS runtime,
+opener and observability lab are implemented and actual-client
+verification is complete for the core social/gameplay flows on Apple
+M5 + Whisky 4.8.11 (Wine 11.19 CrossOver patches). Disclosed limits:
+audible audio is NOT TESTED (manual listening); stable score submission
+remains BLOCKED on the documented Rijndael-256/ADR-0005 limitation;
+non-core observed web endpoints (`osu-markasread.php`, `lastfm.php`,
+`osu-rate.php`) answer honest 404s. Evidence:
+`docs/verification/actual-client-report.md`.
 
 - [x] Phase 1 environment investigation on macOS 27.2.1 / Apple M5 /
       Rosetta 2, existing installations inspected read-only, Wine
@@ -254,7 +258,8 @@ items are open.
       PASS/FAIL/BLOCKED/NOT TESTED classifier, modal detection +
       normal GUI acknowledgment + diagnostic evidence + readiness
       re-evaluation, peer chat and server-restart scenarios, repeated
-      cold-launch qualification (33 unit tests).
+      cold-launch qualification (42 unit tests, including social/
+      gameplay suite classifiers, packet decoding and redaction).
 - [x] Actual-client runtime qualified: 3/3 cold launches reached main
       menu; modal acknowledged; render screenshots/OCR; mouse/keyboard
       GUI input used to log in.
@@ -264,21 +269,38 @@ items are open.
       stats/presence/channels/friends list, channel auto-join `#osu`,
       peer→client chat delivery (`SEND_MESSAGE`), server restart
       recovery (24 responses after restart) verified.
-- [ ] Actual-client authored chat UI, channel part, friends add/remove
-      UI, logout UI, audible audio verification (NOT TESTED).
-- [ ] Stable beatmap/leaderboard/score-submission gameplay
-      investigation on macOS (NOT TESTED; Rijndael-256 blocker unchanged
-      — docs/protocol/score-submission.md, ADR-0005).
-- [ ] Receive maintainer approval and finish remaining items before
-      bumping/releasing/tagging/pushing v0.4.2.
+- [x] Actual-client authored public `#osu` and private messages,
+      channel join/part, friends add/remove, explicit logout/re-login
+      with peer-observed presence, and post-restart chat recovery
+      verified (social suite 12/12 PASS; `20261220-080959-social-suite3`).
+- [x] Missing stable web endpoints (`bancho_connect.php`,
+      `osu-getfriends.php`, `osu-getbeatmapinfo.php`,
+      `osu-osz2-getscores.php`, avatar host), stable filename resolution,
+      category-specific PostgreSQL leaderboard ordering and
+      personal-best rank implemented and verified; persisted-session
+      presence/chat routing restored after restart (`411538c`,
+      `b832fb6`, `38b8b82`, `ffe2a2c`).
+- [x] Stable beatmap import/metadata, gameplay rendering, mouse +
+      keyboard play, completion/results screens, and Stable leaderboard
+      retrieval verified with the actual client (gameplay suite core
+      PASS; `20261220-082659-gameplay-suite4`); leaderboard rows were
+      explicitly lab-seeded synthetic data, not online submissions.
+- [x] Stable score-submission investigation complete: actual client
+      POST observed → honest 404; v0.4.2 crates.io re-evaluation found no
+      maintained audited Rijndael-256-CBC implementation, so the blocker
+      is retained (docs/protocol/score-submission.md, ADR-0005).
+- [ ] Audible audio playback remains manual/NOT TESTED (output device
+      detected; no automated audible check).
+- [x] Release v0.4.2 tagged/pushed with limitations documented
+      (2026-12-20).
 
-## Later milestones (not part of v0.4.1)
+## Later milestones (not part of v0.4.2)
 
 - Bancho TCP transport (port 13381-style listener).
 - Multiplayer rooms (stable protocol) and lazer SignalR
   spectator/multiplayer hubs.
 - Spectator (stable frames + lazer hub), including the lazer
   spectator-hub replay upload transport.
-- Stable actual-client verification (blocked environmentally: Wine
-  startup crashes, no XTEST mouse input under Wine).
+- Further stable coverage: score submission once an audited
+  Rijndael-256-CBC implementation exists, tournament client.
 - Nagoya Credits economy (`nagoya-economy`) — only after core stability.
