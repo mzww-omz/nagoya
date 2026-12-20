@@ -487,3 +487,161 @@ async fn postgres_score_record_and_leaderboard_round_trip() {
     assert_eq!(global.total, 1);
     assert_eq!(global.items[0].user_id, user.id);
 }
+
+/// Full-ranking recalculation over PostgreSQL (v0.4.1): the SQL
+/// aggregation paths reproduce the incrementally maintained state and
+/// the bucket replacement is transactional.
+#[tokio::test]
+async fn postgres_recalculation_rebuilds_bucket() {
+    let _guard = DB_LOCK.lock().await;
+    let storage = require_db!();
+    let storage = Arc::new(storage);
+    sqlx::query("TRUNCATE TABLE scores, player_statistics RESTART IDENTITY CASCADE")
+        .execute(storage.pool())
+        .await
+        .expect("truncate scores");
+    let accounts = AccountService::new(storage.clone(), AuthRateLimit::default());
+    let alice = accounts
+        .register("alice", MD5_OF_PASSWORD, CredentialKind::StableMd5Hex)
+        .await
+        .unwrap()
+        .id;
+    let bob = accounts
+        .register("bob", MD5_OF_PASSWORD, CredentialKind::StableMd5Hex)
+        .await
+        .unwrap()
+        .id;
+
+    let repo = storage.as_ref() as &dyn nagoya_core::ScoreRepository;
+    let ranking = nagoya_core::RankingService::new(storage.clone());
+    let bucket = (
+        nagoya_domain::Ruleset::Osu,
+        nagoya_domain::RankingCategory::Vanilla,
+        nagoya_domain::RankingPartition::Stable,
+    );
+
+    // Two players, one competitive score each (pp present).
+    for (user, key, pp, total) in [
+        (alice, "rec-pg-alice", 200.0, 1_000_000i64),
+        (bob, "rec-pg-bob", 100.0, 500_000i64),
+    ] {
+        let score = nagoya_domain::Score {
+            id: nagoya_domain::ScoreId(0),
+            user_id: user,
+            beatmap_id: nagoya_domain::BeatmapId::new_trusted(75 + pp as u64),
+            ruleset: bucket.0,
+            mods: nagoya_domain::ModConfiguration::stable_nomod(),
+            ranking_category: bucket.1,
+            client_kind: nagoya_domain::ClientKind::Stable {
+                version: "b20240101".to_owned(),
+            },
+            submission_key: key.to_owned(),
+            counts: nagoya_domain::HitCounts {
+                n300: 300,
+                n100: 0,
+                n50: 0,
+                n_geki: 0,
+                n_katu: 0,
+                n_miss: 0,
+            },
+            judgement_stats: None,
+            grade: nagoya_domain::Grade::X,
+            passed: true,
+            perfect: false,
+            client_total_score: total,
+            client_accuracy: None,
+            client_max_combo: 300,
+            accuracy_percent: 100.0,
+            accuracy_source: nagoya_domain::AccuracySource::ServerComputed,
+            competitive: true,
+            unranked_reason: None,
+            performance: Some(nagoya_domain::PerformanceAttributes {
+                pp,
+                algorithm_version: "rosu-pp/4.0.1".to_owned(),
+                inputs_digest: "rec".to_owned(),
+            }),
+            replay: None,
+            submitted_at: nagoya_domain::Timestamp::from_unix(1_700_000_000),
+        };
+        let record = nagoya_core::ScoreRecord {
+            score,
+            stats: nagoya_core::StatsUpdate {
+                user_id: user,
+                ruleset: bucket.0,
+                category: bucket.1,
+                partition: bucket.2,
+                play_count_delta: 1,
+                pass_count_delta: 1,
+                ranked_score_delta: total,
+                total_score_delta: total,
+                weighted_pp: Some(pp),
+                weighted_accuracy: Some(100.0),
+            },
+        };
+        repo.record_submission(&record).await.unwrap();
+    }
+
+    let alice_before = ranking
+        .player_statistics(alice, bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(alice_before.play_count, 1);
+
+    // Corrupt the derived state, then recalculate.
+    let mut corrupted = alice_before.clone();
+    corrupted.play_count = 42;
+    corrupted.weighted_pp = 0.0;
+    repo.replace_bucket_statistics(bucket.0, bucket.1, bucket.2, &[corrupted])
+        .await
+        .unwrap();
+    // Bob's row was removed by the corruption replace; recalculation
+    // must rebuild both players from the scores.
+    assert!(ranking
+        .player_statistics(bob, bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap()
+        .is_none());
+
+    let report = ranking
+        .recalculate_bucket(bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap();
+    assert_eq!(report.users, 2);
+
+    let alice_after = ranking
+        .player_statistics(alice, bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap()
+        .unwrap();
+    let bob_after = ranking
+        .player_statistics(bob, bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(alice_after.play_count, 1);
+    assert_eq!(alice_after.ranked_score, 1_000_000);
+    assert_eq!(bob_after.play_count, 1);
+    assert_eq!(bob_after.ranked_score, 500_000);
+    // Weighted totals use the pinned 0.95^i + bonus formula over the
+    // best performances (single score each here).
+    let expected_alice = nagoya_ranking::weighted_pp(&[200.0]);
+    let expected_bob = nagoya_ranking::weighted_pp(&[100.0]);
+    assert!((alice_after.weighted_pp - expected_alice).abs() < 1e-9);
+    assert!((bob_after.weighted_pp - expected_bob).abs() < 1e-9);
+    assert_eq!(alice_after.global_rank, Some(1));
+    assert_eq!(bob_after.global_rank, Some(2));
+
+    // Reproducible: a second run converges to the same state.
+    ranking
+        .recalculate_bucket(bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap();
+    let alice_again = ranking
+        .player_statistics(alice, bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!((alice_again.weighted_pp - alice_after.weighted_pp).abs() < 1e-12);
+    assert_eq!(alice_again.global_rank, Some(1));
+}

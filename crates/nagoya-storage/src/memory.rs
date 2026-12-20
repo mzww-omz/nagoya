@@ -556,6 +556,73 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
             .collect();
         Ok(nagoya_ranking::Page::of(items, total, page))
     }
+
+    async fn users_with_scores(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Vec<nagoya_domain::UserId>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut users: Vec<nagoya_domain::UserId> = inner
+            .scores_by_id
+            .values()
+            .filter(|s| {
+                s.ruleset == ruleset
+                    && s.ranking_category == category
+                    && nagoya_domain::RankingPartition::of(&s.client_kind) == partition
+            })
+            .map(|s| s.user_id)
+            .collect();
+        users.sort_by_key(|u| u.get());
+        users.dedup();
+        Ok(users)
+    }
+
+    async fn user_score_totals(
+        &self,
+        user_id: nagoya_domain::UserId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<nagoya_core::ScoreTotals, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut totals = nagoya_core::ScoreTotals::default();
+        for score in inner.scores_by_id.values().filter(|s| {
+            s.user_id == user_id
+                && s.ruleset == ruleset
+                && s.ranking_category == category
+                && nagoya_domain::RankingPartition::of(&s.client_kind) == partition
+        }) {
+            totals.play_count += 1;
+            totals.pass_count += i64::from(score.passed);
+            totals.total_score += score.client_total_score;
+            if score.competitive {
+                totals.ranked_score += score.client_total_score;
+            }
+        }
+        Ok(totals)
+    }
+
+    async fn replace_bucket_statistics(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        rows: &[nagoya_domain::PlayerStatistics],
+    ) -> Result<(), StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner
+            .statistics
+            .retain(|key, _| !(key.1 == ruleset && key.2 == category && key.3 == partition));
+        for row in rows {
+            inner.statistics.insert(
+                (row.user_id.get(), ruleset, category, partition),
+                row.clone(),
+            );
+        }
+        Ok(())
+    }
 }
 
 /// Bound on live pending tokens in the in-memory adapter (bounded

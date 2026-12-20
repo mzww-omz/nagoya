@@ -151,6 +151,18 @@ pub struct ScoreRecord {
     pub stats: StatsUpdate,
 }
 
+/// Aggregate counters over all of a user's accepted scores in a
+/// ranking bucket (input to full-ranking recalculation).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScoreTotals {
+    pub play_count: i64,
+    pub pass_count: i64,
+    /// Sum of total_score over competitive scores.
+    pub ranked_score: i64,
+    /// Sum of total_score over all accepted scores.
+    pub total_score: i64,
+}
+
 /// Persistence port for scores, leaderboards and player statistics.
 ///
 /// `record_submission` is the transactional boundary: the score insert
@@ -226,6 +238,37 @@ pub trait ScoreRepository: Send + Sync {
         partition: nagoya_domain::RankingPartition,
         page: nagoya_ranking::PageRequest,
     ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, StorageError>;
+
+    /// All user IDs with at least one accepted score in a bucket
+    /// (input to full-ranking recalculation), sorted ascending.
+    async fn users_with_scores(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Vec<UserId>, StorageError>;
+
+    /// Aggregate counters over all of a user's accepted scores in a
+    /// bucket (input to full-ranking recalculation).
+    async fn user_score_totals(
+        &self,
+        user_id: UserId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<ScoreTotals, StorageError>;
+
+    /// Transactionally replace every statistics row of a bucket with
+    /// `rows` (full-ranking recalculation, v0.4.1). The rows carry
+    /// their final global ranks; the replacement is all-or-nothing so
+    /// a failed recalculation never leaves a partially rebuilt bucket.
+    async fn replace_bucket_statistics(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        rows: &[nagoya_domain::PlayerStatistics],
+    ) -> Result<(), StorageError>;
 }
 
 /// The lifecycle state of a pending score submission token.

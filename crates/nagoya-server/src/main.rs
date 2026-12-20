@@ -92,6 +92,14 @@ enum Command {
     ResolveReport(AdminResolveArgs),
     /// List the moderation audit log (moderator only).
     ListModerationActions(AdminActionsArgs),
+    /// Rebuild player statistics and global ranks from the stored
+    /// scores (safe ranking recalculation, v0.4.1).
+    ///
+    /// Reproducible: the result is a pure function of the stored scores
+    /// and the pinned aggregation policy, so re-running converges to
+    /// the same state and repairs drift from interrupted updates. Each
+    /// bucket is replaced transactionally.
+    RecalculateRankings(RecalculateRankingsArgs),
 }
 
 /// Common arguments for administrative commands. Authorization: the
@@ -225,6 +233,25 @@ struct AdminActionsArgs {
     /// Filter by target username.
     #[arg(long)]
     username: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+struct RecalculateRankingsArgs {
+    /// PostgreSQL URL; unset = in-memory storage (ephemeral, dev only).
+    #[arg(long, env = "NAGOYA_DATABASE_URL")]
+    database_url: Option<String>,
+
+    /// Only recalculate this ruleset (osu, taiko, fruits, mania).
+    #[arg(long)]
+    ruleset: Option<String>,
+
+    /// Only recalculate this category (vanilla, relax, autopilot).
+    #[arg(long)]
+    category: Option<String>,
+
+    /// Only recalculate this client partition (stable, lazer).
+    #[arg(long)]
+    partition: Option<String>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -372,6 +399,7 @@ async fn main() -> anyhow::Result<()> {
         Command::ListReports(args) => admin_list_reports(args).await,
         Command::ResolveReport(args) => admin_resolve_report(args).await,
         Command::ListModerationActions(args) => admin_list_actions(args).await,
+        Command::RecalculateRankings(args) => admin_recalculate_rankings(args).await,
     }
 }
 
@@ -1017,6 +1045,77 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     })
     .await?;
     info!("nagoya server stopped");
+    Ok(())
+}
+
+/// Rebuild ranking statistics from the stored scores.
+///
+/// Operator-trust command (runs on the server host with direct storage
+/// access, like the other administrative commands); it changes no
+/// scores, only the derived player_statistics rows, and each bucket is
+/// replaced in one transaction.
+async fn admin_recalculate_rankings(args: RecalculateRankingsArgs) -> anyhow::Result<()> {
+    let ruleset = match args.ruleset.as_deref() {
+        Some(raw) => Some(
+            nagoya_domain::Ruleset::from_lazer_short_name(raw).ok_or_else(|| {
+                anyhow::anyhow!("invalid ruleset '{raw}' (expected osu|taiko|fruits|mania)")
+            })?,
+        ),
+        None => None,
+    };
+    let category = match args.category.as_deref() {
+        Some(raw) => Some(nagoya_domain::RankingCategory::parse(raw).ok_or_else(|| {
+            anyhow::anyhow!("invalid category '{raw}' (expected vanilla|relax|autopilot)")
+        })?),
+        None => None,
+    };
+    let partition =
+        match args.partition.as_deref() {
+            Some(raw) => Some(nagoya_domain::RankingPartition::parse(raw).ok_or_else(|| {
+                anyhow::anyhow!("invalid partition '{raw}' (expected stable|lazer)")
+            })?),
+            None => None,
+        };
+
+    let storage = connect_storage(args.database_url.as_deref()).await?;
+    let ranking = nagoya_core::RankingService::new(storage.score_repository());
+
+    let rulesets: Vec<nagoya_domain::Ruleset> = match ruleset {
+        Some(r) => vec![r],
+        None => nagoya_domain::Ruleset::ALL.to_vec(),
+    };
+    let categories: Vec<nagoya_domain::RankingCategory> = match category {
+        Some(c) => vec![c],
+        None => nagoya_domain::RankingCategory::ALL.to_vec(),
+    };
+    let partitions: Vec<nagoya_domain::RankingPartition> = match partition {
+        Some(p) => vec![p],
+        None => nagoya_domain::RankingPartition::ALL.to_vec(),
+    };
+
+    let mut recalculated = 0u64;
+    for ruleset in rulesets {
+        for category in categories.iter().copied() {
+            if !category.supports(ruleset) {
+                continue;
+            }
+            for partition in partitions.iter().copied() {
+                let report = ranking
+                    .recalculate_bucket(ruleset, category, partition)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("recalculation failed: {e}"))?;
+                println!(
+                    "recalculated {} / {} / {}: {} player row(s)",
+                    report.ruleset.lazer_short_name(),
+                    report.category.as_str(),
+                    report.partition.as_str(),
+                    report.users
+                );
+                recalculated += 1;
+            }
+        }
+    }
+    println!("recalculated {recalculated} bucket(s)");
     Ok(())
 }
 

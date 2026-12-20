@@ -885,3 +885,183 @@ async fn leaderboard_pagination_and_deterministic_ordering() {
         stats.weighted_pp
     );
 }
+
+/// Full-ranking recalculation (v0.4.1): the rebuilt statistics are a
+/// pure function of the stored scores — reproducible, repairing drift,
+/// and consistent across multiple players.
+#[tokio::test]
+async fn recalculation_rebuilds_statistics_reproducibly() {
+    let f = Fixture::new();
+    let alice = f.register("alice").await;
+    let bob = f.register("bob").await;
+
+    // Alice: one strong pass; Bob: one weaker pass and one failed play.
+    let strong = f
+        .scores
+        .submit(
+            alice,
+            f.submission(
+                alice,
+                "rec-alice-1",
+                nagoya_domain::ModConfiguration::stable_nomod(),
+                f.ss_counts(),
+                1_000_000,
+                300,
+                true,
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(strong.score.competitive);
+    let alice_pp = strong.score.performance.as_ref().unwrap().pp;
+    // Bob's pass is weaker (250 greats + 50 hundreds → 88.9% accuracy).
+    let mut bob_counts = f.ss_counts();
+    bob_counts.n300 = 250;
+    bob_counts.n100 = 50;
+    f.scores
+        .submit(
+            bob,
+            f.submission(
+                bob,
+                "rec-bob-1",
+                nagoya_domain::ModConfiguration::stable_nomod(),
+                bob_counts,
+                500_000,
+                300,
+                true,
+            ),
+        )
+        .await
+        .unwrap();
+    let mut failed_counts = f.ss_counts();
+    failed_counts.n_miss = 300;
+    failed_counts.n300 = 0;
+    f.scores
+        .submit(
+            bob,
+            f.submission(
+                bob,
+                "rec-bob-2",
+                nagoya_domain::ModConfiguration::stable_nomod(),
+                failed_counts,
+                0,
+                0,
+                false,
+            ),
+        )
+        .await
+        .unwrap();
+
+    // Snapshot the incrementally maintained statistics.
+    let bucket = (
+        Ruleset::Osu,
+        RankingCategory::Vanilla,
+        RankingPartition::Stable,
+    );
+    let alice_before = f
+        .ranking
+        .player_statistics(alice, bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap()
+        .unwrap();
+    let bob_before = f
+        .ranking
+        .player_statistics(bob, bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(alice_before.play_count, 1);
+    assert_eq!(bob_before.play_count, 2);
+    assert_eq!(bob_before.pass_count, 1);
+    assert!(alice_before.weighted_pp > bob_before.weighted_pp);
+    assert_eq!(alice_before.global_rank, Some(1));
+    assert_eq!(bob_before.global_rank, Some(2));
+
+    // Corrupt the derived state (simulated drift from an interrupted
+    // update): recalculation must repair it exactly.
+    {
+        use nagoya_core::ScoreRepository;
+        let repo = f.storage.as_ref() as &dyn ScoreRepository;
+        let mut corrupted = alice_before.clone();
+        corrupted.play_count = 999;
+        corrupted.weighted_pp = 0.0;
+        corrupted.global_rank = Some(50);
+        repo.replace_bucket_statistics(
+            bucket.0,
+            bucket.1,
+            bucket.2,
+            &[corrupted, {
+                let mut b = bob_before.clone();
+                b.play_count = 0;
+                b
+            }],
+        )
+        .await
+        .unwrap();
+    }
+
+    // Recalculate: both players' rows are rebuilt from the scores.
+    let report = f
+        .ranking
+        .recalculate_bucket(bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap();
+    assert_eq!(report.users, 2);
+
+    let alice_after = f
+        .ranking
+        .player_statistics(alice, bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap()
+        .unwrap();
+    let bob_after = f
+        .ranking
+        .player_statistics(bob, bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Counters and weighted totals match the incremental state.
+    assert_eq!(alice_after.play_count, alice_before.play_count);
+    assert_eq!(alice_after.pass_count, alice_before.pass_count);
+    assert_eq!(alice_after.ranked_score, alice_before.ranked_score);
+    assert_eq!(alice_after.total_score, alice_before.total_score);
+    assert!(
+        (alice_after.weighted_pp - alice_before.weighted_pp).abs() < 1e-9,
+        "weighted pp reproduced: {} vs {}",
+        alice_after.weighted_pp,
+        alice_before.weighted_pp
+    );
+    assert!((alice_after.weighted_accuracy - alice_before.weighted_accuracy).abs() < 1e-9);
+    assert_eq!(bob_after.play_count, 2);
+    assert_eq!(bob_after.pass_count, 1);
+    assert_eq!(alice_after.global_rank, Some(1));
+    assert_eq!(bob_after.global_rank, Some(2));
+    assert!(alice_after.weighted_pp > 0.0);
+    assert!(alice_pp > 0.0);
+
+    // Reproducible: re-running converges to the same state.
+    f.ranking
+        .recalculate_bucket(bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap();
+    let alice_again = f
+        .ranking
+        .player_statistics(alice, bucket.0, bucket.1, bucket.2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(alice_again.play_count, alice_after.play_count);
+    assert!((alice_again.weighted_pp - alice_after.weighted_pp).abs() < 1e-12);
+    assert_eq!(alice_again.global_rank, alice_after.global_rank);
+
+    // The global ranking reflects both players in the right order.
+    let global = f
+        .ranking
+        .global_ranking(bucket.0, bucket.1, bucket.2, PageRequest::first())
+        .await
+        .unwrap();
+    assert_eq!(global.items.len(), 2);
+    assert_eq!(global.items[0].user_id, alice);
+    assert_eq!(global.items[1].user_id, bob);
+}

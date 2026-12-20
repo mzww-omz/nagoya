@@ -647,4 +647,121 @@ impl ScoreRepository for PostgresStorage {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Page::of(items, total as u64, page))
     }
+
+    async fn users_with_scores(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Vec<nagoya_domain::UserId>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT user_id FROM scores
+             WHERE ruleset = $1 AND category = $2 AND client_kind = $3
+             ORDER BY user_id",
+        )
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .fetch_all(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                row.try_get::<i32, _>("user_id")
+                    .map(nagoya_domain::UserId::new_trusted)
+                    .map_err(|e| StorageError::Other(e.to_string()))
+            })
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    async fn user_score_totals(
+        &self,
+        user_id: nagoya_domain::UserId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<nagoya_core::ScoreTotals, StorageError> {
+        let row = sqlx::query(
+            "SELECT COUNT(*) AS play_count,
+                    COALESCE(SUM(CASE WHEN passed THEN 1 ELSE 0 END), 0)::bigint AS pass_count,
+                    COALESCE(SUM(total_score) FILTER (WHERE competitive), 0)::bigint AS ranked_score,
+                    COALESCE(SUM(total_score), 0)::bigint AS total_score
+             FROM scores
+             WHERE user_id = $1 AND ruleset = $2 AND category = $3 AND client_kind = $4",
+        )
+        .bind(user_id.get())
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .fetch_one(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(nagoya_core::ScoreTotals {
+            play_count: row
+                .try_get("play_count")
+                .map_err(|e| StorageError::Other(e.to_string()))?,
+            pass_count: row
+                .try_get("pass_count")
+                .map_err(|e| StorageError::Other(e.to_string()))?,
+            ranked_score: row
+                .try_get("ranked_score")
+                .map_err(|e| StorageError::Other(e.to_string()))?,
+            total_score: row
+                .try_get("total_score")
+                .map_err(|e| StorageError::Other(e.to_string()))?,
+        })
+    }
+
+    async fn replace_bucket_statistics(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        rows: &[nagoya_domain::PlayerStatistics],
+    ) -> Result<(), StorageError> {
+        let mut tx = self
+            .pool()
+            .begin()
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        sqlx::query(
+            "DELETE FROM player_statistics
+             WHERE ruleset = $1 AND category = $2 AND partition = $3",
+        )
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        for row in rows {
+            sqlx::query(
+                "INSERT INTO player_statistics
+                     (user_id, ruleset, category, partition, play_count, pass_count,
+                      ranked_score, total_score, weighted_pp, weighted_accuracy,
+                      global_rank, updated_at)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+            )
+            .bind(row.user_id.get())
+            .bind(ruleset.lazer_short_name())
+            .bind(category.as_str())
+            .bind(partition.as_str())
+            .bind(row.play_count)
+            .bind(row.pass_count)
+            .bind(row.ranked_score)
+            .bind(row.total_score)
+            .bind(row.weighted_pp)
+            .bind(row.weighted_accuracy)
+            .bind(row.global_rank.map(|r| r as i32))
+            .bind(row.updated_at.unix())
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        }
+        tx.commit()
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(())
+    }
 }

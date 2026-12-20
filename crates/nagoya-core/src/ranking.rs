@@ -8,9 +8,13 @@
 use std::sync::Arc;
 
 use nagoya_domain::{
-    BeatmapId, PlayerStatistics, RankingCategory, RankingPartition, Ruleset, Score, UserId,
+    BeatmapId, PlayerStatistics, RankingCategory, RankingPartition, Ruleset, Score, Timestamp,
+    UserId,
 };
-use nagoya_ranking::{LeaderboardQuery, Page, PageError, PageRequest};
+use nagoya_ranking::{
+    best_per_beatmap, weighted_accuracy, weighted_pp, LeaderboardQuery, Page, PageError,
+    PageRequest, GLOBAL_BEST_LIMIT,
+};
 use thiserror::Error;
 
 use crate::ports::{ScoreRepository, StorageError};
@@ -133,4 +137,111 @@ impl RankingService {
             .global_ranking(ruleset, category, partition, page)
             .await?)
     }
+
+    /// Rebuild every statistics row of a bucket from the stored scores
+    /// (v0.4.1, administrative recalculation).
+    ///
+    /// Reproducible: the result is a pure function of the stored scores
+    /// and the pinned aggregation policy (`nagoya_ranking`), so running
+    /// it repeatedly converges to the same state and repairs any drift
+    /// caused by interrupted updates. The replacement is transactional
+    /// at the adapter (`replace_bucket_statistics`).
+    ///
+    /// The recomputation mirrors the incremental path in
+    /// `ScoreService::stats_update` exactly: counters aggregate over all
+    /// accepted scores; weighted totals use the player's best score per
+    /// beatmap (at most [`GLOBAL_BEST_LIMIT`] considered) with the
+    /// pinned 0.95ⁱ weighting — computed for Vanilla only, since Relax
+    /// and Autopilot have no performance model (their weighted totals
+    /// stay zero, as in the incremental path).
+    ///
+    /// Global ranks follow the incremental semantics: 1 + the number of
+    /// other players in the bucket with a strictly higher weighted pp.
+    pub async fn recalculate_bucket(
+        &self,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+    ) -> Result<RecalculateReport, RankingError> {
+        if !category.supports(ruleset) {
+            return Err(RankingError::UnsupportedCategory { category, ruleset });
+        }
+        let users = self
+            .scores
+            .users_with_scores(ruleset, category, partition)
+            .await?;
+        let now = Timestamp::now();
+        let mut rows: Vec<PlayerStatistics> = Vec::with_capacity(users.len());
+        for user_id in &users {
+            let totals = self
+                .scores
+                .user_score_totals(*user_id, ruleset, category, partition)
+                .await?;
+            let (weighted_pp_value, weighted_accuracy_value) =
+                if category == RankingCategory::Vanilla {
+                    let bests = self
+                        .scores
+                        .player_bests(
+                            *user_id,
+                            ruleset,
+                            category,
+                            partition,
+                            GLOBAL_BEST_LIMIT as u32,
+                        )
+                        .await?;
+                    let bests = best_per_beatmap(bests, category);
+                    let pps: Vec<f64> = bests
+                        .iter()
+                        .filter_map(|s| s.performance.as_ref().map(|p| p.pp))
+                        .collect();
+                    let accs: Vec<(f64, f64)> = bests
+                        .iter()
+                        .filter_map(|s| s.performance.as_ref().map(|p| (p.pp, s.accuracy_percent)))
+                        .collect();
+                    (weighted_pp(&pps), weighted_accuracy(&accs))
+                } else {
+                    (0.0, 0.0)
+                };
+            rows.push(PlayerStatistics {
+                user_id: *user_id,
+                ruleset,
+                category,
+                partition,
+                play_count: totals.play_count,
+                pass_count: totals.pass_count,
+                ranked_score: totals.ranked_score,
+                total_score: totals.total_score,
+                weighted_pp: weighted_pp_value,
+                weighted_accuracy: weighted_accuracy_value,
+                global_rank: None, // assigned below
+                updated_at: now,
+            });
+        }
+        // Global ranks: 1 + players with a strictly higher weighted pp
+        // (the incremental update's semantics; deterministic).
+        let pps: Vec<f64> = rows.iter().map(|r| r.weighted_pp).collect();
+        for (row, pp) in rows.iter_mut().zip(pps.iter()) {
+            let higher = pps.iter().filter(|other| *other > pp).count();
+            row.global_rank = Some(higher as u32 + 1);
+        }
+        self.scores
+            .replace_bucket_statistics(ruleset, category, partition, &rows)
+            .await?;
+        Ok(RecalculateReport {
+            ruleset,
+            category,
+            partition,
+            users: rows.len() as u64,
+        })
+    }
+}
+
+/// The outcome of a bucket recalculation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecalculateReport {
+    pub ruleset: Ruleset,
+    pub category: RankingCategory,
+    pub partition: RankingPartition,
+    /// The number of player rows rebuilt.
+    pub users: u64,
 }
