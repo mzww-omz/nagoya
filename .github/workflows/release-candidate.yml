@@ -1,0 +1,49 @@
+name: Release candidate packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            binary: nagoya
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            binary: nagoya
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            binary: nagoya.exe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build native server
+        run: cargo build --locked -p nagoya-server --all-features --release --target ${{ matrix.target }}
+      - name: Native smoke test
+        run: ./target/${{ matrix.target }}/release/${{ matrix.binary }} --version
+      - name: Package and checksum
+        run: python tools/quality/package_release.py pack --binary target/${{ matrix.target }}/release/${{ matrix.binary }} --target ${{ matrix.target }} --output release-candidate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nagoya-${{ matrix.target }}-${{ github.sha }}
+          path: release-candidate/*
+          if-no-files-found: error
+          retention-days: 14
