@@ -353,3 +353,9 @@ Interactive GUI verification (windowing, wgpu rendering, real audio,
 OS raw input) is **not yet implemented** (documented milestone gap,
 ADR-0015); actual-client skin/gameplay comparison on macOS is coordinated
 with the separate Mac verification branch and `tools/client-lab/`.
+
+## Quality engineering and release candidates
+
+See [Quality engineering and release candidates](quality/engineering.md)
+for CI gates, dependency policy, native packaging, checksum verification,
+reproducibility limitations and the cross-client regression strategy.
