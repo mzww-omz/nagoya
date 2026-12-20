@@ -516,9 +516,15 @@ async fn users_lookup_reports_profile_and_online_presence() {
     assert_eq!(users[0]["is_active"], true);
     assert_eq!(users[0]["is_bot"], false);
     assert_eq!(users[0]["support_level"], 0);
-    assert_eq!(users[0]["session_verification_method"], serde_json::Value::Null);
+    assert_eq!(
+        users[0]["session_verification_method"],
+        serde_json::Value::Null
+    );
     let join_date = users[0]["join_date"].as_str().unwrap();
-    assert!(join_date.ends_with("+00:00"), "join_date shape: {join_date}");
+    assert!(
+        join_date.ends_with("+00:00"),
+        "join_date shape: {join_date}"
+    );
     assert_eq!(
         users[0]["avatar_url"],
         format!("https://a.ppy.sh/{}", alice.id.get())
@@ -538,16 +544,24 @@ async fn users_lookup_reports_profile_and_online_presence() {
     assert_eq!(json["users"].as_array().unwrap().len(), 2);
 
     // Authentication and parameter validation.
-    let (status, _) = server
-        .http("GET", &path, None, "")
-        .await;
+    let (status, _) = server.http("GET", &path, None, "").await;
     assert_eq!(status, 401, "unauthenticated lookup must be rejected");
     let (status, _) = server
-        .http("GET", "/api/v2/users/lookup/?ids[]=0", Some(&alice_token), "")
+        .http(
+            "GET",
+            "/api/v2/users/lookup/?ids[]=0",
+            Some(&alice_token),
+            "",
+        )
         .await;
     assert_eq!(status, 400, "non-positive ids must be rejected");
     let (status, _) = server
-        .http("GET", "/api/v2/users/lookup/?ids[]=nope", Some(&alice_token), "")
+        .http(
+            "GET",
+            "/api/v2/users/lookup/?ids[]=nope",
+            Some(&alice_token),
+            "",
+        )
         .await;
     assert_eq!(status, 400, "malformed ids must be rejected");
     let too_many = (1..=51)
