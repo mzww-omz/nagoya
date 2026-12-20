@@ -99,44 +99,210 @@ pub enum LocalProviderError {
     ArchiveTooLarge(u64),
 }
 
-/// Parse the [Difficulty] section of an .osu file into
-/// (hp_drain, circle_size, overall_difficulty, approach_rate).
+/// Facts parsed out of an .osu file body: the [Difficulty] attributes
+/// plus display statistics the lazer set page renders (BPM, drain
+/// time, object counts).
 ///
-/// Bounded: at most 512 lines are scanned and only the [Difficulty]
-/// section is read. Missing keys fall back to the osu! defaults
-/// (5.0; ApproachRate falls back to OverallDifficulty, matching the
-/// stable client's behaviour for older file formats).
-fn parse_difficulty(bytes: &[u8]) -> (f32, f32, f32, f32) {
+/// Bounded: at most [`MAX_CONTENT_SCAN_LINES`] lines are scanned and
+/// at most [`MAX_TIMING_POINTS`] timing points are retained; counts
+/// saturate rather than reading unbounded input.
+///
+/// Approximations (display statistics only, never score inputs):
+/// - BPM is the most common uninherited beat length.
+/// - Slider end times use the timing point active at the slider's
+///   start; mid-slider SV changes are not integrated.
+/// - `total_length_ms` runs from zero to the last object end (audio
+///   lead-out is not included).
+struct OsuFileFacts {
+    hp_drain: f32,
+    circle_size: f32,
+    overall_difficulty: f32,
+    approach_rate: f32,
+    bpm: Option<f64>,
+    hit_length_ms: u64,
+    total_length_ms: u64,
+    count_circles: u32,
+    count_sliders: u32,
+    count_spinners: u32,
+}
+
+/// Maximum lines scanned when parsing an .osu file body.
+const MAX_CONTENT_SCAN_LINES: usize = 200_000;
+/// Maximum timing points retained for BPM/SV lookups.
+const MAX_TIMING_POINTS: usize = 8_192;
+
+fn parse_osu_facts(bytes: &[u8]) -> OsuFileFacts {
     let text = String::from_utf8_lossy(bytes);
-    let mut hp = 5.0f32;
-    let mut cs = 5.0f32;
-    let mut od = 5.0f32;
-    let mut ar: Option<f32> = None;
-    let mut in_difficulty = false;
-    for line in text.lines().take(512) {
+    let mut facts = OsuFileFacts {
+        hp_drain: 5.0,
+        circle_size: 5.0,
+        overall_difficulty: 5.0,
+        approach_rate: f32::NAN,
+        bpm: None,
+        hit_length_ms: 0,
+        total_length_ms: 0,
+        count_circles: 0,
+        count_sliders: 0,
+        count_spinners: 0,
+    };
+    let mut slider_multiplier = 1.0f64;
+    // (time_ms, beat_length_ms, inherited) in file order.
+    let mut timing: Vec<(f64, f64, bool)> = Vec::new();
+    // Uninherited beat lengths with their occurrence counts, for the
+    // BPM mode. Bounded to MAX_TIMING_POINTS distinct entries.
+    let mut beat_counts: Vec<(f64, u32)> = Vec::new();
+    let mut first_object_ms: Option<f64> = None;
+    let mut last_object_end_ms: f64 = 0.0;
+    let mut section = "";
+    for line in text.lines().take(MAX_CONTENT_SCAN_LINES) {
         let line = line.trim();
         if line.starts_with('[') {
-            in_difficulty = line.eq_ignore_ascii_case("[difficulty]");
+            section = line.trim_start_matches('[').trim_end_matches(']');
             continue;
         }
-        if !in_difficulty {
+        if line.is_empty() {
             continue;
         }
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        let Ok(value) = value.trim().parse::<f32>() else {
-            continue;
-        };
-        match key.trim().to_ascii_lowercase().as_str() {
-            "hpdrainrate" => hp = value,
-            "circlesize" => cs = value,
-            "overalldifficulty" => od = value,
-            "approachrate" => ar = Some(value),
-            _ => {}
+        if section.eq_ignore_ascii_case("difficulty") {
+            let Some((key, value)) = line.split_once(':') else {
+                continue;
+            };
+            let Ok(value) = value.trim().parse::<f64>() else {
+                continue;
+            };
+            match key.trim().to_ascii_lowercase().as_str() {
+                "hpdrainrate" => facts.hp_drain = value as f32,
+                "circlesize" => facts.circle_size = value as f32,
+                "overalldifficulty" => facts.overall_difficulty = value as f32,
+                "approachrate" => facts.approach_rate = value as f32,
+                "slidermultiplier" => slider_multiplier = value.max(0.01),
+                _ => {}
+            }
+        } else if section.eq_ignore_ascii_case("timingpoints") {
+            if timing.len() >= MAX_TIMING_POINTS {
+                continue;
+            }
+            let fields: Vec<&str> = line.split(',').collect();
+            if fields.len() < 2 {
+                continue;
+            }
+            let (Ok(time), Ok(beat_length)) = (
+                fields[0].trim().parse::<f64>(),
+                fields[1].trim().parse::<f64>(),
+            ) else {
+                continue;
+            };
+            // Field 7 (index 6) is the uninherited flag; absence means
+            // uninherited in older file formats.
+            let inherited = fields
+                .get(6)
+                .and_then(|f| f.trim().parse::<i32>().ok())
+                .map(|v| v == 0)
+                .unwrap_or(false);
+            timing.push((time, beat_length, inherited));
+            if !inherited && beat_length > 0.0 {
+                match beat_counts.iter().position(|(b, _)| *b == beat_length) {
+                    Some(idx) => {
+                        beat_counts[idx].1 = beat_counts[idx].1.saturating_add(1);
+                    }
+                    None if beat_counts.len() < MAX_TIMING_POINTS => {
+                        beat_counts.push((beat_length, 1));
+                    }
+                    None => {}
+                }
+            }
+        } else if section.eq_ignore_ascii_case("hitobjects") {
+            let fields: Vec<&str> = line.split(',').collect();
+            if fields.len() < 4 {
+                continue;
+            }
+            let (Ok(_x), Ok(_y), Ok(time), Ok(type_flags)) = (
+                fields[0].trim().parse::<f64>(),
+                fields[1].trim().parse::<f64>(),
+                fields[2].trim().parse::<f64>(),
+                fields[3].trim().parse::<i32>(),
+            ) else {
+                continue;
+            };
+            let is_circle = type_flags & 1 != 0;
+            let is_slider = type_flags & 2 != 0;
+            let is_spinner = type_flags & 8 != 0;
+            let end_ms = if is_spinner {
+                // x,y,time,type,hitSound,endTime
+                fields
+                    .get(5)
+                    .and_then(|f| f.trim().parse::<f64>().ok())
+                    .unwrap_or(time)
+            } else if is_slider {
+                // x,y,time,type,hitSound,curveType|...|pixelLength,...
+                let pixel_length = fields
+                    .get(7)
+                    .and_then(|f| f.trim().parse::<f64>().ok())
+                    .unwrap_or(0.0);
+                time + slider_duration_ms(&timing, time, pixel_length, slider_multiplier)
+            } else {
+                time
+            };
+            if is_circle {
+                facts.count_circles = facts.count_circles.saturating_add(1);
+            }
+            if is_slider {
+                facts.count_sliders = facts.count_sliders.saturating_add(1);
+            }
+            if is_spinner {
+                facts.count_spinners = facts.count_spinners.saturating_add(1);
+            }
+            let start = first_object_ms.get_or_insert(time);
+            *start = start.min(time);
+            last_object_end_ms = last_object_end_ms.max(end_ms);
         }
     }
-    (hp, cs, od, ar.unwrap_or(od))
+    if facts.approach_rate.is_nan() {
+        // Stable falls back to OverallDifficulty for older formats.
+        facts.approach_rate = facts.overall_difficulty;
+    }
+    // BPM = mode of the uninherited beat lengths (ties: last seen,
+    // deterministic for a given file).
+    if let Some((beat_length, _)) = beat_counts.iter().max_by_key(|(_, count)| *count) {
+        facts.bpm = Some(60_000.0 / *beat_length);
+    }
+    if let Some(first) = first_object_ms {
+        facts.hit_length_ms = (last_object_end_ms - first).max(0.0) as u64;
+        facts.total_length_ms = last_object_end_ms.max(0.0) as u64;
+    }
+    facts
+}
+
+/// Slider duration in milliseconds using the timing point active at
+/// the slider's start: `pixelLength / (SliderMultiplier * 100 * SV) *
+/// beatLength`. SV comes from the most recent inherited point
+/// (`-100 / beatLength`); the base beat length from the most recent
+/// uninherited point. Mid-slider changes are not integrated.
+fn slider_duration_ms(
+    timing: &[(f64, f64, bool)],
+    time: f64,
+    pixel_length: f64,
+    slider_multiplier: f64,
+) -> f64 {
+    if pixel_length <= 0.0 {
+        return 0.0;
+    }
+    let mut base_beat = 500.0f64;
+    let mut sv = 1.0f64;
+    for &(t, beat_length, inherited) in timing {
+        if t > time {
+            break;
+        }
+        if inherited {
+            if beat_length < 0.0 {
+                sv = -100.0 / beat_length;
+            }
+        } else if beat_length > 0.0 {
+            base_beat = beat_length;
+            sv = 1.0;
+        }
+    }
+    pixel_length / (slider_multiplier * 100.0 * sv) * base_beat
 }
 
 /// Parse an RFC 3339 timestamp from operator-declared set metadata.
@@ -372,7 +538,7 @@ fn load_set(dir: &Path, set_id: BeatmapsetId) -> Result<SetEntry, LocalProviderE
         let bytes = std::fs::read(&path)
             .map_err(|e| LocalProviderError::InvalidSet(set_id_raw, format!("{file_name}: {e}")))?;
         let md5 = hex_digest(&bytes);
-        let (hp_drain, circle_size, overall_difficulty, approach_rate) = parse_difficulty(&bytes);
+        let facts = parse_osu_facts(&bytes);
         osu_files.insert(beatmap_id, path);
         beatmaps.push(BeatmapMetadata {
             beatmap_id,
@@ -385,10 +551,18 @@ fn load_set(dir: &Path, set_id: BeatmapsetId) -> Result<SetEntry, LocalProviderE
             artist: file.artist.clone(),
             version: diff.version.clone(),
             difficulty_rating: diff.difficulty_rating,
-            hp_drain,
-            circle_size,
-            overall_difficulty,
-            approach_rate,
+            hp_drain: facts.hp_drain,
+            circle_size: facts.circle_size,
+            overall_difficulty: facts.overall_difficulty,
+            approach_rate: facts.approach_rate,
+            // Fall back to the operator-declared set BPM when the file
+            // declares no usable timing point.
+            bpm: facts.bpm.unwrap_or(file.bpm),
+            hit_length_ms: facts.hit_length_ms,
+            total_length_ms: facts.total_length_ms,
+            count_circles: facts.count_circles,
+            count_sliders: facts.count_sliders,
+            count_spinners: facts.count_spinners,
             last_updated: file.last_updated.as_deref().and_then(parse_json_time),
             ranked_date: file.ranked_date.as_deref().and_then(parse_json_time),
         });
@@ -810,5 +984,53 @@ mod tests {
             Err(LocalProviderError::DuplicateBeatmapId(90011))
         ));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_content_stats_from_osu_body() {
+        // 120 BPM (beatLength 500), SV x2 from t=1000 (inherited
+        // beatLength -50), one circle at t=1000, one slider at t=2000
+        // (pixelLength 140 -> 140 / (1.4 * 100 * 2) * 500 = 250ms),
+        // one spinner t=3000..4000.
+        let osu = b"osu file format v14\n\
+             \n[Difficulty]\n\
+             HPDrainRate:6\nCircleSize:4\nOverallDifficulty:8\n\
+             SliderMultiplier:1.4\nSliderTickRate:1\n\
+             \n[TimingPoints]\n\
+             0,500,4,2,0,100,1,0\n\
+             1000,-50,4,2,0,100,0,0\n\
+             \n[HitObjects]\n\
+             64,64,1000,1,0\n\
+             128,64,2000,2,0,B|192:64,1,140\n\
+             256,64,3000,8,0,4000\n";
+        let facts = parse_osu_facts(osu);
+        assert_eq!(facts.hp_drain, 6.0);
+        assert_eq!(facts.circle_size, 4.0);
+        assert_eq!(facts.overall_difficulty, 8.0);
+        // ApproachRate absent -> falls back to OverallDifficulty.
+        assert_eq!(facts.approach_rate, 8.0);
+        assert_eq!(facts.bpm, Some(120.0));
+        assert_eq!(facts.count_circles, 1);
+        assert_eq!(facts.count_sliders, 1);
+        assert_eq!(facts.count_spinners, 1);
+        // First object t=1000; last end = spinner end 4000.
+        assert_eq!(facts.hit_length_ms, 3000);
+        assert_eq!(facts.total_length_ms, 4000);
+    }
+
+    #[test]
+    fn content_stats_are_bounded_and_defaulted() {
+        // No timing points, no hit objects: defaults, no panic.
+        let facts = parse_osu_facts(b"osu file format v14\n\n[Difficulty]\nHPDrainRate:5\n");
+        assert_eq!(facts.bpm, None);
+        assert_eq!(facts.hit_length_ms, 0);
+        assert_eq!(facts.total_length_ms, 0);
+        assert_eq!(facts.count_circles, 0);
+        // ApproachRate falls back to the default OD of 5.
+        assert_eq!(facts.approach_rate, 5.0);
+
+        // Garbage lines are skipped, not fatal.
+        let facts = parse_osu_facts(b"[HitObjects]\nnot,a,valid,line\n1,2,3\n");
+        assert_eq!(facts.count_circles, 0);
     }
 }

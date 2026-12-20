@@ -156,6 +156,12 @@ mod tests {
             circle_size: 4.0,
             overall_difficulty: 8.0,
             approach_rate: 9.0,
+            bpm: 120.0,
+            hit_length_ms: 58_000,
+            total_length_ms: 61_000,
+            count_circles: 40,
+            count_sliders: 0,
+            count_spinners: 0,
             last_updated: Some(Timestamp::from_unix(1_700_000_000)),
             ranked_date: None,
         }

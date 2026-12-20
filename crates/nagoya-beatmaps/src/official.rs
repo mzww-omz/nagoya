@@ -65,6 +65,20 @@ struct ApiBeatmap {
     accuracy: f32,
     #[serde(default = "default_five")]
     ar: f32,
+    /// Display statistics (extended beatmap object); the compact
+    /// listing omits them, in which case zero applies.
+    #[serde(default)]
+    bpm: f64,
+    #[serde(default)]
+    hit_length: f64,
+    #[serde(default)]
+    total_length: f64,
+    #[serde(default)]
+    count_circles: u32,
+    #[serde(default)]
+    count_sliders: u32,
+    #[serde(default)]
+    count_spinners: u32,
     last_updated: Option<String>,
     ranked_date: Option<String>,
     beatmapset: Option<ApiBeatmapset>,
@@ -159,6 +173,14 @@ fn metadata_from_json(api: ApiBeatmap) -> Result<BeatmapMetadata, String> {
         circle_size: api.cs,
         overall_difficulty: api.accuracy,
         approach_rate: api.ar,
+        // The official API reports lengths in seconds; the domain
+        // stores milliseconds.
+        bpm: api.bpm,
+        hit_length_ms: (api.hit_length * 1000.0).max(0.0) as u64,
+        total_length_ms: (api.total_length * 1000.0).max(0.0) as u64,
+        count_circles: api.count_circles,
+        count_sliders: api.count_sliders,
+        count_spinners: api.count_spinners,
         last_updated: api.last_updated.as_deref().and_then(parse_json_time),
         ranked_date: api.ranked_date.as_deref().and_then(parse_json_time),
     })

@@ -343,6 +343,20 @@ async fn show_and_download_serve_consistent_content() {
     assert_eq!(diff["cs"].as_f64(), Some(4.0));
     assert_eq!(diff["accuracy"].as_f64(), Some(8.0));
     assert_eq!(diff["ar"].as_f64(), Some(9.0));
+    // Content statistics parsed from the .osu body (synthetic_map:
+    // 300 circles from t=1000ms every 200ms at 120 BPM; lengths are
+    // emitted in seconds).
+    assert_eq!(diff["bpm"].as_f64(), Some(120.0));
+    assert_eq!(diff["count_circles"].as_u64(), Some(300));
+    assert_eq!(diff["count_sliders"].as_u64(), Some(0));
+    assert_eq!(diff["count_spinners"].as_u64(), Some(0));
+    let hit_length = diff["hit_length"].as_f64().unwrap();
+    assert!((hit_length - 59.8).abs() < 1e-9, "hit_length {hit_length}");
+    let total_length = diff["total_length"].as_f64().unwrap();
+    assert!(
+        (total_length - 60.8).abs() < 1e-9,
+        "total_length {total_length}"
+    );
     // Operator-declared dates are emitted (RFC 3339 with offset).
     assert_eq!(
         set["submitted_date"].as_str(),
@@ -590,6 +604,8 @@ async fn lookup_resolves_by_checksum_and_id() {
     assert_eq!(body["cs"].as_f64(), Some(4.0));
     assert_eq!(body["accuracy"].as_f64(), Some(8.0));
     assert_eq!(body["ar"].as_f64(), Some(9.0));
+    assert_eq!(body["bpm"].as_f64(), Some(120.0));
+    assert_eq!(body["count_circles"].as_u64(), Some(300));
     // The nested set object carries what TryLookup reads.
     assert_eq!(body["beatmapset"]["id"].as_u64(), Some(SET_ID));
     assert_eq!(body["beatmapset"]["status"].as_str(), Some("ranked"));

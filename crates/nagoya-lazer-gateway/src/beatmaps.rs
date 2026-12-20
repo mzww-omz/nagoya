@@ -143,6 +143,16 @@ fn beatmap_json(beatmap: &nagoya_domain::BeatmapMetadata) -> Value {
         "cs": beatmap.circle_size,
         "accuracy": beatmap.overall_difficulty,
         "ar": beatmap.approach_rate,
+        // Content statistics (APIBeatmap.BPM / HitLength / Length /
+        // CircleCount / SliderCount / SpinnerCount are non-nullable;
+        // the set page rendered 00:00 / 0 before these were emitted —
+        // actual-client evidence 2026-12-20). Lengths are seconds.
+        "bpm": beatmap.bpm,
+        "hit_length": beatmap.hit_length_ms as f64 / 1000.0,
+        "total_length": beatmap.total_length_ms as f64 / 1000.0,
+        "count_circles": beatmap.count_circles,
+        "count_sliders": beatmap.count_sliders,
+        "count_spinners": beatmap.count_spinners,
         "convert": false,
         "is_scoreable": beatmap.status.is_ranked_like(),
         "url": format!("/beatmaps/{}", beatmap.beatmap_id.get()),

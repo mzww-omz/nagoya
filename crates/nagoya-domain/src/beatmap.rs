@@ -109,6 +109,23 @@ pub struct BeatmapMetadata {
     pub overall_difficulty: f32,
     /// Approach rate (0-10) from the beatmap's [Difficulty] section.
     pub approach_rate: f32,
+    /// Beats per minute, derived from the map's timing points (the
+    /// most common uninherited beat length). Display metadata — the
+    /// lazer set page renders it (APIBeatmap.BPM).
+    pub bpm: f64,
+    /// Drain time in milliseconds: first hit object start to last hit
+    /// object end. Display metadata (APIBeatmap.HitLength).
+    pub hit_length_ms: u64,
+    /// Total map time in milliseconds: zero to the last hit object
+    /// end (audio lead-out is not included). Display metadata
+    /// (APIBeatmap.Length via `total_length`).
+    pub total_length_ms: u64,
+    /// Number of hit circles, from the [HitObjects] type flags.
+    pub count_circles: u32,
+    /// Number of sliders, from the [HitObjects] type flags.
+    pub count_sliders: u32,
+    /// Number of spinners, from the [HitObjects] type flags.
+    pub count_spinners: u32,
     /// Official `last_updated` timestamp — the revision marker used to
     /// detect stale cached metadata.
     pub last_updated: Option<Timestamp>,
