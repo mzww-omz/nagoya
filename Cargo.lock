@@ -1684,6 +1684,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "osu-stable-opener-macos"
+version = "0.4.1"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

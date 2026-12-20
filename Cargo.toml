@@ -16,6 +16,7 @@ members = [
     "crates/nagoya-social",
     "crates/nagoya-server",
     "tools/osu-stable-opener",
+    "tools/osu-stable-opener-macos",
 ]
 exclude = ["fuzz"]
 
