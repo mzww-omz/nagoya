@@ -51,7 +51,8 @@ def generate_audio(path: str, duration_s: float, bpm: float) -> None:
 
 def generate_osu(path: str, title: str, artist: str, creator: str,
                  version: str, objects: int, interval_ms: int,
-                 bpm: float, audio: str) -> None:
+                 bpm: float, audio: str, start_ms: int = 3000,
+                 pattern: str = "zigzag", countdown: int = 1) -> None:
     beat_ms = 60000.0 / bpm
     lines = [
         "osu file format v14",
@@ -60,7 +61,7 @@ def generate_osu(path: str, title: str, artist: str, creator: str,
         f"AudioFilename: {audio}",
         "AudioLeadIn: 0",
         "PreviewTime: 1000",
-        "Countdown: 1",
+        f"Countdown: {countdown}",
         "SampleSet: Soft",
         "StackLeniency: 0.7",
         "Mode: 0",
@@ -96,11 +97,15 @@ def generate_osu(path: str, title: str, artist: str, creator: str,
     # every circle fully inside the border (the previous scheme
     # 128 + (i%4)*256 reached x=896, far outside the 512-wide
     # playfield — actual-client evidence 2026-12-19).
-    start = 3000
+    # `--pattern center` stacks every circle at the playfield centre
+    # (256,192) for reliable deterministic input verification.
     for i in range(objects):
-        t = start + i * interval_ms
-        x = 64 + (i % 4) * 128
-        y = 64 + (i % 3) * 128
+        t = start_ms + i * interval_ms
+        if pattern == "center":
+            x, y = 256, 192
+        else:
+            x = 64 + (i % 4) * 128
+            y = 64 + (i % 3) * 128
         lines.append(f"{x},{y},{t},1,0,0:0:0:0:")
     with open(path, "w", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
@@ -113,6 +118,12 @@ def main() -> int:
     parser.add_argument("--diff-id", type=int, default=90011)
     parser.add_argument("--objects", type=int, default=40)
     parser.add_argument("--interval-ms", type=int, default=1500)
+    parser.add_argument("--start-ms", type=int, default=3000,
+                        help="timestamp of the first hit object in ms")
+    parser.add_argument("--pattern", default="zigzag", choices=["zigzag", "center"],
+                        help="hit-circle layout (center stacks all at 256,192)")
+    parser.add_argument("--countdown", type=int, default=1,
+                        help="in-game countdown value (0 disables)")
     parser.add_argument("--bpm", type=float, default=120.0)
     parser.add_argument("--title", default="Nagoya Lab Synthetic")
     parser.add_argument("--artist", default="Nagoya Lab")
@@ -143,6 +154,7 @@ def main() -> int:
         os.path.join(set_dir, diff_name),
         args.title, args.artist, args.creator, args.version,
         args.objects, args.interval_ms, args.bpm, audio_name,
+        start_ms=args.start_ms, pattern=args.pattern, countdown=args.countdown,
     )
     set_json = {
         "title": args.title,
