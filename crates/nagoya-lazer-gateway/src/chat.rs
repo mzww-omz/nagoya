@@ -173,6 +173,11 @@ pub(crate) struct ChannelJson {
     message_length_limit: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_message_id: Option<u64>,
+    /// The viewer's persisted read marker (osu-web `ChannelTransformer`
+    /// `last_read_id` include; ppy/osu `Channel.LastReadId`). Shared with
+    /// the stable gateway's `channel_members.last_read_message_id`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_read_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     active_user_count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -254,6 +259,19 @@ pub(crate) async fn channel_json(
         channel.name.clone()
     };
     let member_count = social.member_count(channel.id).await.ok();
+    let last_read_id = social
+        .find_membership(channel.id, viewer)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|membership| membership.last_read_message_id)
+        .map(|id| id.0);
+    let last_message_id = social
+        .latest_message_id(channel.id)
+        .await
+        .ok()
+        .flatten()
+        .map(|id| id.0);
     let attributes = if include_attributes {
         let can_message = social.check_write(viewer, channel).await.is_ok();
         let can_message_error = social
@@ -265,7 +283,7 @@ pub(crate) async fn channel_json(
             "can_message": can_message,
             "can_message_error": can_message_error,
             "can_list_users": true,
-            "last_read_id": Value::Null,
+            "last_read_id": last_read_id,
         }))
     } else {
         None
@@ -296,7 +314,8 @@ pub(crate) async fn channel_json(
         kind: channel.kind.as_str(),
         moderated: channel.moderated,
         message_length_limit: social.config().message_max_len,
-        last_message_id: None,
+        last_message_id,
+        last_read_id,
         active_user_count: member_count,
         current_user_attributes: attributes,
         users,
