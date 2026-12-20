@@ -302,6 +302,76 @@ func commandInput(_ args: [String]) {
             usleep(10_000)
         }
         jsonOut(["ok": true, "action": "clear", "count": count])
+    case "timeline":
+        // Execute a local timeline read from stdin, one event per line:
+        //   <at_ms> click <x> <y>
+        //   <at_ms> move <x> <y>
+        //   <at_ms> key <keycode> [hold_ms]
+        // Delays are relative to the start of the timeline (process
+        // launch overhead is constant and small). Bounded to 4096
+        // events so a malformed input cannot run unbounded work.
+        let data = FileHandle.standardInput.readDataToEndOfFile()
+        let text = String(data: data, encoding: .utf8) ?? ""
+        struct TimelineEvent {
+            let atNs: UInt64
+            let kind: String
+            let x: Double
+            let y: Double
+            let key: UInt16
+            let holdMs: UInt32
+        }
+        var events: [TimelineEvent] = []
+        for line in text.split(separator: "\n") {
+            let parts = line.split(separator: " ").map(String.init)
+            guard parts.count >= 3, let atMs = Double(parts[0]),
+                  atMs >= 0, atMs <= 3_600_000 else { continue }
+            let atNs = UInt64(atMs * 1_000_000.0)
+            if parts[1] == "click" || parts[1] == "move" {
+                guard parts.count >= 4, let x = Double(parts[2]), let y = Double(parts[3]) else { continue }
+                events.append(TimelineEvent(atNs: atNs, kind: parts[1], x: x, y: y, key: 0, holdMs: 0))
+            } else if parts[1] == "key", let code = UInt16(parts[2]) {
+                let parsedHold = parts.count >= 4 ? UInt32(parts[3]) : nil
+                let hold = min(max(parsedHold ?? 15, 5), 500)
+                events.append(TimelineEvent(atNs: atNs, kind: "key", x: 0, y: 0, key: code, holdMs: hold))
+            }
+            if events.count >= 4096 { break }
+        }
+        events.sort { $0.atNs < $1.atNs }
+        let start = DispatchTime.now().uptimeNanoseconds
+        var executed = 0
+        for ev in events {
+            let target = start + ev.atNs
+            while true {
+                let now = DispatchTime.now().uptimeNanoseconds
+                if now >= target { break }
+                let remaining = target - now
+                let waitUs = useconds_t(min(remaining / 1000, UInt64(2_000)))
+                if waitUs == 0 { break }
+                usleep(waitUs)
+            }
+            switch ev.kind {
+            case "click":
+                let point = CGPoint(x: ev.x, y: ev.y)
+                postMouse(.mouseMoved, point)
+                usleep(3_000)
+                postMouse(.leftMouseDown, point)
+                usleep(5_000)
+                postMouse(.leftMouseUp, point)
+            case "move":
+                postMouse(.mouseMoved, CGPoint(x: ev.x, y: ev.y))
+            case "key":
+                if let down = CGEvent(keyboardEventSource: nil, virtualKey: ev.key, keyDown: true),
+                   let up = CGEvent(keyboardEventSource: nil, virtualKey: ev.key, keyDown: false) {
+                    down.post(tap: .cghidEventTap)
+                    usleep(ev.holdMs * 1_000)
+                    up.post(tap: .cghidEventTap)
+                }
+            default:
+                break
+            }
+            executed += 1
+        }
+        jsonOut(["ok": true, "action": "timeline", "events": executed])
     default:
         fail("unknown input action: \(action)")
     }

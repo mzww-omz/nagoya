@@ -1,6 +1,7 @@
 """Unit tests for the native macOS laboratory helpers (no macOS APIs)."""
 
 import json
+import struct
 import sys
 import tempfile
 import unittest
@@ -41,6 +42,16 @@ class RedactionTests(unittest.TestCase):
     def test_benign_text_preserved(self):
         self.assertEqual(lab.redact_text("hello user=bob"), "hello user=bob")
         self.assertEqual(lab.redact_text("a tokenizer"), "a tokenizer")
+
+    def test_stable_web_credential_params_redacted(self):
+        raw = "/web/osu-osz2-getscores.php?us=labstable&ha=a065f4bfb521c317d9767eb4e4e16f98&p=digest"
+        red = lab.redact_text(raw)
+        self.assertNotIn("labstable", red)
+        self.assertNotIn("a065f4bfb521c317d9767eb4e4e16f98", red)
+        self.assertNotIn("digest", red)
+        self.assertIn("us=<redacted>", red)
+        self.assertIn("ha=<redacted>", red)
+        self.assertIn("p=<redacted>", red)
 
 
 class WindowClassificationTests(unittest.TestCase):
@@ -342,6 +353,141 @@ class ExperimentClassificationTests(unittest.TestCase):
         self.assertEqual(result["overall"], "FAIL")
 
 
+class ServerPacketDecodeTests(unittest.TestCase):
+    def test_send_message_and_stats_and_presence(self):
+        msg = lab.encode_packet(7, lab.encode_public_message("labpeer", "hi there", "#osu", 4))
+        stats_payload = (
+            struct.pack("<iB", 4, 2)
+            + lab.encode_osu_string("peer playing")
+            + lab.encode_osu_string("deadbeef")
+        )
+        stats = lab.encode_packet(11, stats_payload)
+        presence = lab.encode_packet(
+            83, struct.pack("<i", 4) + lab.encode_osu_string("labpeer")
+        )
+        logout = lab.encode_packet(12, struct.pack("<i", 3))
+        notice = lab.encode_packet(24, lab.encode_osu_string("Welcome to Nagoya."))
+        decoded = lab.decode_server_packets(msg + stats + presence + logout + notice)
+        self.assertEqual([p["id"] for p in decoded], [7, 11, 83, 12, 24])
+        self.assertEqual(decoded[0]["sender"], "labpeer")
+        self.assertEqual(decoded[0]["text"], "hi there")
+        self.assertEqual(decoded[0]["recipient"], "#osu")
+        self.assertEqual(decoded[0]["sender_id"], 4)
+        self.assertEqual(decoded[1]["user_id"], 4)
+        self.assertEqual(decoded[1]["action"], 2)
+        self.assertEqual(decoded[1]["info_text"], "peer playing")
+        self.assertEqual(decoded[1]["map_md5"], "deadbeef")
+        self.assertEqual(decoded[2]["user_id"], 4)
+        self.assertEqual(decoded[2]["username"], "labpeer")
+        self.assertEqual(decoded[3]["user_id"], 3)
+        self.assertEqual(decoded[4]["text"], "Welcome to Nagoya.")
+
+    def test_truncated_or_malformed_buffer_stops_cleanly(self):
+        valid = lab.encode_packet(5, struct.pack("<i", 3))
+        decoded = lab.decode_server_packets(valid + b"\x07\x00\x00\x00\x00\x00\x20tail")
+        self.assertEqual(len(decoded), 1)
+        self.assertEqual(decoded[0]["user_id"], 3)
+        self.assertEqual(lab.decode_server_packets(b"\x01\x00\x01\x00\x00\x00\x00"), [])
+        self.assertEqual(lab.decode_server_packets(b"\x05\x00\x00\x00\x00\x00\x04\x01\x02"), [])
+
+
+class GameplayResultTests(unittest.TestCase):
+    def test_score_label_and_standalone_score_ocr(self):
+        mouse = lab.parse_gameplay_results([
+            "Nagoya Lab - Nagoya Lab Gameplay [Clockwork]",
+            "Played by labstable on 12/20/2026 5:01:17 PM.",
+            "Score 46432378",
+            "Results", "Ranking", "Retry", "Online Ranking",
+            "Score submission is disabled.",
+        ])
+        self.assertEqual(mouse["score"], 46432378)
+        self.assertTrue(mouse["passed_results_screen"])
+        self.assertEqual(mouse["counts"], {})
+        # OCR occasionally drops the "Score" label during fade-in.
+        keyboard = lab.parse_gameplay_results([
+            "Nagoya Lab - Nagoya Lab Gameplay [Clockwork]",
+            "Played by labstable on 12/20/2026 5:01:41 PM.",
+            "70156507", "Ranking", "Retry", "performance",
+        ])
+        self.assertEqual(keyboard["score"], 70156507)
+        self.assertTrue(keyboard["passed_results_screen"])
+        # OCR splits long stylized results digits into groups.
+        split = lab.parse_gameplay_results(
+            ["Nagoya Lab - Nagoya Lab Gameplay [Clockwork]", "Score 737 12345",
+             "Results", "Ranking", "Retry"]
+        )
+        self.assertEqual(split["score"], 73712345)
+        self.assertTrue(split["passed_results_screen"])
+        # OCR misreads the stylized "Score" label as "Scorc"; trailing
+        # "30057x" must not be treated as the score.
+        misread = lab.parse_gameplay_results(
+            ["Scorc 00002640", "30057x", "Ox", "Ranking", "Retry"]
+        )
+        self.assertEqual(misread["score"], 2640)
+        self.assertTrue(misread["passed_results_screen"])
+
+    def test_failed_screen_is_not_results_even_with_retry_ocr(self):
+        failed = lab.parse_gameplay_results([
+            "Press F1 to view replay", "Press F2 to save replay",
+            "10000", "00.00%", "Retry", "Back to Menu", "Visual", "Settings",
+        ])
+        self.assertFalse(failed["passed_results_screen"])
+
+    def test_counts_parsed_when_visible(self):
+        parsed = lab.parse_gameplay_results(
+            ["Score 1000000", "300 8x", "100 0x", "50 0x", "X 0x", "Ranking"]
+        )
+        self.assertEqual(parsed["score"], 1000000)
+        self.assertEqual(parsed["counts"], {"300": 8, "100": 0, "50": 0, "X": 0})
+
+    def test_skip_intro_is_not_results_and_dates_are_not_score(self):
+        intro = lab.parse_gameplay_results([
+            "Nagoya Lab - Nagoya Lab Gameplay [Clockwork]", "Skip",
+            "12/20/2026 5:01:17 PM",
+        ])
+        self.assertIsNone(intro["score"])
+        self.assertFalse(intro["passed_results_screen"])
+
+    def test_gameplay_classifier_requires_score_for_input_and_results(self):
+        base = {
+            "import": {"attempted": True, "ok": True, "detail": "imported"},
+            "metadata": {"attempted": True, "ok": True, "detail": "fields"},
+            "leaderboard": {"attempted": True, "ok": True, "detail": "rows"},
+            "rendering": {"attempted": True, "ok": True, "detail": "circle"},
+            "mouse": {"attempted": True, "ok": True, "detail": "mode=mouse score=42"},
+            "keyboard": {"attempted": True, "ok": True, "detail": "mode=keyboard score=43"},
+            "keyboard_results": {"attempted": True, "ok": True, "detail": "results"},
+            "completion": {"attempted": True, "ok": True, "detail": "done"},
+            "results": {"attempted": True, "ok": True, "detail": "results"},
+            "audio": {"device_present": True},
+            "score_submission": {"observed_404": True},
+        }
+        result = lab.classify_gameplay_suite(base)
+        self.assertEqual(result["overall"], "PASS")
+        self.assertEqual(result["criteria"]["audio_playback"]["status"], "NOT TESTED")
+        self.assertEqual(result["criteria"]["score_submission"]["status"], "BLOCKED")
+        failing = dict(base)
+        failing["keyboard"] = {"attempted": True, "ok": False, "detail": "score=None"}
+        self.assertEqual(lab.classify_gameplay_suite(failing)["overall"], "FAIL")
+
+    def test_social_classifier_blocks_unattempted(self):
+        result = lab.classify_social_suite({
+            "client_public_message": {"attempted": True, "ok": True, "detail": "ok"},
+        })
+        self.assertEqual(result["overall"], "FAIL")
+        self.assertEqual(result["criteria"]["explicit_logout"]["status"], "NOT TESTED")
+        all_keys = [
+            "client_public_message", "peer_copy_of_public", "client_private_message",
+            "peer_copy_of_private", "channel_join_part", "friend_add_remove",
+            "friends_list_retrieval", "peer_status_to_client", "client_presence_peer",
+            "explicit_logout", "relogin_after_logout", "restart_recovery",
+        ]
+        passed = lab.classify_social_suite({
+            k: {"attempted": True, "ok": True, "detail": "ok"} for k in all_keys
+        })
+        self.assertEqual(passed["overall"], "PASS")
+
+
 class NetworkAuditTests(unittest.TestCase):
     def test_distinguishes_lab_bancho_from_external_updater_traffic(self):
         launch = {"devserver": "localhost", "args": ["-devserver", "localhost"], "profile": "nagoya-local"}
@@ -417,6 +563,14 @@ class ProxyHelperTests(unittest.TestCase):
             "/web/bancho_connect.php?v=1&u=<redacted>&h=<redacted>&ch=<redacted>&retry=0",
         )
         self.assertEqual(proxy.redact_query("/x?password=abc&user=bob"), "/x?password=<redacted>&user=bob")
+        self.assertEqual(
+            proxy.redact_query("/web/osu-osz2-getscores.php?c=md5&f=90011.osu&us=labstable&ha=abc&ha=def&p=pw"),
+            "/web/osu-osz2-getscores.php?c=md5&f=90011.osu&us=<redacted>&ha=<redacted>&ha=<redacted>&p=<redacted>",
+        )
+        self.assertEqual(
+            proxy.redact_query("/x?u=bob&h=digest&us=bob&ha=digest&p=digest&ch=hash&c=md5&f=map.osu"),
+            "/x?u=<redacted>&h=<redacted>&us=<redacted>&ha=<redacted>&p=<redacted>&ch=<redacted>&c=md5&f=map.osu",
+        )
         headers = proxy.sanitize_headers({"osu-token": "secret", "User-Agent": "osu!"})
         self.assertEqual(headers["osu-token"], "<redacted>")
         self.assertEqual(headers["User-Agent"], "osu!")

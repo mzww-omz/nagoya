@@ -31,6 +31,7 @@ import threading
 import time
 import urllib.request
 import uuid
+import zipfile
 from pathlib import Path
 
 MACOS_DIR = Path(__file__).resolve().parent
@@ -156,10 +157,17 @@ _KV_KEYS = (
     "cho-token",
     "password",
     "passwd",
+    "pass",
     "secret",
     "credential",
     "token",
     "session",
+    "us",
+    "ha",
+    "u",
+    "h",
+    "p",
+    "ch",
 )
 _KEY_ALT = "|".join(re.escape(k) for k in sorted(_KV_KEYS, key=len, reverse=True))
 _LINE_KEYS_RE = re.compile(
@@ -437,6 +445,653 @@ def peer_logout(lab: Lab, peer: dict) -> dict:
         return {"ok": False, "detail": redact_text(str(exc))}
 
 
+def read_osu_string_at(data: bytes, offset: int) -> tuple[str | None, int]:
+    if offset >= len(data):
+        return None, offset
+    if data[offset] == 0:
+        return "", offset + 1
+    if data[offset] != 0x0B:
+        return None, offset
+    i = offset + 1
+    length = 0
+    shift = 0
+    while i < len(data):
+        b = data[i]
+        length |= (b & 0x7F) << shift
+        i += 1
+        if not (b & 0x80):
+            break
+        shift += 7
+        if shift > 28:
+            return None, offset
+    if i + length > len(data):
+        return None, offset
+    return data[i:i + length].decode("utf-8", "replace"), i + length
+
+
+def decode_server_packets(body: bytes) -> list[dict]:
+    """Decode relevant server→client packet summaries for lab assertions."""
+    packets: list[dict] = []
+    i = 0
+    while i + 7 <= len(body):
+        pid, pad, length = struct.unpack_from("<HBI", body, i)
+        if pad != 0 or i + 7 + length > len(body):
+            break
+        payload = body[i + 7:i + 7 + length]
+        rec = {"id": pid, "name": SERVER_PACKETS.get(pid, str(pid))}
+        if pid == 7:
+            sender, off = read_osu_string_at(payload, 0)
+            text, off = read_osu_string_at(payload, off)
+            recipient, off = read_osu_string_at(payload, off)
+            if sender is not None and text is not None and recipient is not None:
+                sender_id = struct.unpack_from("<i", payload, off)[0] if off + 4 <= len(payload) else 0
+                rec.update({"sender": sender, "text": text[:500],
+                            "recipient": recipient, "sender_id": sender_id})
+        elif pid == 11 and len(payload) >= 5:
+            user_id = struct.unpack_from("<i", payload, 0)[0]
+            action = payload[4]
+            info_text, off = read_osu_string_at(payload, 5)
+            map_md5, off = read_osu_string_at(payload, off)
+            rec.update({"user_id": user_id, "action": action,
+                        "info_text": (info_text or "")[:160],
+                        "map_md5": map_md5 or ""})
+        elif pid == 83 and len(payload) >= 4:
+            user_id = struct.unpack_from("<i", payload, 0)[0]
+            username, _ = read_osu_string_at(payload, 4)
+            rec.update({"user_id": user_id, "username": username or ""})
+        elif pid == 24:
+            text, _ = read_osu_string_at(payload, 0)
+            if text is not None:
+                rec["text"] = text[:300]
+        elif pid == 5 and len(payload) >= 4:
+            rec["user_id"] = struct.unpack_from("<i", payload, 0)[0]
+        elif pid == 12 and len(payload) >= 4:
+            rec["user_id"] = struct.unpack_from("<i", payload, 0)[0]
+        elif pid == 86 and len(payload) >= 4:
+            rec["ms_until_reconnect"] = struct.unpack_from("<i", payload, 0)[0]
+        packets.append(rec)
+        i += 7 + length
+    return packets
+
+
+class PeerSession:
+    """Authorized synthetic stable peer kept online by a bounded poll loop.
+
+    Used only as a second client/protocol peer for observing chat delivery
+    and presence/status broadcasts. Credentials stay in the lab secrets file
+    and are never logged.
+    """
+
+    def __init__(self, lab: "Lab", username: str = "labpeer"):
+        self.lab = lab
+        self.username = username
+        self.events: list[dict] = []
+        self.lock = threading.Lock()
+        self._request_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.peer: dict = {}
+        self.ok = False
+        self.login_detail = ""
+        try:
+            secrets = lab.secrets()
+            self.peer = peer_stable_login(lab, username, secrets[username])
+            self.ok = bool(
+                self.peer.get("status") == 200
+                and self.peer.get("token")
+                and self.peer.get("user_id")
+                and self.peer["user_id"] > 0
+            )
+        except Exception as exc:
+            self.login_detail = redact_text(str(exc))
+            return
+        if not self.ok:
+            self.login_detail = f"status={self.peer.get('status')} user_id={self.peer.get('user_id')}"
+            return
+        # Join #osu and make labstable a friend so the default friend-only
+        # DM policy authorizes the actual client's client-authored PM.
+        try:
+            self._send_raw(encode_packet(63, encode_osu_string("#osu")))
+            rows = lab.psql("SELECT id FROM users WHERE username='labstable'")
+            if rows:
+                target = int(rows[0][0])
+                self._send_raw(encode_packet(73, struct.pack("<i", target)))
+        except Exception as exc:
+            self.login_detail = redact_text(str(exc))
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _record(self, events: list[dict]) -> None:
+        with self.lock:
+            for event in events:
+                if event.get("id") == 8:  # ignore PONG noise
+                    continue
+                event["observed_at"] = time.time()
+                self.events.append(event)
+
+    def _send_raw(self, body: bytes) -> tuple[int, bytes]:
+        with self._request_lock:
+            token = self.peer.get("token")
+            if not token:
+                raise RuntimeError("peer not logged in")
+            status, _headers, data = stable_peer_http(
+                self.peer["ctx"], body, token=token
+            )
+            self._record(decode_server_packets(data))
+            return status, data
+
+    def send_packet(self, packet_id: int, payload: bytes = b"") -> dict:
+        try:
+            status, _ = self._send_raw(encode_packet(packet_id, payload))
+            return {"ok": status == 200, "status": status}
+        except Exception as exc:
+            return {"ok": False, "detail": redact_text(str(exc))}
+
+    def send_public(self, channel: str, text: str) -> dict:
+        return self.send_packet(1, encode_public_message(self.username, text, channel, self.peer.get("user_id", 0)))
+
+    def send_status(self, action: int, info_text: str, map_md5: str, map_id: int) -> dict:
+        payload = (
+            bytes([action])
+            + encode_osu_string(info_text)
+            + encode_osu_string(map_md5)
+            + struct.pack("<I", 0)
+            + bytes([0])
+            + struct.pack("<i", map_id)
+        )
+        return self.send_packet(0, payload)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self._send_raw(encode_packet(4))
+            except Exception:
+                pass
+            self._stop.wait(1.0)
+
+    def drain_events(self) -> list[dict]:
+        with self.lock:
+            events = list(self.events)
+            self.events.clear()
+            return events
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+        if self.ok:
+            try:
+                self._send_raw(encode_packet(2, struct.pack("<i", 0)))
+            except Exception:
+                pass
+
+
+def trace_slice(lab: "Lab", offset: int) -> list[dict]:
+    records = slice_jsonl(lab.proxy_trace, offset)
+    return [sanitize_record(r) for r in records]
+
+
+def fixture_for_correlation(lab: "Lab", cid: str) -> dict | None:
+    path = lab.fixture_dir / f"{cid}.json"
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def client_window(lab: "Lab") -> tuple[dict | None, list[int]]:
+    procs = snapshot_processes(lab.prefix)
+    pids = [p["pid"] for p in procs if p["kind"] == "osu"]
+    win = find_osu_window(observe_gui(lab.root), pids)
+    return win, pids
+
+
+def client_observe(lab: "Lab", out_dir: Path, name: str) -> dict:
+    """Capture + OCR the actual client window; returns evidence dict."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "logs").mkdir(parents=True, exist_ok=True)
+    win, pids = client_window(lab)
+    if not win or not pids:
+        return {"ok": False, "error": "osu window not found", "ocr": {"texts": [], "lines": []}}
+    path = out_dir / name
+    shot = capture_screenshot(lab.root, path, int(win["pid"]), win.get("window_id"))
+    ocr = ocr_image(lab.root, path) if shot.get("captured") else {"texts": [], "lines": []}
+    try:
+        write_json(path.with_suffix(path.suffix + ".ocr.json"), ocr)
+    except OSError:
+        pass
+    return {
+        "ok": bool(shot.get("captured")),
+        "win": win,
+        "path": str(path),
+        "screenshot": shot,
+        "ocr": ocr,
+        "texts": [str(t) for t in (ocr.get("texts") or [])],
+    }
+
+
+def ocr_joined(obs: dict) -> str:
+    return " ".join(obs.get("texts") or []).lower()
+
+
+def ocr_has(obs: dict, *needles: str) -> bool:
+    text = ocr_joined(obs)
+    return any(n.lower() in text for n in needles)
+
+
+def find_ocr_clickable(ocr: dict, target: str, exact: bool = False) -> dict | None:
+    target_l = target.strip().lower()
+    matches = []
+    for line in ocr.get("lines", []):
+        t = str(line.get("text", "")).strip()
+        if (t.lower() == target_l) if exact else (target_l in t.lower()):
+            matches.append(line)
+    if exact:
+        return matches[0] if matches else None
+    matches.sort(key=lambda l: len(str(l.get("text", ""))))
+    return matches[0] if matches else None
+
+
+def click_client_line(lab: "Lab", win: dict, line: dict) -> tuple[float, float]:
+    x, y, w, h = win["x"], win["y"], win["width"], win["height"]
+    bb = line["bbox"]
+    cx = x + w * (bb[0] + bb[2] / 2)
+    cy = y + h * (1.0 - (bb[1] + bb[3] / 2))
+    focus_client(lab, win)
+    call_gui_probe(lab.root, "input", "click", f"{cx:.0f}", f"{cy:.0f}")
+    return cx, cy
+
+
+def focus_client(lab: "Lab", win: dict | None) -> bool:
+    """Activate the managed Wine window before sending input events.
+
+    On a shared macOS desktop another app can briefly take frontmost
+    state (moving the Wine window to another Space); retry activation
+    and verify frontmost_pid so input never lands in an unrelated app.
+    """
+    if not win or not win.get("pid"):
+        return False
+    pid = int(win["pid"])
+    for _ in range(4):
+        call_gui_probe(lab.root, "focus", str(pid))
+        time.sleep(0.12)
+        gui = observe_gui(lab.root)
+        if int(gui.get("frontmost_pid", 0)) == pid:
+            return True
+    return False
+
+
+def click_client_text(lab: "Lab", out_dir: Path, name_prefix: str, target: str,
+                      exact: bool = False, timeout: float = 8.0) -> dict:
+    deadline = time.monotonic() + timeout
+    last_obs = None
+    attempt = 0
+    while time.monotonic() < deadline:
+        attempt += 1
+        obs = client_observe(lab, out_dir, f"{name_prefix}.png")
+        last_obs = obs
+        line = find_ocr_clickable(obs.get("ocr") or {}, target, exact=exact)
+        if line and obs.get("win"):
+            # Hide/settle: focus first, then click the OCR-located line.
+            win = obs["win"]
+            focus_client(lab, win)
+            time.sleep(0.1)
+            cx, cy = click_client_line(lab, win, line)
+            time.sleep(0.5)
+            return {"ok": True, "text": line.get("text"), "x": round(cx), "y": round(cy),
+                    "texts": obs.get("texts", [])}
+        time.sleep(0.35)
+    return {"ok": False, "detail": f"text {target!r} not found",
+            "texts": (last_obs or {}).get("texts", [])}
+
+
+def wake_main_menu(lab: "Lab", out_dir: Path) -> dict:
+    obs = client_observe(lab, out_dir, "menu-wake-0.png")
+    joined = ocr_joined(obs)
+    if not any(k in joined for k in (
+        "click to sign in", "hide chat", "auto-hide", "never played",
+        "play", "options", "ranking", "song", "retry", "back to menu",
+    )):
+        win = obs.get("win")
+        if win:
+            focus_client(lab, win)
+            cx = win["x"] + win["width"] * 0.5
+            cy = win["y"] + win["height"] * 0.5
+            call_gui_probe(lab.root, "input", "click", f"{cx:.0f}", f"{cy:.0f}")
+            time.sleep(0.8)
+            obs = client_observe(lab, out_dir, "menu-wake-1.png")
+    return obs
+
+
+def ensure_chat_open(lab: "Lab", out_dir: Path) -> dict:
+    obs = wake_main_menu(lab, out_dir)
+    if any(k in ocr_joined(obs) for k in ("hide chat", "auto-hide", "show ticker")):
+        return {"ok": True, "already_open": True, "obs": obs}
+    win = obs.get("win")
+    for attempt in range(3):
+        if attempt > 0 and win:
+            # Waking the idle logo screen is a normal center click.
+            focus_client(lab, win)
+            call_gui_probe(lab.root, "input", "click",
+                           f"{win['x'] + win['width'] * 0.5:.0f}",
+                           f"{win['y'] + win['height'] * 0.5:.0f}")
+            time.sleep(0.5)
+        focus_client(lab, win)
+        call_gui_probe(lab.root, "input", "key", "100")  # F8
+        deadline = time.monotonic() + 2.5
+        last = obs
+        while time.monotonic() < deadline:
+            time.sleep(0.35)
+            last = client_observe(lab, out_dir, "chat-open.png")
+            if any(k in ocr_joined(last) for k in ("hide chat", "auto-hide", "show ticker")):
+                return {"ok": True, "already_open": False, "obs": last}
+            if not last.get("ok"):
+                break
+        obs = last
+    return {"ok": False, "detail": "chat overlay not observed", "texts": obs.get("texts", [])}
+
+
+def chat_input_and_send(lab: "Lab", out_dir: Path, text: str, name: str) -> dict:
+    obs = client_observe(lab, out_dir, f"{name}-before.png")
+    win = obs.get("win")
+    if not win:
+        return {"ok": False, "detail": "client window missing"}
+    if not focus_client(lab, win):
+        return {"ok": False, "detail": "client window could not be focused"}
+    # Chat input line sits at the bottom-left of the chat overlay.
+    ix = win["x"] + win["width"] * 0.07
+    iy = win["y"] + win["height"] * 0.985
+    call_gui_probe(lab.root, "input", "click", f"{ix:.0f}", f"{iy:.0f}")
+    time.sleep(0.25)
+    focus_client(lab, win)
+    call_gui_probe(lab.root, "input", "type-stdin", stdin_text=text)
+    time.sleep(0.25)
+    focus_client(lab, win)
+    call_gui_probe(lab.root, "input", "key", "36")  # Return
+    time.sleep(0.9)
+    after = client_observe(lab, out_dir, f"{name}.png")
+    return {"ok": True, "sent": text, "after_texts": after.get("texts", []),
+            "screenshot": after.get("path")}
+
+
+def wine_exe_path(lab: "Lab") -> Path | None:
+    manifest_path = lab.root / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text())
+            wine = manifest.get("runtime", {}).get("wine")
+            if wine and Path(wine).is_file():
+                return Path(wine)
+        except (OSError, json.JSONDecodeError):
+            pass
+    candidate = lab.root / "runtime" / "whisky-4.8.11" / "Libraries" / "Wine" / "bin" / "wine"
+    return candidate if candidate.is_file() else None
+
+
+def import_beatmap_osz(lab: "Lab", osz_path: Path, timeout: float = 25.0) -> dict:
+    """Import a synthetic .osz through osu!stable's own file-argument IPC."""
+    wine = wine_exe_path(lab)
+    if not wine:
+        return {"ok": False, "detail": "runtime wine binary not found"}
+    import_dir = lab.prefix / "drive_c" / "lab_import"
+    import_dir.mkdir(parents=True, exist_ok=True)
+    dest = import_dir / osz_path.name
+    if not dest.is_file() or dest.read_bytes() != osz_path.read_bytes():
+        dest.write_bytes(osz_path.read_bytes())
+    env = os.environ.copy()
+    env["WINEPREFIX"] = str(lab.prefix)
+    env["WINEDEBUG"] = "-all"
+    env.pop("WINEARCH", None)
+    try:
+        proc = subprocess.run(
+            [str(wine), r"C:\osu!\osu!.exe", rf"C:\lab_import\{dest.name}"],
+            cwd=lab.osu_dir, env=env, capture_output=True, text=True, timeout=timeout,
+        )
+        return {
+            "ok": proc.returncode == 0,
+            "returncode": proc.returncode,
+            "osz_sha256": sha256_file(osz_path),
+            "output": redact_text((proc.stdout + proc.stderr).strip())[:500],
+        }
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "detail": "import command timed out"}
+
+
+def parse_gameplay_results(texts: list[str]) -> dict:
+    """Extract results-screen evidence from OCR lines.
+
+    Actual Stable on Wine renders the score and Ranking/Retry/Online
+    Ranking controls on the results screen, while the Results breakdown
+    panel can remain visually blank (no hit-count digits to OCR). The
+    score label may also be dropped by OCR during the fade-in, leaving a
+    standalone digit token such as `70156507`. Never invent counts that
+    were not read.
+    """
+    joined = " ".join(texts)
+    lower = joined.lower()
+    score = None
+    # OCR inserts spaces inside large stylized score digits ("Score 737 12345")
+    # and occasionally misreads the label as "Scorc".
+    for line in texts:
+        m = re.search(r"\bScor[ec]\b\s*[:=]?\s*([0-9][0-9 ]{0,15})", line, re.IGNORECASE)
+        if not m:
+            continue
+        digits = re.sub(r"\s+", "", m.group(1))
+        if digits and len(digits) <= 12:
+            score = int(digits)
+            break
+    if score is None:
+        candidates = []
+        for line in texts:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            # Standalone numeric token (OCR may drop the "Score" label or
+            # split the digits into whitespace-separated groups). Reject
+            # tokens with trailing letters like "30057x".
+            m2 = re.fullmatch(r"[^0-9A-Za-z]*([0-9][0-9 ]{4,14})[^0-9A-Za-z]*", stripped)
+            if not m2:
+                continue
+            digits = re.sub(r"\s+", "", m2.group(1))
+            if 5 <= len(digits) <= 12:
+                value = int(digits)
+                if value > 0:
+                    candidates.append(value)
+        if candidates:
+            score = max(candidates)
+    counts = {}
+    for label in ("300", "100", "50", "X"):
+        cm = re.search(rf"\b{label}\s+([0-9]+)\s*x", joined, re.IGNORECASE)
+        if cm:
+            counts[label] = int(cm.group(1))
+    markers = ("ranking", "results", "retry", "online ranking", "performance")
+    failed_markers = (
+        "back to menu", "press f1 to view replay", "press f2 to save replay",
+        "save replay", "failed",
+    )
+    passed = bool(
+        any(marker in lower for marker in markers)
+        and not any(marker in lower for marker in failed_markers)
+        and "skip" not in lower
+    )
+    return {
+        "score": score,
+        "counts": counts,
+        "passed_results_screen": passed,
+        "markers": [marker for marker in markers if marker in lower],
+        "texts": texts,
+    }
+
+
+def gameplay_visual_attempt(lab: "Lab", out_dir: Path, prefix: str,
+                            input_mode: str = "mouse", start_by_enter: bool = True,
+                            first_object_detect_offset_ms: float = 1050.0,
+                            burst_half_ms: float = 300.0,
+                            burst_step_ms: float = 20.0,
+                            objects: int = 8, interval_ms: float = 2000.0,
+                            timeout_results: float = 20.0) -> dict:
+    """Play the center-circle synthetic map using real mouse clicks or Z keys.
+
+    Starts the map (Enter from song select, or Retry click handled by the
+    caller), detects the first rendered hit circle visually, then runs a
+    precise CGEvent timeline of input bursts around each object time.
+    """
+    (out_dir / "screenshots").mkdir(parents=True, exist_ok=True)
+    win, pids = client_window(lab)
+    if not win or not pids:
+        return {"ok": False, "detail": "osu window not found"}
+    probe = gui_probe_bin(lab.root)
+    pid = str(win["pid"])
+    wid = str(win.get("window_id"))
+    cx = win["x"] + win["width"] * 0.5
+    cy = win["y"] + win["height"] * 0.516
+    poll_path = out_dir / "screenshots" / f"{prefix}-poll.png"
+
+    def green_count() -> int:
+        try:
+            from PIL import Image
+            im = Image.open(poll_path).convert("RGB")
+            w, h = im.size
+            px, py = int(w / 2), int(h * 0.516)
+            rx = int(w * 0.15)
+            ry = int(h * 0.23)
+            count = 0
+            for y in range(max(0, py - ry), min(h, py + ry), 4):
+                for x in range(max(0, px - rx), min(w, px + rx), 4):
+                    r, g, b = im.getpixel((x, y))
+                    if g > 100 and g > r + 30 and g > b + 30:
+                        count += 1
+            return count
+        except Exception:
+            return 0
+
+    focus_client(lab, win)
+    call_gui_probe(lab.root, "input", "move", f"{cx:.0f}", f"{cy:.0f}")
+    time.sleep(0.25)
+    if start_by_enter:
+        focus_client(lab, win)
+        time.sleep(0.15)
+        call_gui_probe(lab.root, "input", "key", "36")
+    started = time.monotonic()
+    detected = None
+    polls = 0
+    enter_resends = 0
+    next_reenter = started + 3.5
+    while time.monotonic() < started + 20.0:
+        a = time.monotonic()
+        call_gui_probe(lab.root, "screenshot", str(poll_path), "--window-id", wid)
+        b = time.monotonic()
+        count = green_count()
+        polls += 1
+        # The loading cursor progress ring is a small green ring (~650
+        # sampled pixels); the actual center hit circle is a large green
+        # disk (~4800 sampled pixels). Require the larger threshold so
+        # timing is synchronized to the first rendered hit circle.
+        if count > 2000:
+            detected = (a + b) / 2.0
+            break
+        if (start_by_enter and enter_resends < 2 and time.monotonic() >= next_reenter):
+            next_reenter = time.monotonic() + 3.5
+            # A first Enter can be lost while song select is still settling
+            # or search focus lingers. Re-send only when the poll frame is
+            # still clearly song select (never during loading/gameplay).
+            ocr = ocr_image(lab.root, poll_path)
+            poll_text = " ".join(str(t) for t in ocr.get("texts", [])).lower()
+            if any(k in poll_text for k in ("global ranking", "group no grouping", "mapped by")):
+                focus_client(lab, win)
+                call_gui_probe(lab.root, "input", "key", "36")
+                enter_resends += 1
+        time.sleep(0.02)
+    if detected is None:
+        return {"ok": False, "detail": "first hit circle not detected visually",
+                "enter_resends": enter_resends}
+    first_shot = out_dir / "screenshots" / f"{prefix}-first-circle.png"
+    call_gui_probe(lab.root, "screenshot", str(first_shot), "--window-id", wid)
+    now = time.monotonic()
+    first_click_ms = (detected + first_object_detect_offset_ms / 1000.0 - now) * 1000.0
+    events = []
+    for i in range(objects):
+        center = first_click_ms + i * interval_ms
+        if input_mode == "keyboard":
+            # Stable polls key state per frame for gameplay (UI buttons see
+            # discrete key messages, but XNA-style input needs the key held
+            # across at least one frame). Hold each Z press 75 ms and tap
+            # every 90 ms across a generous window around the object time.
+            offset = -360.0
+            while offset <= 360.01:
+                at = center + offset
+                if at >= 0:
+                    events.append(f"{at:.1f} key 6 75\n")  # Z held 75 ms
+                offset += 90.0
+        else:
+            t = -burst_half_ms
+            while t <= burst_half_ms + 0.01:
+                at = center + t
+                if at >= 0:
+                    events.append(f"{at:.1f} click {cx:.1f} {cy:.1f}\n")
+                t += burst_step_ms
+    timeline = subprocess.Popen(
+        [str(probe), "input", "timeline"], stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    timeline.stdin.write("".join(events))
+    timeline.stdin.close()
+    mid_target = now + (first_click_ms + 3 * interval_ms) / 1000.0
+    while time.monotonic() < mid_target:
+        time.sleep(0.05)
+    call_gui_probe(lab.root, "screenshot", str(out_dir / "screenshots" / f"{prefix}-object4.png"),
+                   "--window-id", wid)
+    timeline.wait(timeout=120)
+    timeline_out, timeline_err = timeline.communicate()
+    # Wait for the results screen with its score rendered and settled
+    # (the score label animates in, so sample until stable or grace).
+    deadline = time.monotonic() + timeout_results
+    result_obs = None
+    parsed = {"score": None, "counts": {}, "passed_results_screen": False}
+    first_markers = None
+    while time.monotonic() < deadline:
+        time.sleep(1.0)
+        obs = client_observe(lab, out_dir / "screenshots", f"{prefix}-results.png")
+        result_obs = obs
+        parsed = parse_gameplay_results(obs.get("texts", []))
+        if parsed["passed_results_screen"]:
+            if first_markers is None:
+                first_markers = time.monotonic()
+            if parsed["score"] is not None and time.monotonic() - first_markers >= 2.5:
+                break
+        else:
+            first_markers = None
+    if result_obs is None:
+        return {"ok": False, "detail": "results screen not observed"}
+    parsed = parse_gameplay_results(result_obs.get("texts", []))
+    texts = result_obs.get("texts", [])
+    score = parsed["score"]
+    counts = parsed["counts"]
+    passed = bool(parsed["passed_results_screen"])
+    return {
+        "ok": True,
+        "input_mode": input_mode,
+        "detected_offset_secs": round(detected - started, 3),
+        "polls": polls,
+        "enter_resends": enter_resends,
+        "events": len(events),
+        "timeline_returncode": timeline.returncode,
+        "timeline_output": redact_text((timeline_out or "").strip())[:300],
+        "timeline_error": redact_text((timeline_err or "").strip())[:300],
+        "passed_results_screen": passed,
+        "results_texts": texts,
+        "score": score,
+        "counts": counts,
+        "screenshots": {
+            "first_circle": str(first_shot),
+            "object4": str(out_dir / "screenshots" / f"{prefix}-object4.png"),
+            "results": result_obs.get("path"),
+        },
+    }
+
+
 def classify_experiment(evidence: dict) -> dict:
     """Turn collected evidence into PASS/FAIL/BLOCKED/NOT TESTED.
 
@@ -700,6 +1355,680 @@ def classify_experiment(evidence: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Actual-client social and gameplay suites
+
+
+def sql_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def wait_for_db(lab: "Lab", sql: str, predicate, timeout: float = 6.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            rows = lab.psql(sql)
+        except Exception:
+            rows = []
+        if predicate(rows):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def wait_for_trace_record(lab: "Lab", offset: int, predicate, timeout: float = 8.0) -> dict | None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for rec in slice_jsonl(lab.proxy_trace, offset):
+            if predicate(rec):
+                return rec
+        time.sleep(0.25)
+    return None
+
+
+def wait_for_peer_event(peer: "PeerSession", predicate, timeout: float = 6.0) -> dict | None:
+    deadline = time.monotonic() + timeout
+    backlog: list[dict] = []
+    while time.monotonic() < deadline:
+        backlog.extend(peer.drain_events())
+        for idx, event in enumerate(backlog):
+            if predicate(event):
+                remaining = backlog[:idx] + backlog[idx + 1:]
+                with peer.lock:
+                    peer.events = remaining + peer.events
+                return event
+        time.sleep(0.25)
+    with peer.lock:
+        peer.events = backlog + peer.events
+    return None
+
+
+def wait_for_fixture_response(lab: "Lab", offset: int, path_prefix: str, timeout: float = 6.0) -> dict | None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for rec in slice_jsonl(lab.proxy_trace, offset):
+            if (rec.get("type") == "http_response"
+                    and rec.get("host") == "osu.localhost"
+                    and str(rec.get("path", "")).split("?")[0] == path_prefix):
+                fx = fixture_for_correlation(lab, str(rec.get("correlation_id", "")))
+                if fx is not None:
+                    return {"trace": rec, "fixture": fx}
+        time.sleep(0.25)
+    return None
+
+
+def classify_social_suite(evidence: dict) -> dict:
+    criteria = {}
+    labels = {
+        "client_public_message": "Actual Stable client authored a public #osu message delivered/persisted",
+        "peer_copy_of_public": "Synthetic peer received the client-authoured public message",
+        "client_private_message": "Actual Stable client authored a PM delivered/persisted",
+        "peer_copy_of_private": "Synthetic peer received the client-authored PM",
+        "channel_join_part": "Actual client joined #japanese and parted with packets/membership changes",
+        "friend_add_remove": "Actual client added then removed labpeer via friend packets/persistence",
+        "friends_list_retrieval": "Actual client retrieved friends list (web response id 4 + persisted row)",
+        "peer_status_to_client": "Actual client polling received peer status/presence update",
+        "client_presence_peer": "Peer observed actual client presence/join and logout/logout broadcast",
+        "explicit_logout": "Actual client Sign Out sent LOGOUT packet and revoked session",
+        "relogin_after_logout": "Actual client signed back in after logout and retrieved persisted friend list",
+        "restart_recovery": "Actual client kept chat delivery/polling after server restart",
+    }
+    for key, detail in labels.items():
+        item = evidence.get(key)
+        if not item or not item.get("attempted"):
+            criteria[key] = {"status": "NOT TESTED", "detail": "suite step not attempted"}
+        elif item.get("ok"):
+            criteria[key] = {"status": "PASS", "detail": item.get("detail", detail)}
+        else:
+            criteria[key] = {"status": "FAIL", "detail": item.get("detail", "verification failed")}
+    statuses = [v["status"] for v in criteria.values()]
+    if "FAIL" in statuses:
+        overall = "FAIL"
+    elif all(s == "PASS" for s in statuses):
+        overall = "PASS"
+    elif any(s == "PASS" for s in statuses):
+        overall = "FAIL"
+    else:
+        overall = "NOT TESTED"
+    return {"overall": overall, "criteria": criteria}
+
+
+def run_social_suite(lab: "Lab", exp_dir: Path, username: str = "labstable") -> dict:
+    """Verify actual-client social interoperability end to end."""
+    shots = exp_dir / "screenshots"
+    shots.mkdir(parents=True, exist_ok=True)
+    (exp_dir / "logs").mkdir(parents=True, exist_ok=True)
+    slug = uuid.uuid4().hex[:10]
+    evidence: dict = {"slug": slug, "screenshots": []}
+    def add_shot(obs: dict):
+        if obs and obs.get("path"):
+            evidence["screenshots"].append(obs["path"])
+
+    def step_attempted(key: str, ok: bool, detail: str):
+        evidence[key] = {"attempted": True, "ok": bool(ok), "detail": redact_text(detail)}
+
+    # Clean stale one-way friendship from earlier exploratory sessions.
+    try:
+        lab.psql("DELETE FROM friendships WHERE user_id=3 AND friend_id=4")
+    except Exception:
+        pass
+
+    peer = PeerSession(lab, "labpeer")
+    if not peer.ok:
+        for key in ("peer_copy_of_public", "peer_copy_of_private",
+                    "peer_status_to_client", "client_presence_peer"):
+            step_attempted(key, False, f"peer login failed: {peer.login_detail}")
+        return finalize_social(lab, exp_dir, evidence)
+    peer_friend = wait_for_db(
+        lab,
+        "SELECT user_id, friend_id FROM friendships WHERE user_id=4 AND friend_id=3",
+        lambda rows: bool(rows), timeout=5.0,
+    )
+    evidence["peer_friend_ready"] = peer_friend
+    presence_off = lab.proxy_trace.stat().st_size if lab.proxy_trace.is_file() else 0
+
+    chat_open = ensure_chat_open(lab, shots)
+    evidence["chat_open"] = {"ok": chat_open.get("ok"), "detail": chat_open.get("detail")}
+    if chat_open.get("ok"):
+        add_shot(chat_open.get("obs") or {})
+    else:
+        for key in (
+            "channel_join_part", "client_public_message", "peer_copy_of_public",
+            "friend_add_remove", "client_private_message", "peer_copy_of_private",
+            "peer_status_to_client", "client_presence_peer", "explicit_logout",
+            "relogin_after_logout", "friends_list_retrieval", "restart_recovery",
+        ):
+            step_attempted(key, False, "aborted: chat overlay could not be opened safely")
+        peer.stop()
+        return finalize_social(lab, exp_dir, evidence)
+
+    # 1. Channel join/part.
+    join_off = lab.proxy_trace.stat().st_size if lab.proxy_trace.is_file() else 0
+    chat_input_and_send(lab, shots, "/join #japanese", "social-join-japanese")
+    joined_packet = wait_for_trace_record(
+        lab, join_off,
+        lambda r: r.get("type") == "http_request" and r.get("host") == "c.localhost"
+        and any(p.get("id") == 63 for p in (r.get("bancho_client_packets") or [])),
+        timeout=3.0,
+    )
+    join_db = wait_for_db(
+        lab,
+        "SELECT c.name FROM channel_members cm JOIN channels c ON c.id=cm.channel_id "
+        "WHERE cm.user_id=3 AND c.name='#japanese'",
+        lambda rows: bool(rows), timeout=3.0,
+    )
+    join_obs = client_observe(lab, shots, "social-joined-japanese.png")
+    add_shot(join_obs)
+    part_off = lab.proxy_trace.stat().st_size if lab.proxy_trace.is_file() else 0
+    chat_input_and_send(lab, shots, "/part", "social-part-japanese")
+    part_packet = wait_for_trace_record(
+        lab, part_off,
+        lambda r: r.get("type") == "http_request" and r.get("host") == "c.localhost"
+        and any(p.get("id") == 78 for p in (r.get("bancho_client_packets") or [])),
+        timeout=3.0,
+    )
+    part_db = wait_for_db(
+        lab,
+        "SELECT c.name FROM channel_members cm JOIN channels c ON c.id=cm.channel_id "
+        "WHERE cm.user_id=3 AND c.name='#japanese'",
+        lambda rows: not rows, timeout=3.0,
+    )
+    join_ok = bool(joined_packet and join_db and part_packet and part_db)
+    step_attempted(
+        "channel_join_part", join_ok,
+        f"packet63={bool(joined_packet)} db_join={join_db} packet78={bool(part_packet)} db_part={part_db}",
+    )
+
+    # 2. Client-authored public channel message (peer also receives it).
+    public_text = f"nagoya stable public {slug}"
+    pub_off = lab.proxy_trace.stat().st_size if lab.proxy_trace.is_file() else 0
+    peer.drain_events()
+    pub_send = chat_input_and_send(lab, shots, public_text, "social-public-send")
+    pub_packet = wait_for_trace_record(
+        lab, pub_off,
+        lambda r: r.get("type") == "http_request" and r.get("host") == "c.localhost"
+        and any(p.get("id") == 1 for p in (r.get("bancho_client_packets") or [])),
+        timeout=4.0,
+    )
+    pub_db = wait_for_db(
+        lab,
+        "SELECT content FROM messages WHERE content=" + sql_quote(public_text) + " AND sender_id=3",
+        lambda rows: bool(rows), timeout=4.0,
+    )
+    pub_obs = client_observe(lab, shots, "social-public-rendered.png")
+    add_shot(pub_obs)
+    pub_rendered = public_text.lower() in ocr_joined(pub_obs).lower()
+    pub_peer = wait_for_peer_event(
+        peer,
+        lambda e: e.get("id") == 7 and e.get("text") == public_text and e.get("sender") == username,
+        timeout=5.0,
+    )
+    step_attempted(
+        "client_public_message", bool(pub_packet and pub_db and pub_rendered),
+        f"packet1={bool(pub_packet)} db={pub_db} rendered={pub_rendered}",
+    )
+    step_attempted(
+        "peer_copy_of_public", bool(pub_peer),
+        f"peer_send_message={bool(pub_peer)} recipient={pub_peer.get('recipient') if pub_peer else None}",
+    )
+
+    # 3. Friend add/remove via actual client chat commands.
+    add_off = lab.proxy_trace.stat().st_size if lab.proxy_trace.is_file() else 0
+    chat_input_and_send(lab, shots, "/addfriend labpeer", "social-addfriend")
+    add_packet = wait_for_trace_record(
+        lab, add_off,
+        lambda r: r.get("type") == "http_request" and r.get("host") == "c.localhost"
+        and any(p.get("id") == 73 for p in (r.get("bancho_client_packets") or [])),
+        timeout=4.0,
+    )
+    add_db = wait_for_db(
+        lab, "SELECT friend_id FROM friendships WHERE user_id=3 AND friend_id=4",
+        lambda rows: bool(rows), timeout=4.0,
+    )
+    add_obs = client_observe(lab, shots, "social-friend-add.png")
+    add_shot(add_obs)
+
+    # 4. Client-authored private message to labpeer (friend-only policy:
+    #    peer friended labstable at login).
+    chat_input_and_send(lab, shots, "/msg labpeer", "social-open-pm-tab")
+    time.sleep(0.5)
+    pm_tab_obs = client_observe(lab, shots, "social-pm-tab.png")
+    add_shot(pm_tab_obs)
+    private_text = f"nagoya stable private {slug}"
+    pm_off = lab.proxy_trace.stat().st_size if lab.proxy_trace.is_file() else 0
+    peer.drain_events()
+    chat_input_and_send(lab, shots, private_text, "social-pm-send")
+    pm_packet = wait_for_trace_record(
+        lab, pm_off,
+        lambda r: r.get("type") == "http_request" and r.get("host") == "c.localhost"
+        and any(p.get("id") == 25 for p in (r.get("bancho_client_packets") or [])),
+        timeout=4.0,
+    )
+    pm_db = wait_for_db(
+        lab,
+        "SELECT m.content FROM messages m JOIN channels c ON c.id=m.channel_id "
+        "WHERE m.content=" + sql_quote(private_text) + " AND m.sender_id=3 AND c.kind='pm'",
+        lambda rows: bool(rows), timeout=4.0,
+    )
+    pm_obs = client_observe(lab, shots, "social-pm-rendered.png")
+    add_shot(pm_obs)
+    pm_rendered = private_text.lower() in ocr_joined(pm_obs).lower()
+    pm_peer = wait_for_peer_event(
+        peer,
+        lambda e: e.get("id") == 7 and e.get("text") == private_text and e.get("sender") == username,
+        timeout=5.0,
+    )
+    step_attempted(
+        "client_private_message", bool(pm_packet and pm_db and pm_rendered),
+        f"packet25={bool(pm_packet)} db={pm_db} rendered={pm_rendered}",
+    )
+    step_attempted(
+        "peer_copy_of_private", bool(pm_peer),
+        f"peer_send_message={bool(pm_peer)} recipient={pm_peer.get('recipient') if pm_peer else None}",
+    )
+
+    # 5. Peer status update received by actual client polling (presence/status).
+    status_off = lab.proxy_trace.stat().st_size if lab.proxy_trace.is_file() else 0
+    peer.send_status(2, "peer playing in lab", "deadbeef", 91011)
+    status_rec = wait_for_trace_record(
+        lab, status_off,
+        lambda r: r.get("type") == "http_response" and r.get("host") == "c.localhost"
+        and any(p.get("id") == 11 and int(p.get("user_id", 0)) == 4
+                and int(p.get("action", -1)) == 2
+                for p in (r.get("bancho_server_packets") or [])),
+        timeout=6.0,
+    )
+    step_attempted(
+        "peer_status_to_client", bool(status_rec),
+        "actual client polling received USER_STATS action=2 for labpeer"
+        if status_rec else "peer status update not observed in client polling trace",
+    )
+    # Peer observed presence change for the actual client (login/logout
+    # events); verified below across the explicit logout and re-login.
+
+    # 6. Explicit logout via Options/user menu (Sign Out).
+    if any(k in ocr_joined(client_observe(lab, shots, "social-pre-logout.png")) for k in ("hide chat", "auto-hide")):
+        pre_win, _ = client_window(lab)
+        focus_client(lab, pre_win)
+        call_gui_probe(lab.root, "input", "key", "100")
+        time.sleep(0.6)
+    wake = wake_main_menu(lab, shots)
+    add_shot(wake)
+    user_click = click_client_text(lab, shots, "social-user-menu", username, exact=True, timeout=5.0)
+    logout_off = lab.proxy_trace.stat().st_size if lab.proxy_trace.is_file() else 0
+    signout_click = click_client_text(lab, shots, "social-signout", "Sign Out", exact=False, timeout=5.0)
+    logout_rec = wait_for_trace_record(
+        lab, logout_off,
+        lambda r: r.get("type") == "http_request" and r.get("host") == "c.localhost"
+        and any(p.get("id") == 2 for p in (r.get("bancho_client_packets") or [])),
+        timeout=4.0,
+    )
+    logout_obs = client_observe(lab, shots, "social-signed-out.png")
+    add_shot(logout_obs)
+    signed_out_ui = ocr_has(logout_obs, "Sign In", "Username", "Password", "Click to sign in")
+    revoked = wait_for_db(
+        lab,
+        "SELECT state FROM sessions WHERE user_id=3 ORDER BY id DESC LIMIT 1",
+        lambda rows: bool(rows) and rows[0][0] == "revoked",
+        timeout=4.0,
+    )
+    peer_logout_ev = wait_for_peer_event(
+        peer, lambda e: e.get("id") == 12 and int(e.get("user_id", 0)) == 3, timeout=5.0
+    )
+    step_attempted(
+        "explicit_logout", bool(signout_click.get("ok") and logout_rec and revoked and signed_out_ui),
+        f"menu_click={user_click.get('ok')} signout_click={signout_click.get('ok')} "
+        f"packet2={bool(logout_rec)} session_revoked={revoked} signed_out_ui={signed_out_ui}",
+    )
+
+    # 7. Re-login after logout; friend list persisted and returned by
+    #    actual client's /web/osu-getfriends.php request.
+    relogin_off = lab.proxy_trace.stat().st_size if lab.proxy_trace.is_file() else 0
+    login_evidence = perform_login(lab, exp_dir)
+    add_shot(client_observe(lab, shots, "social-relogged-in.png"))
+    peer_relogin_ev = wait_for_peer_event(
+        peer,
+        lambda e: e.get("id") in (83, 11) and int(e.get("user_id", 0)) == 3,
+        timeout=5.0,
+    )
+    step_attempted(
+        "client_presence_peer", bool(peer_logout_ev and peer_relogin_ev),
+        f"peer_saw_user_logout={bool(peer_logout_ev)} peer_saw_relogin_presence={bool(peer_relogin_ev)}",
+    )
+    getfriends = wait_for_fixture_response(lab, relogin_off, "/web/osu-getfriends.php", timeout=6.0)
+    friends_body = ""
+    if getfriends:
+        try:
+            friends_body = bytes.fromhex(getfriends["fixture"].get("response_hex", "")).decode("utf-8", "replace")
+        except ValueError:
+            friends_body = ""
+    friend_still_db = wait_for_db(
+        lab, "SELECT friend_id FROM friendships WHERE user_id=3 AND friend_id=4",
+        lambda rows: bool(rows), timeout=4.0,
+    )
+    step_attempted(
+        "relogin_after_logout", bool(login_evidence.get("success") and friend_still_db),
+        f"login={login_evidence.get('success')} user_id={login_evidence.get('user_id')} "
+        f"friend_row={friend_still_db}",
+    )
+    step_attempted(
+        "friends_list_retrieval", bool(getfriends and "4" in friends_body.split()),
+        f"actual_client_getfriends_200={bool(getfriends)} body_ids={friends_body!r}",
+    )
+
+    # 8. Remove friend via /delfriend (actual client).
+    chat_open2 = ensure_chat_open(lab, shots)
+    add_shot(chat_open2.get("obs") or {})
+    del_off = lab.proxy_trace.stat().st_size if lab.proxy_trace.is_file() else 0
+    chat_input_and_send(lab, shots, "/delfriend labpeer", "social-delfriend")
+    del_packet = wait_for_trace_record(
+        lab, del_off,
+        lambda r: r.get("type") == "http_request" and r.get("host") == "c.localhost"
+        and any(p.get("id") == 74 for p in (r.get("bancho_client_packets") or [])),
+        timeout=4.0,
+    )
+    del_db = wait_for_db(
+        lab, "SELECT friend_id FROM friendships WHERE user_id=3 AND friend_id=4",
+        lambda rows: not rows, timeout=4.0,
+    )
+    step_attempted(
+        "friend_add_remove", bool(add_packet and add_db and del_packet and del_db),
+        f"packet73={bool(add_packet)} add_db={add_db} packet74={bool(del_packet)} remove_db={del_db}",
+    )
+
+    # 9. Server restart recovery: persisted client session restores
+    #    presence/router; peer chat message arrives after restart.
+    restart_text = f"nagoya post restart {slug}"
+    restart_off = lab.proxy_trace.stat().st_size if lab.proxy_trace.is_file() else 0
+    old_pid = lab.nagoya_pid()
+    lab.stop_nagoya()
+    time.sleep(0.8)
+    lab.start_nagoya()
+    time.sleep(2.0)
+    peer.drain_events()
+    peer_send = peer.send_public("#osu", restart_text)
+    restart_rec = wait_for_trace_record(
+        lab, restart_off,
+        lambda r: r.get("type") == "http_response" and r.get("host") == "c.localhost"
+        and any(p.get("id") == 7 and p.get("text") == restart_text
+                for p in (r.get("bancho_server_packets") or [])),
+        timeout=10.0,
+    )
+    restart_obs = None
+    if restart_rec:
+        restart_obs = client_observe(lab, shots, "social-post-restart-chat.png")
+        add_shot(restart_obs)
+    restart_db = wait_for_db(
+        lab, "SELECT content FROM messages WHERE content=" + sql_quote(restart_text),
+        lambda rows: bool(rows), timeout=4.0,
+    )
+    still_alive = bool(client_window(lab)[0])
+    step_attempted(
+        "restart_recovery",
+        bool(restart_rec and restart_db and still_alive and peer_send.get("ok")),
+        f"server_pid={old_pid}->{lab.nagoya_pid()} client_alive={still_alive} "
+        f"chat_delivered={bool(restart_rec)} db={restart_db} peer_send_status={peer_send.get('status')}",
+    )
+    add_shot(client_observe(lab, shots, "social-restart-recovered.png"))
+    peer.stop()
+    evidence["peer_events_sample"] = [
+        e for e in evidence.get("peer_events_sample", [])
+    ]
+    return finalize_social(lab, exp_dir, evidence)
+
+
+def finalize_social(lab: "Lab", exp_dir: Path, evidence: dict) -> dict:
+    result = classify_social_suite(evidence)
+    sanitized = sanitize_record(evidence)
+    write_json(exp_dir / "social-result.json", result)
+    write_json(exp_dir / "logs" / "social-evidence.json", sanitized)
+    return {"evidence": sanitized, "classification": result}
+
+
+def classify_gameplay_suite(evidence: dict) -> dict:
+    criteria = {}
+
+    def add(key: str, item: dict | None, detail: str):
+        if not item:
+            criteria[key] = {"status": "NOT TESTED", "detail": "step not attempted"}
+        elif item.get("ok"):
+            criteria[key] = {"status": "PASS", "detail": item.get("detail", detail)}
+        else:
+            criteria[key] = {"status": "FAIL", "detail": item.get("detail", "verification failed")}
+
+    add("beatmap_import", evidence.get("import"), "original synthetic .osz imported")
+    add("metadata_display", evidence.get("metadata"), "title/length/BPM/objects/difficulty/CS/AR/OD/HP rendered")
+    add("leaderboard_retrieval", evidence.get("leaderboard"),
+        "actual client retrieved Stable-partition leaderboard rows")
+    add("gameplay_rendering", evidence.get("rendering"), "gameplay playfield hit circle rendered")
+    add("mouse_input", evidence.get("mouse"), "mouse clicks hit circles in gameplay")
+    add("keyboard_input", evidence.get("keyboard"), "keyboard taps hit circles in gameplay")
+    add("gameplay_completion", evidence.get("completion"), "results screen reached after completed play")
+    add("results_screen", evidence.get("results"), "results screen rendered with score/counts")
+    if evidence.get("keyboard_results"):
+        add("keyboard_results_screen", evidence.get("keyboard_results"),
+            "keyboard run reached results screen with score/counts")
+    audio = evidence.get("audio") or {}
+    if audio.get("device_present") is False:
+        criteria["audio_playback"] = {"status": "BLOCKED", "detail": "no output device detected"}
+    else:
+        criteria["audio_playback"] = {
+            "status": "NOT TESTED",
+            "detail": "output device present; audible verification requires manual listening",
+        }
+    submission = evidence.get("score_submission") or {}
+    if submission.get("observed_404"):
+        criteria["score_submission"] = {
+            "status": "BLOCKED",
+            "detail": "stable /web/osu-submit-modular-selector.php 404; Rijndael-256 blocker (ADR-0005) retained",
+        }
+    else:
+        criteria["score_submission"] = {
+            "status": "NOT TESTED",
+            "detail": "no submission endpoint observed",
+        }
+    core = [k for k in criteria if k not in ("audio_playback", "score_submission")]
+    if any(criteria[k]["status"] == "FAIL" for k in core):
+        overall = "FAIL"
+    elif all(criteria[k]["status"] == "PASS" for k in core):
+        overall = "PASS"
+    elif any(criteria[k]["status"] == "PASS" for k in core):
+        overall = "FAIL"
+    else:
+        overall = "NOT TESTED"
+    return {"overall": overall, "criteria": criteria}
+
+
+def run_gameplay_suite(lab: "Lab", exp_dir: Path) -> dict:
+    """Verify original synthetic beatmap import, metadata, gameplay, input,
+    completion, results and leaderboard retrieval with the actual client."""
+    shots = exp_dir / "screenshots"
+    shots.mkdir(parents=True, exist_ok=True)
+    (exp_dir / "logs").mkdir(parents=True, exist_ok=True)
+    evidence: dict = {"screenshots": []}
+
+    # Seed two stable-partition rows for leaderboard retrieval evidence.
+    try:
+        lab.seed_stable_leaderboard_score(4, 91011, "rank1", 15.5, 123456, 95.0)
+        lab.seed_stable_leaderboard_score(3, 91011, "rank2", 12.25, 100000, 88.0)
+        evidence["leaderboard_seed"] = "lab-seeded stable-partition synthetic rows (not online submissions)"
+    except Exception as exc:
+        evidence["leaderboard_seed_error"] = redact_text(str(exc))
+
+    # Hide chat overlay if open, so song-select/gameplay coordinates are clear.
+    obs = client_observe(lab, shots, "gameplay-preimport.png")
+    if any(k in ocr_joined(obs) for k in ("hide chat", "auto-hide")):
+        call_gui_probe(lab.root, "focus", str((obs.get("win") or {}).get("pid", 0)))
+        call_gui_probe(lab.root, "input", "key", "100")
+        time.sleep(0.6)
+
+    import_off = lab.proxy_trace.stat().st_size if lab.proxy_trace.is_file() else 0
+    osz = lab.lab_dir / "beatmaps" / "9101.osz"
+    imp = import_beatmap_osz(lab, osz)
+    song_obs = None
+    deadline = time.monotonic() + 12.0
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        song_obs = client_observe(lab, shots, "gameplay-songselect.png")
+        joined = ocr_joined(song_obs)
+        if "nagoya lab gameplay" in joined and "clockwork" in joined:
+            break
+    joined = ocr_joined(song_obs or {})
+    metadata_fields = {
+        "title": "nagoya lab gameplay" in joined,
+        "mapper": "nagoya-lab" in joined,
+        "length": "00:22" in joined or "01:01" in joined,
+        "bpm": "120" in joined,
+        "objects": "objects: 8" in joined,
+        "circles": "circles: 8" in joined,
+        "difficulty_attributes": all(k in joined for k in ("cs:4", "ar:6", "od:6", "hp:6")),
+        "difficulty_name": "clockwork" in joined,
+        "star_rating": "star rating" in joined,
+    }
+    import_ok = bool(imp.get("ok") and "nagoya lab gameplay" in joined)
+    evidence["import"] = {
+        "attempted": True, "ok": import_ok,
+        "detail": f"osz_sha256={imp.get('osz_sha256','')[:16]}… ocr_title={metadata_fields['title']}",
+        "command": imp,
+    }
+    metadata_ok = all(metadata_fields.values())
+    evidence["metadata"] = {
+        "attempted": True, "ok": metadata_ok,
+        "detail": "fields=" + ",".join(k for k, v in metadata_fields.items() if v)
+                  + ("" if metadata_ok else " missing=" + ",".join(k for k, v in metadata_fields.items() if not v)),
+        "fields": metadata_fields,
+        "ocr_texts": (song_obs or {}).get("texts", []),
+    }
+    if song_obs:
+        evidence["screenshots"].append(song_obs.get("path"))
+
+    # Observed web endpoint contracts for the imported set.
+    beatmap_info = wait_for_fixture_response(lab, import_off, "/web/osu-getbeatmapinfo.php", timeout=5.0)
+    getscores = wait_for_fixture_response(lab, import_off, "/web/osu-osz2-getscores.php", timeout=5.0)
+    info_body = ""
+    scores_body = ""
+    if beatmap_info:
+        try:
+            info_body = bytes.fromhex(beatmap_info["fixture"].get("response_hex", "")).decode("utf-8", "replace")
+        except ValueError:
+            pass
+    if getscores:
+        try:
+            scores_body = bytes.fromhex(getscores["fixture"].get("response_hex", "")).decode("utf-8", "replace")
+        except ValueError:
+            pass
+    if song_obs:
+        joined = ocr_joined(song_obs)
+        if "no records set" in joined:
+            # Select/refresh the map once so the client re-fetches the seeded
+            # leaderboard if the first request raced the seed.
+            click_client_text(lab, shots, "gameplay-leaderboard-refresh", "Global Ranking", timeout=2.0)
+            time.sleep(0.8)
+            song_obs = client_observe(lab, shots, "gameplay-songselect-seeded.png")
+            joined = ocr_joined(song_obs)
+            getscores = wait_for_fixture_response(lab, import_off, "/web/osu-osz2-getscores.php", timeout=4.0) or getscores
+            if getscores:
+                try:
+                    scores_body = bytes.fromhex(getscores["fixture"].get("response_hex", "")).decode("utf-8", "replace")
+                except ValueError:
+                    pass
+    leaderboard_rows = "labpeer" in scores_body and "labstable" in scores_body
+    leaderboard_ok = bool(getscores and leaderboard_rows and "no records set" not in joined)
+    evidence["leaderboard"] = {
+        "attempted": True, "ok": leaderboard_ok,
+        "detail": (f"getscores_200={bool(getscores)} seeded_rows={leaderboard_rows} "
+                   f"client_shows_records={'no records set' not in joined} "
+                   "(lab-seeded stable partition rows; not online submissions)"),
+        "beatmapinfo_body": info_body[:300],
+        "getscores_body_prefix": scores_body[:500],
+    }
+
+    # Mouse gameplay attempt.
+    mouse_obs = client_observe(lab, shots, "gameplay-before-mouse.png")
+    mouse = gameplay_visual_attempt(lab, exp_dir, "gameplay-mouse", input_mode="mouse",
+                                    start_by_enter=True)
+    evidence["mouse_result"] = mouse
+    evidence["rendering"] = {
+        "attempted": bool(mouse.get("ok")),
+        "ok": bool(mouse.get("ok") and mouse.get("screenshots", {}).get("first_circle")),
+        "detail": f"first circle detected at {mouse.get('detected_offset_secs')}s; screenshot captured"
+                  if mouse.get("ok") else mouse.get("detail", "rendering not detected"),
+    }
+    mouse_hits = bool(mouse.get("ok") and (
+        (mouse.get("score") or 0) > 0 or any(v > 0 for v in (mouse.get("counts") or {}).values())
+    ))
+    evidence["mouse"] = {
+        "attempted": bool(mouse.get("ok")),
+        "ok": mouse_hits,
+        "detail": f"mode=mouse score={mouse.get('score')} counts={mouse.get('counts')}",
+    }
+    evidence["results"] = {
+        "attempted": bool(mouse.get("ok")),
+        "ok": bool(mouse.get("ok") and mouse.get("passed_results_screen")
+                   and (mouse.get("score") is not None or mouse.get("counts"))),
+        "detail": f"results screen reached with score={mouse.get('score')} counts={mouse.get('counts')}: "
+                  + " ".join((mouse.get("results_texts") or [])[:12]),
+    }
+    evidence["completion"] = {
+        "attempted": bool(mouse.get("ok")),
+        "ok": bool(mouse.get("ok") and mouse.get("passed_results_screen") and mouse_hits),
+        "detail": f"mouse run completed: score={mouse.get('score')} counts={mouse.get('counts')}",
+    }
+
+    # Keyboard gameplay attempt from Retry on the results screen.
+    keyboard = {"ok": False, "detail": "not started"}
+    retry = click_client_text(lab, shots, "gameplay-retry", "Retry", exact=False, timeout=4.0)
+    if not retry.get("ok"):
+        retry = click_client_text(lab, shots, "gameplay-retry", "Ret", exact=False, timeout=2.0)
+    if retry.get("ok"):
+        keyboard = gameplay_visual_attempt(lab, exp_dir, "gameplay-keyboard", input_mode="keyboard",
+                                           start_by_enter=False)
+    else:
+        # Fall back: return to song select and start with Enter.
+        click_client_text(lab, shots, "gameplay-back", "back", exact=True, timeout=2.0)
+        time.sleep(1.0)
+        keyboard = gameplay_visual_attempt(lab, exp_dir, "gameplay-keyboard", input_mode="keyboard",
+                                           start_by_enter=True)
+    evidence["keyboard_result"] = keyboard
+    keyboard_hits = bool(keyboard.get("ok") and (
+        (keyboard.get("score") or 0) > 0 or any(v > 0 for v in (keyboard.get("counts") or {}).values())
+    ))
+    evidence["keyboard"] = {
+        "attempted": bool(keyboard.get("ok")),
+        "ok": keyboard_hits,
+        "detail": f"mode=keyboard score={keyboard.get('score')} counts={keyboard.get('counts')}",
+    }
+    evidence["keyboard_results"] = {
+        "attempted": bool(keyboard.get("ok")),
+        "ok": bool(keyboard.get("ok") and keyboard.get("passed_results_screen")
+                   and (keyboard.get("score") is not None or keyboard.get("counts"))),
+        "detail": f"keyboard results screen score={keyboard.get('score')} counts={keyboard.get('counts')}",
+    }
+
+    # Score submission observation (expected honest 404; blocker retained).
+    try:
+        audio = subprocess.run(["system_profiler", "SPAudioDataType"], capture_output=True, text=True, timeout=30).stdout
+        evidence["audio"] = {"device_present": "Default Output Device: Yes" in audio}
+    except Exception:
+        evidence["audio"] = {"device_present": None}
+    submit = wait_for_trace_record(
+        lab, import_off,
+        lambda r: r.get("type") == "http_response" and r.get("host") == "osu.localhost"
+        and str(r.get("path", "")).startswith("/web/osu-submit-modular-selector.php"),
+        timeout=3.0,
+    )
+    evidence["score_submission"] = {
+        "observed_404": bool(submit and int(submit.get("status", 0)) == 404),
+        "status": submit.get("status") if submit else None,
+        "detail": "stable score submission endpoint remains blocked (Rijndael-256)",
+    }
+    result = classify_gameplay_suite(evidence)
+    sanitized = sanitize_record(evidence)
+    write_json(exp_dir / "gameplay-result.json", result)
+    write_json(exp_dir / "logs" / "gameplay-evidence.json", sanitized)
+    return {"evidence": sanitized, "classification": result}
+
+
+# ---------------------------------------------------------------------------
 # Process and window sampling
 
 
@@ -947,11 +2276,17 @@ def find_osu_window(gui: dict, osu_pids: list[int]) -> dict | None:
     windows = [
         w for w in gui.get("windows", [])
         if int(w.get("pid", 0)) in osu_pids
-        and w.get("onscreen") and w.get("width", 0) > 50 and w.get("height", 0) > 50
+        and w.get("width", 0) > 50 and w.get("height", 0) > 50
     ]
     if not windows:
         return None
-    windows.sort(key=lambda w: w.get("width", 0) * w.get("height", 0), reverse=True)
+    # Prefer onscreen windows but fall back to a managed window that is
+    # momentarily on another Space/fullscreen app (macOS shared desktop):
+    # window capture by window_id still works and focus brings it back.
+    windows.sort(
+        key=lambda w: (bool(w.get("onscreen")), w.get("width", 0) * w.get("height", 0)),
+        reverse=True,
+    )
     return windows[0]
 
 
@@ -1137,6 +2472,7 @@ class Lab:
                 capture_output=True,
                 text=True,
             )
+        self.ensure_gameplay_set(beatmaps)
         oauth = self.lab_dir / "oauth-clients.json"
         oauth.write_text(json.dumps({"clients": [{"client_id": "5", "confidential": False, "grants": ["password", "refresh_token"]}]}))
         env = os.environ.copy()
@@ -1178,6 +2514,64 @@ class Lab:
             self.nagoya_pid_file().unlink()
         except FileNotFoundError:
             pass
+
+    def psql(self, sql: str) -> list[list[str]]:
+        """Run a bounded read query against the disposable lab database."""
+        psql = shutil.which("psql")
+        if not psql:
+            raise RuntimeError("psql not found")
+        proc = subprocess.run(
+            [psql, "-h", "127.0.0.1", "-p", str(PG_PORT), "-U", "postgres",
+             "-d", "nagoya_lab", "-tA", "-F", "\t", "-c", sql],
+            capture_output=True, text=True, timeout=15,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"psql failed: {redact_text(proc.stderr.strip())}")
+        rows = []
+        for line in proc.stdout.splitlines():
+            if line.strip():
+                rows.append(line.split("\t"))
+        return rows
+
+    def ensure_gameplay_set(self, beatmaps: Path) -> None:
+        """Generate the deterministic original gameplay set (9101/91011)."""
+        set_dir = beatmaps / "9101"
+        osz = beatmaps / "9101.osz"
+        if not (set_dir / "set.json").is_file():
+            subprocess.run(
+                [sys.executable, str(REPO_ROOT / "tools" / "make-test-beatmap" / "make-test-beatmap.py"),
+                 str(beatmaps), "--set-id", "9101", "--diff-id", "91011",
+                 "--objects", "8", "--interval-ms", "2000", "--start-ms", "8000",
+                 "--pattern", "center", "--countdown", "0", "--bpm", "120",
+                 "--title", "Nagoya Lab Gameplay", "--version", "Clockwork",
+                 "--creator-user-id", "3", "--status", "ranked"],
+                check=True, capture_output=True, text=True,
+            )
+        if not osz.is_file():
+            with zipfile.ZipFile(osz, "w", zipfile.ZIP_DEFLATED) as z:
+                z.write(set_dir / "91011.osu", "91011.osu")
+                z.write(set_dir / "audio.wav", "audio.wav")
+
+    def seed_stable_leaderboard_score(self, user_id: int, beatmap_id: int,
+                                      labels: str, pp: float, total_score: int,
+                                      accuracy: float) -> None:
+        """Seed one stable-partition competitive row for leaderboard retrieval
+        evidence. This is explicitly lab-seeded synthetic data; it is not an
+        online client score submission."""
+        key = f"lab-seed-{beatmap_id}-{user_id}-{labels}"
+        sql = (
+            "INSERT INTO scores (user_id, beatmap_id, submission_key, ruleset, "
+            "mods_repr, category, client_kind, client_version, n300, n100, n50, "
+            "n_geki, n_katu, n_miss, grade, passed, perfect, total_score, max_combo, "
+            "client_accuracy, accuracy_percent, accuracy_source, competitive, "
+            "unranked_reason, pp, algorithm_version, inputs_digest, submitted_at) "
+            f"VALUES ({int(user_id)}, {int(beatmap_id)}, '{key}', 'osu', 'stable:0x0', "
+            "'vanilla', 'stable', 'b20261118.1', 6, 2, 0, 0, 0, 0, 's', TRUE, FALSE, "
+            f"{int(total_score)}, 8, {accuracy:.4f}, {accuracy:.4f}, 'server_computed', "
+            f"TRUE, NULL, {pp:.4f}, 'rosu-pp/4.0.1', 'lab-seed-{labels}', {int(time.time())}) "
+            "ON CONFLICT (user_id, submission_key) DO NOTHING"
+        )
+        self.psql(sql)
 
     def ensure_accounts(self, binary: Path, env: dict) -> None:
         secrets = self.secrets()
@@ -1727,11 +3121,17 @@ def perform_login(lab: Lab, exp_dir: Path, username: str = "labstable", password
     call_gui_probe(root, "focus", str(pid))
     # Wake the main menu if it already idled into the logo screen.
     call_gui_probe(root, "input", "move", f"{X + W * 0.5:.0f}", f"{Y + H * 0.5:.0f}")
-    time.sleep(0.5)
+    time.sleep(0.6)
     path, shot, ocr = screenshot("login-start.png")
     if not shot.get("captured"):
         evidence["detail"] = f"login screenshot unavailable: {shot.get('error')}"
         return evidence
+    # The idle logo screen hides the player panel until a normal click;
+    # wake it and retry before looking for the sign-in affordance.
+    if not has_login_form(ocr) and find_ocr_line(ocr, "Click to sign in!") is None:
+        call_gui_probe(root, "input", "click", f"{X + W * 0.5:.0f}", f"{Y + H * 0.5:.0f}")
+        time.sleep(0.8)
+        path, shot, ocr = screenshot("login-start.png")
     if not has_login_form(ocr):
         signin_hint = find_ocr_line(ocr, "Click to sign in!")
         if signin_hint:
@@ -1739,8 +3139,14 @@ def perform_login(lab: Lab, exp_dir: Path, username: str = "labstable", password
             cx = X + W * (bb[0] + bb[2] / 2)
             cy = Y + H * (1.0 - (bb[1] + bb[3] / 2))
             call_gui_probe(root, "input", "click", f"{cx:.0f}", f"{cy:.0f}")
-            time.sleep(0.8)
-            path, shot, ocr = screenshot("login-open.png")
+            # The sign-in panel animates in; OCR may miss controls
+            # during the transition (observed 2026-12-20: first capture
+            # at 0.8 s lacked `Sign In`; the settled panel OCRs it).
+            for _ in range(16):
+                time.sleep(0.5)
+                path, shot, ocr = screenshot("login-open.png")
+                if has_login_form(ocr):
+                    break
     if not has_login_form(ocr):
         evidence["detail"] = "login form not detected in client window (OCR)"
         return evidence
@@ -1788,11 +3194,8 @@ def perform_login(lab: Lab, exp_dir: Path, username: str = "labstable", password
                 break
         if user_id is not None:
             break
-        # If the client already shows the signed-in user, stop waiting too.
-        if time.monotonic() % 2.0 < 0.5:
-            _, _, ocr_mid = screenshot("login-waiting.png")
-            if username in [str(t).lower() for t in (ocr_mid.get("texts") or [])] and "Guest" not in (ocr_mid.get("texts") or []):
-                break
+        if time.monotonic() > deadline:
+            break
     time.sleep(1.0)
     path_after, shot_after, ocr_after = screenshot("login-after.png")
     after_texts = [str(t) for t in (ocr_after.get("texts") or [])]
@@ -1839,9 +3242,19 @@ def run_experiment(
     login_wrong_password: bool = False,
     peer_message: str | None = None,
     restart_server_delay: float | None = None,
+    social_suite: bool = False,
+    gameplay_suite: bool = False,
 ) -> dict:
     root = lab.root
     lab.up()
+    # Stop any leftover managed client first: a client still polling after
+    # the Nagoya restart below would restore its old persisted session,
+    # leaving a stale presence session that suppresses join/leave
+    # broadcasts for the fresh client login. Restarting Nagoya after the
+    # stop clears all process-local presence/router state.
+    run_opener(root, "stop", timeout=60)
+    lab.stop_nagoya()
+    lab.start_nagoya()
     osu_dir = lab.osu_dir
     exp_id = f"{timestamp_slug()}-{safe_slug(name)}"
     exp_dir = root / "experiments" / exp_id
@@ -1893,13 +3306,13 @@ def run_experiment(
             "input_test": input_test,
             "login_test": login_test,
             "login_wrong_password": login_wrong_password,
+            "social_suite": social_suite,
+            "gameplay_suite": gameplay_suite,
         },
     }
     write_json(exp_dir / "manifest.json", host_manifest)
 
     # Ensure a clean starting state for this isolated prefix.
-    run_opener(root, "stop", timeout=60)
-
     stop_event = threading.Event()
     observer = Observer(lab, exp_dir, stop_event)
     observer.start()
@@ -1934,10 +3347,12 @@ def run_experiment(
     login_evidence = {"attempted": False}
     peer_evidence = {"attempted": False}
     restart_evidence = {"requested": False}
+    social_result = None
+    gameplay_result = None
     peer_session = None
     if outcome == "ready" and ready_at is not None:
         time.sleep(min(duration_secs, 2.0))
-        if login_test or login_wrong_password:
+        if login_test or login_wrong_password or social_suite or gameplay_suite:
             call_gui_probe(root, "input", "move", "735", "100")
             login_evidence = perform_login(
                 lab,
@@ -1946,6 +3361,22 @@ def run_experiment(
             )
             if login_wrong_password:
                 login_evidence["expected_failure"] = True
+        if login_evidence.get("success") and social_suite and not login_wrong_password:
+            try:
+                social_result = run_social_suite(lab, exp_dir)
+            except Exception as exc:
+                social_result = {
+                    "evidence": {"error": redact_text(str(exc))},
+                    "classification": {"overall": "FAIL", "criteria": {}},
+                }
+        if login_evidence.get("success") and gameplay_suite and not login_wrong_password:
+            try:
+                gameplay_result = run_gameplay_suite(lab, exp_dir)
+            except Exception as exc:
+                gameplay_result = {
+                    "evidence": {"error": redact_text(str(exc))},
+                    "classification": {"overall": "FAIL", "criteria": {}},
+                }
         if login_evidence.get("success") and peer_message:
             secrets = lab.secrets()
             peer = peer_stable_login(lab, "labpeer", secrets["labpeer"])
@@ -2014,6 +3445,8 @@ def run_experiment(
         osu_pids = [p["pid"] for p in procs if p["kind"] == "osu"]
         win = find_osu_window(gui_now, osu_pids)
         if win and osu_pids:
+            focus_client(lab, win)
+            time.sleep(0.25)
             final_path = exp_dir / "screenshots" / "final-main-menu.png"
             final_shot = capture_screenshot(root, final_path, int(win["pid"]), win.get("window_id"))
             if final_shot.get("captured"):
@@ -2206,6 +3639,8 @@ def run_experiment(
         "login_evidence": login_evidence,
         "peer_evidence": peer_evidence,
         "restart_evidence": restart_evidence,
+        "social_suite": social_result,
+        "gameplay_suite": gameplay_result,
         "modals": modal_records,
         "diagnostics": {
             "failure_class": classification.get("failure_class"),
@@ -2217,7 +3652,13 @@ def run_experiment(
     }
     write_json(exp_dir / "manifest.json", manifest)
     write_json(exp_dir / "result.json", classification)
-    return {"dir": str(exp_dir), "manifest": manifest, "classification": classification}
+    return {
+        "dir": str(exp_dir),
+        "manifest": manifest,
+        "classification": classification,
+        "social_suite": social_result,
+        "gameplay_suite": gameplay_result,
+    }
 
 
 def run_input_test(lab: Lab, exp_dir: Path, observer: Observer) -> dict:
@@ -2318,6 +3759,10 @@ def main(argv=None) -> int:
     exp.add_argument("--peer-message", help="send a test chat message from labpeer to the actual client")
     exp.add_argument("--restart-server-delay", type=float, default=None,
                      help="restart Nagoya N seconds after login and verify client recovery")
+    exp.add_argument("--social-suite", action="store_true",
+                     help="run actual-client social interoperability suite (implies login)")
+    exp.add_argument("--gameplay-suite", action="store_true",
+                     help="run actual-client synthetic gameplay suite (implies login)")
     exp.add_argument("--keep-running", action="store_true")
     exp.add_argument("--json", action="store_true")
 
@@ -2365,10 +3810,12 @@ def main(argv=None) -> int:
                 attempts=args.attempts,
                 input_test=args.input_test,
                 keep_running=args.keep_running,
-                login_test=args.login or args.login_wrong_password,
+                login_test=args.login or args.login_wrong_password or args.social_suite or args.gameplay_suite,
                 login_wrong_password=args.login_wrong_password,
                 peer_message=args.peer_message,
                 restart_server_delay=args.restart_server_delay,
+                social_suite=args.social_suite,
+                gameplay_suite=args.gameplay_suite,
             )
         except Exception as exc:
             print(f"experiment failed: {redact_text(str(exc))}", file=sys.stderr)
@@ -2377,7 +3824,17 @@ def main(argv=None) -> int:
             print(json.dumps(out["manifest"], indent=2, sort_keys=True))
         else:
             print_classification(out["classification"], out["dir"])
-        return 0 if out["classification"]["overall"] == "PASS" else 2
+            for label, suite in (("social", out.get("social_suite")),
+                                 ("gameplay", out.get("gameplay_suite"))):
+                if suite:
+                    print(f"{label} suite overall: {suite['classification']['overall']}")
+                    for name, item in suite["classification"]["criteria"].items():
+                        print(f"  {name:24s} {item['status']:12s} {item.get('detail', '')}")
+        suite_fail = any(
+            (suite or {}).get("classification", {}).get("overall") not in (None, "PASS")
+            for suite in (out.get("social_suite"), out.get("gameplay_suite"))
+        )
+        return 0 if out["classification"]["overall"] == "PASS" and not suite_fail else 2
     if args.command == "qualify":
         sum_dir = root / "qualification" / timestamp_slug()
         sum_dir.mkdir(parents=True, exist_ok=True)

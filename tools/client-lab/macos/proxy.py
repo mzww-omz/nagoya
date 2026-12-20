@@ -181,10 +181,11 @@ SENSITIVE_HEADERS = {
     "proxy-authorization",
 }
 SENSITIVE_QUERY_KEYS = re.compile(
-    r"(password|passwd|pwd|token|secret|credential|session|^(?:u|h|ch)$)", re.IGNORECASE
+    r"(password|passwd|pwd|pass|token|secret|credential|session|^(?:u|us|h|ha|p|ch)$)",
+    re.IGNORECASE,
 )
 MAX_CAPTURE_BYTES = 64 * 1024
-DEFAULT_MAX_TRACE_BYTES = 16 * 1024 * 1024
+DEFAULT_MAX_TRACE_BYTES = 64 * 1024 * 1024
 
 HOP_BY_HOP = {
     "host",
@@ -262,6 +263,22 @@ def decode_bancho_packets(data: bytes, direction: str) -> tuple[list[dict], bool
             record["user_id"] = struct.unpack_from("<i", payload, 0)[0]
         elif direction == "server" and packet_id in (71, 75, 86) and length >= 4:
             record["value"] = struct.unpack_from("<i", payload, 0)[0]
+        elif direction == "server" and packet_id == 11 and length >= 1:
+            # USER_STATS: i32 user_id, u8 action, string info_text, ...
+            if length >= 5:
+                record["user_id"] = struct.unpack_from("<i", payload, 0)[0]
+                record["action"] = payload[4]
+                info, off = _read_osu_string(payload, 5)
+                if info is not None:
+                    record["info_text"] = info[:120]
+        elif direction == "server" and packet_id == 83 and length >= 5:
+            # USER_PRESENCE: i32 user_id, string username, ...
+            record["user_id"] = struct.unpack_from("<i", payload, 0)[0]
+            username, _off = _read_osu_string(payload, 4)
+            if username is not None:
+                record["username"] = username[:64]
+        elif direction == "server" and packet_id == 12 and length >= 1:
+            record["user_id"] = struct.unpack_from("<i", payload, 0)[0] if length >= 4 else None
         elif direction == "server" and packet_id == 24:
             text = _decode_osu_string(payload)
             if text is not None:
@@ -754,6 +771,17 @@ class LabProxyServer:
                     summary["bancho_server_packets"] = packets
                     summary["bancho_server_framing_complete"] = complete
             if method == "POST" and host == "c.localhost" and target.startswith("/"):
+                self.fixtures.write(
+                    correlation_id,
+                    sanitize_fixture(method, host, target, body, resp_body, {**resp_headers, "__status__": status}),
+                )
+            elif host in {"osu.localhost", "a.localhost"} and (
+                target.startswith("/web/")
+                or target.startswith("/menu-content.json")
+                or host == "a.localhost"
+            ):
+                # Sanitized evidence for the observed stable web/avatar
+                # endpoint contracts (query values redacted above).
                 self.fixtures.write(
                     correlation_id,
                     sanitize_fixture(method, host, target, body, resp_body, {**resp_headers, "__status__": status}),
