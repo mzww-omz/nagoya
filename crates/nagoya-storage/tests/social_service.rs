@@ -744,12 +744,12 @@ async fn kick_from_channel_removes_membership_and_notifies() {
         .kick_from_channel(f.carol, f.alice, channel, "rule violation")
         .await
         .unwrap();
-    assert!(!f
+    assert!(f
         .social
         .find_membership(channel, f.alice)
         .await
         .unwrap()
-        .is_some());
+        .is_none());
     // The kicked user's session was notified.
     let (events, _) = f.router.drain(SessionId(1));
     assert_eq!(events.len(), 1);
