@@ -38,9 +38,15 @@ jobs:
           dotnet-version: '10.0.302'
       - name: Audit NuGet dependencies
         run: dotnet restore tools/legacy-crypto-provider/LegacyCryptoProvider.csproj -p:NuGetAuditMode=all -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
+      - name: Check NuGet package licenses
+        run: python3 tools/quality/check_nuget_licenses.py tools/legacy-crypto-provider/obj/project.assets.json
       - name: Build and verify legacy provider
+        env:
+          NuGetAuditMode: all
+          WarningsAsErrors: NU1900;NU1901;NU1902;NU1903;NU1904;NU1905
         run: |
           tools/legacy-crypto-provider/build.sh
+          python3 tools/quality/check_nuget_licenses.py tools/legacy-crypto-provider/obj/project.assets.json
           provider="$PWD/tools/legacy-crypto-provider/bin/nagoya-legacy-crypto-provider"
           test -x "$provider"
           "$provider" --self-test
@@ -51,7 +57,7 @@ jobs:
         run: cargo test --locked --workspace --all-features --no-fail-fast
       - name: macOS laboratory unit tests
         run: python3 -m unittest discover -s tools/client-lab/macos/tests
-      - name: Release packaging unit tests
+      - name: Quality tooling unit tests
         run: python3 -m unittest discover -s tools/quality/tests
       - name: Build (release)
         run: cargo build --locked --workspace --all-features --release
