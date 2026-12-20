@@ -156,7 +156,7 @@ target RID) to produce the platform NativeAOT binary.
   full score submissions (accuracy recomputation + pp) p50 ≈ 66 ms.
   Treat these as lab figures, not capacity guarantees.
 
-## Known limitations (v0.4.3 branch)
+## Known limitations (v0.4.3)
 
 Summarized here; the authoritative matrix with evidence levels is
 `docs/compatibility.md`:
@@ -166,15 +166,18 @@ Summarized here; the authoritative matrix with evidence levels is
   (ADR-0013); without it the endpoint answers an honest 404. Provider
   availability is a runtime dependency only for that endpoint.
 - Lazer replay upload over SignalR `/signalr/spectator` is implemented
-  and integration-tested; live spectating is not implemented (honest
-  error/404). Actual-client replay upload/two-client verification on the
-  macOS host was BLOCKED/NOT TESTED in this session.
-- lazer user presence works over the SignalR metadata hub; multiplayer
+  and actual-client verified (scores 237/238 uploaded; fresh-home
+  download/playback of 238); live spectating is not implemented (honest
+  error/404). Simultaneous actual Stable + Lazer presence/chat/read
+  state and server restart recovery are verified.
+- lazer user presence works over the SignalR metadata hub (shared
+  presence bridge + authenticated `/api/v2/users/lookup`); multiplayer
   and referee hubs remain honest 404s.
 - Replay growth is operator-managed (monitor `NAGOYA_REPLAY_DIR`; no
   automatic eviction yet); `lzma-rs` LZMA is valid but literal-only.
-- Stable macOS actual-client GUI re-verification after the submission
-  fix was blocked by the host display session locking; see
-  `docs/verification/actual-client-report.md` v0.4.3 section. Earlier
-  v0.4.2 macOS Stable and v0.4.0/v0.4.1 Lazer actual-client evidence
-  remains documented.
+- Audible audio remains NOT TESTED (manual listening/calibrated loopback
+  required); `osu-markasread.php` is integration-tested and shares read
+  state with Lazer, but a Stable-triggered call was not observed; original
+  skin fixture F05 audio is BLOCKED/NOT TESTED and F06 mania actual
+  gameplay is NOT TESTED. See `docs/verification/actual-client-report.md`
+  final v0.4.3 section and `docs/verification/client-skin-conformance.md`.

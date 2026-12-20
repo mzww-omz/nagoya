@@ -93,7 +93,7 @@ compilation pipeline, legacy `.osr` codec, full skin catalog audit,
 menus/UI styles — roadmap phases 1–2 and 4 (partial)–9 remain future
 work.
 
-## [0.4.3] — unreleased (`feat/v0.4.3`) — "Gameplay Completion & Operational Hardening"
+## [0.4.3] — unreleased (`verify/v0.4.3`; feature branch `feat/v0.4.3` merged to `main`) — "Gameplay Completion & Operational Hardening"
 
 ### Added
 
@@ -117,10 +117,11 @@ work.
   shared `ScoreService` validation/server accuracy/pp, idempotent
   online-checksum keys, transactional persistence, ranking/PB update,
   `.osr` replay attach via `ReplayService`, bancho.py-compatible charts
-  and error responses. Integration-tested; captured actual Stable client
-  request accepted (HTTP 200, persisted row, replay blob). Live GUI
-  actual-client re-run was BLOCKED by the host display session locking
-  (see verification report).
+  and error responses. Integration-tested; live actual Stable gameplay
+  submissions 235/236/239 were accepted (HTTP 200 charts, PostgreSQL
+  `server_computed`/`competitive`, replays stored) with actual-client PB/
+  leaderboard rendering; provider failure/recovery (503 → 200) verified
+  live (see verification report).
 - **Lazer spectator replay upload transport** (ADR-0014): SignalR
   `/signalr/spectator` negotiate + WebSocket, positional MessagePack
   decoding for `BeginPlaySessionV2`/`SendFrameDataV2`/`EndPlaySessionV2`,
@@ -131,7 +132,9 @@ work.
   `ReplayService` attach, `UserScoreProcessed`, download retrieval,
   `has_replay` truthfulness. Live spectating intentionally not implemented
   (`StartWatchingUser` explicit error). Integration-tested end-to-end;
-  actual-client upload/playback NOT TESTED/BLOCKED on this host.
+  actual lab Lazer uploaded scores 237/238 (`bytes=13317 frames=1208`,
+  `bytes=9928 frames=1112`) and a fresh-home actual client downloaded
+  score 238 (`DownloadReplayRequest` 200) and played it in `ReplayPlayer`.
 - **Operational hardening**: portable stdlib-only soak script
   `tools/client-lab/scripts/soak_test.py` (concurrent submissions,
   duplicate-token race, replay storage growth/download, reconnect after
@@ -140,33 +143,53 @@ work.
   in 0.139 s, 16-way duplicate race one score id, 12 replay uploads
   682 B each, +8184 B store growth, token expiry 404, reconnect PASS,
   SIGTERM graceful exit 0).
+- **Stable web/social completion** (`4ab8f45`, `1a4b44b`):
+  `GET /web/osu-getreplay.php` (authenticated online Stable replay
+  download; actual Stable `Watch Replay` fetched score 239, 200 1453 B,
+  replay mode), `GET /web/osu-markasread.php` + shared
+  `channel_members.last_read_message_id` exposed as Lazer chat
+  `last_read_id`/`last_message_id`/`current_user_attributes.last_read_id`
+  with sender auto-read; shared presence bridge into the Lazer metadata
+  hub with bounded lag resync; `GET /api/v2/users/lookup/` and
+  `/api/v2/users/?ids[]=…` for actual Lazer “Currently online” display.
+  Actual Stable + Lazer coexistence showed `labstable Online`, bilateral
+  presence/chat/read state, and restart recovery.
+- **Original skin fixture research** (`ac81099`): deterministic
+  `tools/client-lab/scripts/make-skin-fixtures.py` generating 12
+  synthesized `.osk` packages (PNG/WAV markers); actual Stable/Lazer
+  comparison recorded in `docs/verification/client-skin-conformance.md`
+  (F05 audio BLOCKED/NOT TESTED; F06 mania actual gameplay NOT TESTED).
 - **macOS lab update**: `lab.py` enables the legacy provider and replay
-  store and classifies persisted stable submissions (DB + replay file).
+  store, classifies persisted stable submissions, raises target windows
+  on focus and moves skinned cursors off login OCR; `lazer_lab.py` added
+  for the lab-built Lazer client.
 
-### Verification / quality gates (v0.4.3 branch)
+### Verification / quality gates (v0.4.3)
 
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
-  --all-features -- -D warnings`, `cargo test --workspace --all-features`,
-  `cargo build --workspace --release` (run on the branch; see final
-  verification section/report for counts).
-- PostgreSQL integration tests via `NAGOYA_TEST_DATABASE_URL`; Python
-  macOS lab unit tests (42); legacy crypto KATs; new stable-submission
-  and spectator-replay integration tests; soak script measurements.
+  --all-features -- -D warnings`, `cargo test --workspace --all-features`
+  (472 tests / 52 suites PASS), `cargo build --workspace --release`
+  PASS; PostgreSQL integration tests 76 tests / 9 suites PASS against a
+  disposable DB; Python macOS lab unit tests 42 PASS; legacy provider
+  `--self-test` ok; new user-lookup/replay/read-state integration tests;
+  soak script measurements.
 
 ### Known limits (honest)
 
-- Actual Stable full gameplay→submission GUI re-run: **BLOCKED** by the
-  host macOS display session locking (`loginwindow` shield) and
-  intermittent Wine startup crashes after the first gameplay run;
-  captured actual-client request acceptance verified separately.
-- Actual Lazer replay upload/retrieval/playback and two-actual-client
-  coexistence on the macOS host: **NOT TESTED/BLOCKED** (no lab-patched
-  lazer endpoint on the host; display locked). Prior v0.4.0/v0.4.1 actual
-  Lazer gameplay/submission evidence remains historical; v0.4.3 replay
-  transport is synthetic-integration/soak verified.
+- Audible audio remains **NOT TESTED** (manual listening/calibrated
+  loopback required); stable client-triggered `/web/osu-markasread.php`
+  was not observed (integration-tested; Lazer shared auto-read marker
+  observed); `lastfm.php`/`osu-rate.php` remain honest 404s.
+- Skin F05 hitsound audibility/identity is **BLOCKED/NOT TESTED**; F06
+  mania actual-client gameplay is **NOT TESTED**; skin fixture
+  `hitcircle@2x` color isolation was occluded by the diagnostic
+  approachcircle marker. See `docs/verification/client-skin-conformance.md`.
 - Live spectating remains out of scope; `lzma-rs` encoder is literal-only
   (compatible LZMA with modest compression); long-duration multi-hour
   soak and Ubuntu VPS execution remain follow-up runs (script is portable).
+- Stable Wine startup can still need bounded retries for the
+  `Unsupported operating system` modal acknowledgement or intermittent
+  startup access violations; no restriction is disabled or bypassed.
 
 ## [0.4.2] — 2026-12-20 — "macOS Stable Laboratory & Interoperability"
 

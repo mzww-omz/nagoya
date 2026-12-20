@@ -1,8 +1,15 @@
 # Skin compatibility matrix and conformance plan
 
 Companion to `skinning.md`. This document tracks **research and
-verification status**, not implemented support. No nagoya! skin resolver
-exists yet, and no actual-client skin conformance run has been performed.
+verification status**, distinct from implemented support. The headless
+nagoya! skin resolver (`nagoya-client-skin`) has partial S1 fixture coverage;
+same-fixture comparison against reference clients is pending. An
+actual-client **comparison** of original diagnostic fixtures against
+osu!stable and osu!lazer was performed 2026-12-20/21 and is recorded
+separately in
+[`docs/verification/client-skin-conformance.md`](../../verification/client-skin-conformance.md)
+(hashes, client builds, procedures, per-fixture PASS/FAIL/BLOCKED/NOT
+TESTED). It does not, by itself, promote any nagoya! feature to S2/S3.
 
 ## 1. Status model
 
@@ -22,10 +29,10 @@ Adapted from ADR-0006; a feature occupies only one level at a time.
 
 | Level | Required evidence | Current status |
 |---|---|---|
-| **S0 — specified** | Public/reference evidence and an original requirement exist | All features in this document |
-| **S1 — fixture-tested** | Independently generated fixtures pass against nagoya! | **None yet** |
+| **S0 — specified** | Public/reference evidence and an original requirement exist | Specified features not yet fixture-tested |
+| **S1 — fixture-tested** | Independently generated fixtures pass against nagoya! | **Partial — headless F00–F11, see client foundation report** |
 | **S2 — cross-client compared** | Same fixture run against nagoya! and a comparison client; logical outcomes recorded | **None yet** |
-| **S3 — actual-client verified** | Actual stable/lazer client result recorded with version, host, fixture hash, and PASS/FAIL/BLOCKED/NOT TESTED | **None yet** |
+| **S3 — actual-client verified** | Actual stable/lazer client result recorded with version, host, fixture hash, and PASS/FAIL/BLOCKED/NOT TESTED | **Nagoya S3 NOT TESTED**; reference-client comparison recorded 2026-12-20/21 (see [client-skin-conformance.md](../../verification/client-skin-conformance.md)) |
 
 A public wiki statement alone never promotes a feature to S3. “Supported”
 may be used for a feature only after its required S1 tests pass;
@@ -137,6 +144,23 @@ stop building an independent resolver. Each has a bounded next action.
 
 No unresolved item may be closed by assumption. Close it with a cited
 public source, a pinned reference symbol, or an actual-client result.
+
+Actual-client comparison evidence (2026-12-20/21, original fixtures; see
+[client-skin-conformance.md](../../verification/client-skin-conformance.md)):
+OPEN-01 F09 `Version: 9.9` loaded/rendered in both clients (internal
+resolution/warning NOT TESTED); OPEN-02/03 F02/F02b showed BOM/comments/
+bad-line isolation and last-wins duplicate `Name`, but a cross-client
+divergence for duplicate `Combo1` (Stable appears last-wins, Lazer
+appends) and first combo index 1 in both; OPEN-05 explicit
+`HighResolution` 0/1 selected SD vs `@2x` approach/cursor in Stable and
+Lazer always used `@2x` (800-pixel auto-threshold and isolated
+`hitcircle@2x` color NOT TESTED); OPEN-06 both clients stop at the first
+animation gap (frame 3 unused), static fallback works, decimal
+`AnimationFramerate` is warned/rejected by Stable and silently ignored
+by Lazer, exact timing NOT TESTED; OPEN-08 mania actual-client gameplay
+NOT TESTED; OPEN-12 corrupt PNG fallback/no-crash PASS in both, corrupt
+WAV audio BLOCKED/NOT TESTED. OPEN-04/07/09/10/11 remain unmeasured by
+this run.
 
 ## 4. Conformance profiles
 

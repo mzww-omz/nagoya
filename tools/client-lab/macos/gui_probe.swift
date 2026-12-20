@@ -444,10 +444,21 @@ func commandFocus(_ args: [String]) {
     }
     let pid = Int(pid32)
     if let app = NSRunningApplication(processIdentifier: pid_t(pid32)) {
-        let ok = app.activate(options: [])
+        let ok = app.activate(options: [.activateAllWindows])
         let axApp = AXUIElementCreateApplication(pid_t(pid32))
         let axErr = AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        jsonOut(["ok": ok && axErr == .success, "pid": pid, "activate_ok": ok, "ax_frontmost_error": Int(axErr.rawValue)])
+        var raised = 0
+        var windowsValue: CFTypeRef?
+        if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsValue) == .success,
+           let windows = windowsValue as? [AXUIElement] {
+            for window in windows {
+                if AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success {
+                    raised += 1
+                }
+            }
+        }
+        jsonOut(["ok": ok && axErr == .success, "pid": pid, "activate_ok": ok,
+                 "ax_frontmost_error": Int(axErr.rawValue), "windows_raised": raised])
     } else {
         fail("process not found: \(pid)")
     }
