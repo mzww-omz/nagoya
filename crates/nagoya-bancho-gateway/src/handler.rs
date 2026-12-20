@@ -120,6 +120,15 @@ pub struct BanchoGatewayState {
     /// Optional operator-provided avatar directory served on the avatar
     /// host (`a.localhost/{id}`). `None` answers honest 404.
     pub avatars_dir: Option<PathBuf>,
+    /// Shared score lifecycle service (v0.4.3); `None` disables stable
+    /// score submission (the endpoint answers 404).
+    pub scores: Option<Arc<nagoya_core::ScoreService>>,
+    /// Shared replay service (v0.4.3); `None` disables replay
+    /// association for stable submissions.
+    pub replays: Option<Arc<nagoya_core::ReplayService>>,
+    /// Isolated legacy Rijndael-256-CBC provider (v0.4.3, ADR-0005);
+    /// `None` keeps stable score submission disabled (honest 404).
+    pub legacy_crypto: Option<Arc<nagoya_legacy_crypto::Rijndael256Provider>>,
     pub config: BanchoGatewayConfig,
     activity: Mutex<ActivityTracker>,
 }
@@ -141,6 +150,9 @@ impl BanchoGatewayState {
             beatmap_sets: None,
             ranking: None,
             avatars_dir: None,
+            scores: None,
+            replays: None,
+            legacy_crypto: None,
             config,
             activity: Mutex::new(ActivityTracker::default()),
         }
@@ -175,6 +187,30 @@ impl BanchoGatewayState {
     /// Configure the operator-provided read-only avatar directory.
     pub fn with_avatars_dir(mut self, dir: PathBuf) -> Self {
         self.avatars_dir = Some(dir);
+        self
+    }
+
+    /// Attach the shared score lifecycle service (enables the stable
+    /// score submission endpoint when the legacy cipher provider is also
+    /// configured).
+    pub fn with_scores(mut self, scores: Arc<nagoya_core::ScoreService>) -> Self {
+        self.scores = Some(scores);
+        self
+    }
+
+    /// Attach the shared replay service (enables replay association for
+    /// stable score submissions).
+    pub fn with_replays(mut self, replays: Arc<nagoya_core::ReplayService>) -> Self {
+        self.replays = Some(replays);
+        self
+    }
+
+    /// Attach the isolated legacy Rijndael-256-CBC provider.
+    pub fn with_legacy_crypto(
+        mut self,
+        provider: Arc<nagoya_legacy_crypto::Rijndael256Provider>,
+    ) -> Self {
+        self.legacy_crypto = Some(provider);
         self
     }
 
