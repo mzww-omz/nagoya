@@ -480,7 +480,7 @@ label.
 | 300 window formula (osu!) | `80 − 6×OD` nominal ± [OBSERVED-PUB]; stable effective rounding [UNRESOLVED] | Stable-compatible mode only after boundary evidence; Native mode: unquantized float windows (REQ-TI-01) |
 | Tightest common window (OD10+DT, 300) | ≈13 ms lazer-reference / ≈13.33 ms nominal [DERIVED] | Judgement timestamp precision ≤1 ms, target ≤0.1 ms (REQ-TI-02) |
 | Judgement boundary quantization | Wiki pages conflict: 0.5 vs 1.5 ms shorter per side [OBSERVED-PUB] | No inherited bias in native mode; compat rule fixed by boundary tests |
-| Miss window (lazer cross-check) | Fixed 400 ms [OBSERVED-REF] | Ruleset-declared miss windows; osu! compat = 400 ms |
+| Miss/lifetime window (lazer cross-check) | `MISS_WINDOW = 400 ms` is used for osu! lifetime/clamping and Classic note lock; ordinary circle auto-miss follows the MEH window [OBSERVED-REF] | Profile-specific auto-miss, lifetime, and clamp rules; never treat 400 ms as the ordinary auto-miss window |
 | Rate-mod scaling | DT ÷1.5, HT ×1.33 windows [OBSERVED-PUB] | Identical scaling in compat mode; exact rational arithmetic |
 | Frame limiter default | `Optimal` = 8× refresh cap 960 FPS [OBSERVED-PUB] | Adaptive default targeting ≤2 ms frame time with VRR awareness (REQ-TI-03) |
 | Unlimited behavior | Gameplay-only uncapped; menus capped at max(2× refresh, 240) [OBSERVED-PUB] | Uncapped option with explicit latency/tearing warning; menu cap retained (REQ-TI-03) |
@@ -495,7 +495,7 @@ label.
 |---|---|---|
 | Gameplay key sampling | Per-frame state polling; 15 ms taps missed in lab [OBSERVED-LAB] | Event-timestamped judgement independent of frame rate; taps ≥1 ms always detected (REQ-IN-01) |
 | Quick retry gesture | `Ctrl+R`/backtick "must be held briefly", skips intro [OBSERVED-PUB] | Retry actionable within 150 ms; hold-to-confirm ≤150 ms or single-press option; intro skip retained (REQ-UX-01) |
-| Raw input | Optional checkbox, default **off**; ignores acceleration [OBSERVED-PUB] | Raw input available per-platform with per-report hardware timestamps; default on where supported (REQ-IN-02) |
+| Raw input | Optional checkbox, default **off**; ignores acceleration [OBSERVED-PUB] | Raw input available per-platform with source timestamps where available and flagged receipt timestamps otherwise; default on where supported (REQ-IN-02) |
 | Input telemetry | Reports/sec + latency ms shown when raw input enabled [OBSERVED-PUB] | Always-available input overlay: event rate, queue depth, dropped-count, timestamp source (REQ-IN-03) |
 | Tablet mapping | "Map absolute raw input to window", default follows raw input [OBSERVED-PUB] | Normalized active-area mapping + rotation + win-only confinement (REQ-IN-04) |
 | Focus loss | Auto 30 FPS cap when inactive; minimise-on-alt-tab default on [OBSERVED-PUB] | Immediate auto-pause on focus loss during gameplay + key-state reset on regain (REQ-IN-05) |
@@ -540,12 +540,14 @@ unit/integration tests (T), or lab actual-client suites (L).
 
 **Input**
 
-- **REQ-IN-01** — Judgement uses hardware/event timestamps, never
-  frame-sampled key state. Metric: 1 ms taps registered at any frame
-  rate ≥60 FPS. Verify: T (synthetic event injection), M2.
-- **REQ-IN-02** — Raw input with per-report timestamps on Windows
-  (Raw Input API, `RIDEV_NOLEGACY`), Linux (evdev), macOS (CGEventTap,
-  best-effort). Metric: timestamp source documented per event. Verify: T, L.
+- **REQ-IN-01** — Judgement uses correlated source/event timestamps where
+  available (otherwise flagged receipt timestamps), never frame-sampled key
+  state. Metric: 1 ms taps registered at any frame rate ≥60 FPS. Verify: T
+  (synthetic event injection), M2.
+- **REQ-IN-02** — Raw input with per-report source timestamps where the
+  OS/device provides them (Windows Raw Input API, Linux evdev, macOS
+  CGEventTap best-effort), otherwise flagged receipt timestamps. Metric:
+  timestamp source and uncertainty documented per event. Verify: T, L.
 - **REQ-IN-03** — Input telemetry overlay (event rate, queue depth,
   drops, clock source) available at all times, not only when raw input
   is on. Verify: T (screenshot/OCR in lab).
@@ -555,20 +557,22 @@ unit/integration tests (T), or lab actual-client suites (L).
   audio buffer; all keys treated as released on regain. Verify: L
   (focus events via lab GUI probe), T.
 - **REQ-IN-06** — 8 kHz polling support: bounded SPSC queue (4096
-  events), batch drain, drop-oldest with visible counter. Verify: T
-  (synthetic flood), M2 variant.
+  events), batch drain, and visible overflow counters. Menus may drop oldest
+  cursor samples; any gameplay-queue overflow invalidates a ranked session
+  rather than dropping input. Verify: T (synthetic flood), M2 variant.
 
 **Timing and audio**
 
-- **REQ-TI-01** — Two judgement modes: *stable-compat* (boundary rule
+- **REQ-TI-01** — Two play modes: *stable-compat* (boundary rule
   established by actual-client measurements) and *native* (unquantized
-  float windows). Metric: compat-mode windows match the measured
+  float windows with an explicit `abs(e) <= W` boundary), plus an optional
+  *lazer-reference* test profile. Metric: compat-mode windows match the measured
   boundary cases exactly; native mode has no inherited rounding bias.
   Verify: T (golden window tables per OD 0–10, all rulesets) and the
   boundary procedure in `gameplay-verification.md`.
 - **REQ-TI-02** — Input timestamp precision ≤1 ms guaranteed, ≤0.1 ms
-  target, in a single monotonic clock domain shared with the audio
-  clock. Verify: T (clock correlation tests), M1.
+  target, with source/receipt provenance and an explicit correlation to the
+  separate audio clock domain. Verify: T (clock correlation tests), M1.
 - **REQ-TI-03** — Frame limiter modes: adaptive "optimal-like" default
   (target frame time ≤2 ms, VRR-aware cap), fixed caps, uncapped with
   warning; menu cap when uncapped; automatic 30 FPS-style power saving

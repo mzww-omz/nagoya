@@ -6,8 +6,10 @@ rendering pipeline, input processing, audio synchronization, resource
 management, background loading, configuration persistence, and platform
 abstraction.
 
-Evidence labels: **[OBSERVED]** cited source, **[ESTABLISHED]** standard
-game-dev practice, **[PROPOSED]** original Nagoya design.
+Evidence labels: **[OBSERVED-PUB]** public documentation, **[OBSERVED-REF]**
+pinned reference behavior, **[ESTABLISHED]** standard game-dev practice,
+**[PROPOSED]** original Nagoya design, **[NOT MEASURED]** missing evidence,
+**[UNVERIFIED]** platform claim requiring primary documentation/host tests.
 
 ---
 
@@ -22,14 +24,16 @@ rendering:
 ```text
 accumulator += frame_time
 while accumulator >= fixed_dt:
-    update(fixed_dt)       // simulation step (input, physics, scoring)
+    update(fixed_dt)       // non-judgement simulation (physics, etc.)
     accumulator -= fixed_dt
 render(alpha)              // alpha = accumulator / fixed_dt for interpolation
 ```
 
-- **Fixed timestep** ensures deterministic simulation regardless of
-  frame rate. Critical for rhythm games where hit judgement windows are
-  defined in milliseconds.
+- **Fixed timestep** can make suitable physics simulations independent of
+  render rate, but does **not** by itself make rhythm judgement deterministic:
+  input and object deadlines still need explicit logical timestamps and
+  ordering. Nagoya therefore uses event-driven judgement, not a fixed-step
+  approximation.
 - **Variable rendering** with interpolation produces smooth visuals at
   any refresh rate.
 - **Spiral of death** prevention: clamp `frame_time` to a maximum (e.g.
@@ -37,10 +41,10 @@ render(alpha)              // alpha = accumulator / fixed_dt for interpolation
 
 ### Rhythm-game-specific loop requirements
 
-**[OBSERVED]** osu!lazer runs update and draw loops decoupled, with a
-"Basically Unlimited" frame rate option capped at 1000 Hz for both
-(ppy/osu wiki, "Latency and unlimited frame rates"). osu!stable is
-single-threaded and frame-limited.
+**[OBSERVED-REF]** The pinned lazer reference does not use a fixed 1000 Hz
+judgement simulation: `FrameStabilityContainer` performs frame-stable
+catch-up, while `DrawableHitObject.UpdateResult` judges from `Time.Current`.
+A frame-rate cap is not evidence of event-timestamp judgement.
 
 **[PROPOSED]** For nagoya!, the game loop should have **three decoupled
 rates**:
@@ -48,13 +52,14 @@ rates**:
 | Loop | Rate | Responsibility |
 |---|---|---|
 | **Input** | As fast as OS delivers events (raw, per-event) | Timestamp and queue input events; never block |
-| **Update** | Fixed 1000 Hz (1 ms steps) | Hit judgement, scoring, replay recording — millisecond precision |
+| **Update** | Event-driven, audio-correlated | Hit judgement, scoring, replay recording at exact input/deadline times |
 | **Render** | Display refresh rate (60–540+ Hz) | Draw current interpolated state |
 
-The 1 ms update rate gives sub-millisecond judgement resolution without
-requiring the render loop to run at 1000 FPS. Input events carry their
-own hardware timestamps (see [input.md](input.md)) so judgement uses
-event time, not frame time.
+The event scheduler gives judgement logical timestamp resolution independent
+of render rate. Input events carry source timestamps where available and
+flagged receipt timestamps otherwise (see [input.md](input.md)); judgement
+uses their correlated event time, not frame time or an assumed hardware
+clock.
 
 ### Rust implementation
 
@@ -67,9 +72,9 @@ pattern is `ControlFlow::Poll` with `request_redraw()` each iteration.
 ```rust
 pub struct GameLoop {
     input_queue: InputQueue,       // lock-free SPSC ring buffer
-    update_accumulator: Duration,
+    event_scheduler: EventScheduler, // ordered input + object deadlines
+    clock_correlation: ClockCorrelation,
     render_interpolation: f64,
-    fixed_dt: Duration,            // 1 ms
 }
 
 impl GameLoop {
@@ -201,14 +206,16 @@ Key principles:
 - **Timestamp at the earliest possible point** — ideally from the OS
   event itself, not when the game reads it.
 - **Buffer, don't drop** — a bounded ring buffer absorbs bursts;
-  overflow policy is explicit (drop-oldest with a counter, never
-  silent).
+  overflow policy is explicit. Menus may drop oldest cursor samples with a
+  counter; any gameplay-queue overflow invalidates a ranked session rather
+  than silently losing input.
 
-**[OBSERVED]** High-polling-rate mice (1000–8000 Hz) can flood the
-event queue. Windows sends both raw input and legacy `WM_MOUSEMOVE`
-events, doubling processing overhead (PH3 Blog, "Things you really
-should know about Windows Input"). Linux evdev provides direct device
-access. macOS lacks a raw input API equivalent.
+**[UNVERIFIED]** High-polling-rate mice (1000–8000 Hz) can flood the
+event queue. Windows may send both raw input and legacy `WM_MOUSEMOVE`
+events, doubling processing overhead; validate the exact backend behavior
+before relying on it (PH3 Blog, "Things you really should know about Windows
+Input"). Linux evdev provides direct device access. macOS raw-input
+capabilities require primary-source and host validation.
 
 See [input.md](input.md) for detailed platform analysis and the proposed
 `nagoya-input` crate.
@@ -220,15 +227,18 @@ See [input.md](input.md) for detailed platform analysis and the proposed
 **[ESTABLISHED]** Rhythm games synchronize gameplay to an **audio
 clock**, not a system clock:
 
-- The audio hardware clock is the master time source during gameplay.
+- The audio hardware clock is correlated with the system monotonic clock
+  during gameplay; fixed offsets and drift are handled explicitly.
 - The system monotonic clock (`Instant`, `QueryPerformanceCounter`,
   `mach_absolute_time`) drives menus and non-gameplay scenes.
-- **Drift correction**: if the audio clock and system clock diverge
-  beyond a threshold (typically 30–50 ms), the game resynchronizes.
+- **Drift correction**: Nagoya's gentle/hard thresholds are proposed targets,
+  not observed client constants.
 
-**[OBSERVED]** osu! uses a global audio offset (user-calibrated) plus
-per-beatmap local offsets. Drift exceeding ~32–50 ms triggers catch-up
-logic (community documentation, ppy/osu discussions #31128).
+**[OBSERVED-PUB]** osu! uses a global audio offset (user-calibrated) plus
+per-beatmap local offsets. **[OBSERVED-REF]** Pinned lazer constants include
+an 80 ms interpolation half-life and conditional suspicious-jump/playback
+validation checks; stable drift thresholds remain **[NOT MEASURED]**. See
+`audio-timing.md` §3 for exact citations.
 
 See [audio-timing.md](audio-timing.md) for the full timing architecture,
 latency compensation design, and reproducible measurement methods.
@@ -397,7 +407,7 @@ the client workspace would be:
 
 ```text
 nagoya-client          executable: wiring, CLI, lifecycle
- ├── nagoya-client-loop       game loop, scene stack, fixed timestep
+ ├── nagoya-client-loop       game loop, scene stack, event scheduler
  ├── nagoya-client-render     rendering pipeline abstraction (wgpu)
  ├── nagoya-client-audio      audio clock, streaming, latency compensation
  ├── nagoya-client-input      raw input, event queue, coordinate transform
@@ -421,9 +431,9 @@ no empty placeholders (AGENTS.md §9).
 
 ## Open research questions
 
-1. **Update rate**: Is 1000 Hz (1 ms) the right fixed update rate, or
-   should it be configurable per ruleset? (mania may need finer
-   resolution for 192nd notes at high BPM.)
+1. **Event scheduling**: Which ruleset-specific deadline and equal-timestamp
+   orderings are required for native and compatibility profiles? Fixed
+   1000 Hz updates are not assumed to provide sufficient precision.
 2. **Scene serialization**: Should the scene stack be serializable for
    crash recovery (return to song select after a crash)?
 3. **Multi-window**: Should beatmap editing or replay viewing support
