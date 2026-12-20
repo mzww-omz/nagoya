@@ -127,6 +127,20 @@ Follow the cycle: **Observe → Collect evidence → Implement → Regression-te
 ## 5. Rust engineering
 
 - Prefer safe Rust; justify and document every necessary `unsafe`.
+- **Rust-first, not Rust-only** (v0.4.3 policy): Nagoya is implemented in
+  Rust first, but established non-Rust libraries may be used when no
+  sufficient Rust implementation exists. A non-Rust dependency is admitted
+  only with: (1) a narrow, documented interface; (2) license compatibility
+  with AGPL-3.0-only; (3) a pinned version and reproducible build; (4) a
+  recorded security assessment (including algorithm-specific properties —
+  library-wide certifications do not automatically cover every algorithm);
+  (5) integration tests at the boundary; (6) minimal additional runtime
+  requirements, with optional deployment where practical.
+- Non-Rust providers run in isolation with the smallest possible privilege
+  set: no independent database access, no public network exposure, bounded
+  inputs, request timeouts and safe failure behavior (ADR-0005).
+- The prohibition against hand-written production cryptographic primitives
+  remains absolute in every language.
 - Avoid unbounded allocations, queues, and background tasks (existing
   pattern: bounded outboxes, bounded rate-limiter maps, decode limits).
 - Avoid blocking operations on async executors; do not hold locks across
@@ -184,9 +198,10 @@ runs the codec golden/malformed/property suites in
   `docs/security.md`: credential kinds are enforced, never unified; refresh
   tokens rotate with reuse detection; moderator checks live in the service).
 - Use established cryptographic implementations (Argon2id via RustCrypto,
-  `rand`/OsRng, `subtle`); never implement custom cryptographic primitives to
-  bypass dependency limitations (the stable score-submission Rijndael-256
-  blocker is documented, not worked around).
+  `rand`/OsRng, `subtle`) and the isolated legacy cipher provider described
+  in ADR-0005 for Rijndael-256; never implement custom cryptographic
+  primitives to bypass dependency limitations. Non-Rust dependencies follow
+  the Rust-first-not-Rust-only policy in §5.
 - Preserve rate limits, resource bounds, privacy controls, and moderation
   protections. Never weaken security merely to satisfy compatibility.
 - Security vulnerabilities: report privately, never via public issues.

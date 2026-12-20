@@ -1,0 +1,14 @@
+[package]
+name = "nagoya-legacy-crypto"
+description = "Narrow Rust abstraction over the isolated legacy Rijndael-256-CBC provider (v0.4.3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tokio = { version = "1", features = ["process", "io-util", "time", "sync"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "fs"] }

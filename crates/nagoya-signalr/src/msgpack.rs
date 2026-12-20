@@ -31,6 +31,9 @@ pub enum Value {
     Array(Vec<Value>),
     /// Maps preserve insertion order (hub protocol headers are maps).
     Map(Vec<(Value, Value)>),
+    /// A MessagePack extension value (type byte + payload). Only the
+    /// timestamp extension (`-1`) is accepted by the decoder.
+    Ext(i8, Vec<u8>),
 }
 
 impl Value {
@@ -226,14 +229,14 @@ impl Decoder<'_> {
                 self.bin(n)
             }
             0xc7..=0xc9 => {
-                // ext8/16/32: read the type byte for the error message.
-                let _len = match b {
+                // ext8/16/32: length, then type byte, then payload.
+                let len = match b {
                     0xc7 => self.byte()? as usize,
                     0xc8 => self.be_u16()? as usize,
                     _ => self.be_u32()? as usize,
                 };
                 let ty = self.byte()? as i8;
-                Err(CodecError::ExtUnsupported(ty))
+                self.ext(ty, len)
             }
             0xca => {
                 let bits = self.be_u32()?;
@@ -258,8 +261,15 @@ impl Decoder<'_> {
             0xd2 => Ok(Value::Int(self.be_u32()? as i32 as i64)),
             0xd3 => Ok(Value::Int(self.be_u64()? as i64)),
             0xd4..=0xd8 => {
+                let len = match b {
+                    0xd4 => 1,
+                    0xd5 => 2,
+                    0xd6 => 4,
+                    0xd7 => 8,
+                    _ => 16,
+                };
                 let ty = self.byte()? as i8;
-                Err(CodecError::ExtUnsupported(ty))
+                self.ext(ty, len)
             }
             0xd9 => {
                 let n = self.byte()? as usize;
@@ -304,6 +314,16 @@ impl Decoder<'_> {
     fn bin(&mut self, n: usize) -> Result<Value, CodecError> {
         let n = self.str_len(n)?;
         Ok(Value::Bin(self.take(n)?.to_vec()))
+    }
+
+    fn ext(&mut self, ty: i8, n: usize) -> Result<Value, CodecError> {
+        // Only the timestamp extension is part of the hub contracts
+        // (MessagePack-CSharp DateTimeOffset in FrameHeader).
+        if ty != -1 {
+            return Err(CodecError::ExtUnsupported(ty));
+        }
+        let n = self.str_len(n)?;
+        Ok(Value::Ext(ty, self.take(n)?.to_vec()))
     }
 
     fn array(&mut self, n: usize) -> Result<Value, CodecError> {
@@ -390,6 +410,30 @@ fn encode_into(
                 encode_into(k, out, depth + 1, max_bytes)?;
                 encode_into(v, out, depth + 1, max_bytes)?;
             }
+        }
+        Value::Ext(ty, bytes) => {
+            let len = bytes.len();
+            match len {
+                1 => out.push(0xd4),
+                2 => out.push(0xd5),
+                4 => out.push(0xd6),
+                8 => out.push(0xd7),
+                16 => out.push(0xd8),
+                0..=0xff => {
+                    out.push(0xc7);
+                    out.push(len as u8);
+                }
+                0x100..=0xffff => {
+                    out.push(0xc8);
+                    out.extend_from_slice(&(len as u16).to_be_bytes());
+                }
+                _ => {
+                    out.push(0xc9);
+                    out.extend_from_slice(&(len as u32).to_be_bytes());
+                }
+            }
+            out.push(*ty as u8);
+            out.extend_from_slice(bytes);
         }
     }
     if out.len() > max_bytes {
@@ -558,6 +602,8 @@ mod tests {
             Value::Str("k".to_owned()),
             Value::Array(vec![]),
         )]));
+        roundtrip(&Value::Ext(-1, vec![1, 2, 3, 4, 5, 6, 7, 8]));
+        roundtrip(&Value::Ext(-1, vec![0; 4]));
     }
 
     #[test]
@@ -581,13 +627,22 @@ mod tests {
     }
 
     #[test]
-    fn rejects_extension_types() {
-        // fixext1 with type 5.
+    fn rejects_unknown_extension_types() {
+        // fixext1 with type 5 (not the timestamp extension).
         let bytes = [0xd4, 0x05, 0x00];
         assert!(matches!(
             decode(&bytes, &DecodeLimits::default()),
             Err(CodecError::ExtUnsupported(5))
         ));
+    }
+
+    #[test]
+    fn decodes_timestamp_extension() {
+        // fixext8 timestamp (-1), matching MessagePack-CSharp DateTime.
+        let bytes = [0xd7, 0xff, 0x3e, 0xec, 0x85, 0x40, 0x6b, 0x27, 0x9b, 0xb5];
+        let (value, consumed) = decode(&bytes, &DecodeLimits::default()).unwrap();
+        assert_eq!(consumed, bytes.len());
+        assert_eq!(value, Value::Ext(-1, bytes[2..].to_vec()));
     }
 
     #[test]

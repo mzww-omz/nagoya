@@ -108,9 +108,15 @@ python3 tools/client-lab/macos/lab.py down
 The gameplay suite seeds two synthetic Stable-partition leaderboard rows
 directly in PostgreSQL (`seed_stable_leaderboard_score`) to verify the
 actual client's leaderboard retrieval/rendering; they are explicitly
-lab-seeded data, never presented as online score submissions. The
-stable submission endpoint is intentionally absent and observed as an
-honest 404 (Rijndael-256 blocker, ADR-0005).
+lab-seeded data, never presented as online score submissions. Since
+v0.4.3 `lab.py` also configures the isolated Bouncy Castle Rijndael-256
+provider (`tools/legacy-crypto-provider/bin/nagoya-legacy-crypto-provider`
+when built) and `NAGOYA_REPLAY_DIR`, and classifies stable score
+submissions by HTTP status, persisted non-seeded PostgreSQL rows and
+replay blob existence (see `docs/verification/actual-client-report.md`).
+If the host Aqua session is locked (`loginwindow` shield), GUI
+experiments cannot proceed; classify BLOCKED rather than inventing
+results.
 
 ## Modal handling (do not bypass client restrictions)
 

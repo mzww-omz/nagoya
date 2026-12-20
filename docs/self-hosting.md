@@ -37,7 +37,8 @@ All configuration is via environment variables or CLI flags
 | `NAGOYA_LOG` | `info` | Tracing filter |
 | `NAGOYA_CREDENTIAL` | unset | Scripted account provisioning credential (avoid argv; prefer the interactive hidden prompt) |
 | `NAGOYA_SCORE_TOKEN_TTL_SECS` | `3600` | Pending lazer score-token lifetime; expiry enforced at read time |
-| `NAGOYA_REPLAY_DIR` | unset | Local filesystem replay blob directory; unset = replay download disabled (honest 404) |
+| `NAGOYA_REPLAY_DIR` | unset | Local filesystem replay blob directory (stable `.osr` uploads, lazer spectator `.osr`, download); unset = replay storage/download disabled (honest 404) |
+| `NAGOYA_RIJNDAEL_PROVIDER` | unset | Optional path to the isolated Bouncy Castle `nagoya-legacy-crypto-provider` helper enabling stable score submission (v0.4.3); unset = endpoint answers honest 404 |
 | `NAGOYA_MAINTENANCE_INTERVAL_SECS` | `300` | Interval of the background task purging expired sessions and transitioning expired score tokens |
 
 ## Database setup
@@ -105,7 +106,28 @@ treat these hashes as reusable authentication secrets, ADR-0005).
   compatibility levels you have not demonstrated; the current
   verified matrix is `docs/compatibility.md`.
 
-## Operations (v0.4.1)
+## Optional legacy cipher helper (v0.4.3)
+
+Stable score submissions require the isolated Rijndael-256-CBC helper
+(ADR-0013). On hosts where stable score submission is desired, build the
+helper (requires .NET 10 SDK at build time only; the NativeAOT output is a
+single self-contained executable with no runtime dependency) and set
+`NAGOYA_RIJNDAEL_PROVIDER`:
+
+```sh
+tools/legacy-crypto-provider/build.sh
+tools/legacy-crypto-provider/bin/nagoya-legacy-crypto-provider --self-test
+export NAGOYA_RIJNDAEL_PROVIDER="$PWD/tools/legacy-crypto-provider/bin/nagoya-legacy-crypto-provider"
+```
+
+The helper has no network listener, no database access, no environment
+configuration, bounded 64 KiB input and a 2 s timeout; on failure the
+server kills/restarts it and answers 503. Without the variable all other
+Nagoya features run unchanged (stable submission 404). For Ubuntu VPS
+builds, run the same `build.sh` on the Linux host (or rebuild for the
+target RID) to produce the platform NativeAOT binary.
+
+## Operations (v0.4.1 + v0.4.3)
 
 - **Maintenance task**: a single bounded background task (interval
   `NAGOYA_MAINTENANCE_INTERVAL_SECS`, default 300 s) purges expired
@@ -116,8 +138,10 @@ treat these hashes as reusable authentication secrets, ADR-0005).
   on a filesystem with room to grow; replays are written atomically
   (temp file + fsync + rename) with MD5 integrity and a 32 MiB
   per-blob bound. Total storage quota is an operator responsibility
-  (monitor the directory; no automatic eviction exists yet). Without
-  an upload transport (spectator hub, not implemented in v0.4.1) the
+  (monitor the directory; no automatic eviction exists yet). In v0.4.3
+  stable uploads and lazer spectator uploads both attach `.osr` blobs;
+  `lzma-rs` produces valid but literal-only LZMA (measure and monitor
+  growth; see the verification report). Without `NAGOYA_REPLAY_DIR` the
   directory stays empty and downloads answer an honest 404.
 - **Ranking recalculation**: after restoring a backup or suspecting
   ranking drift, run `nagoya recalculate-rankings` (optionally with
@@ -132,24 +156,25 @@ treat these hashes as reusable authentication secrets, ADR-0005).
   full score submissions (accuracy recomputation + pp) p50 ≈ 66 ms.
   Treat these as lab figures, not capacity guarantees.
 
-## Known limitations (v0.4.1)
+## Known limitations (v0.4.3 branch)
 
 Summarized here; the authoritative matrix with evidence levels is
 `docs/compatibility.md`:
 
-- Stable score submission is unavailable (Rijndael-256 blocker,
-  ADR-0005); no hand-written cryptography will be introduced.
-- lazer user presence works over the SignalR metadata hub
-  (implemented in v0.4.0; actual-client verified connection);
-  spectator/multiplayer hubs are not implemented (honest 404).
-- Replay **upload** transport is not implemented (spectator hub);
-  v0.4.1 ships the replay storage service + download endpoint, and
-  `has_replay` stays honestly false for client plays. Pending score
-  tokens are PostgreSQL-backed (restart-safe; verified live).
-- Stable GUI login could not be driven in the headless lab
-  environment (no mouse input under Wine); stable login, presence and
-  cross-client messaging remain NOT TESTED with the actual client.
-  The lazer gameplay chain IS actual-client verified (v0.4.0).
-- `PUT /api/v2/chat/channels/{id}/mark-as-read/{msg}` is implemented
-  (v0.4.1); the actual-client-triggered call has not been observed
-  yet (endpoint verified via REST + integration tests).
+- Stable score submission is implemented when
+  `NAGOYA_RIJNDAEL_PROVIDER` points at the isolated Bouncy Castle helper
+  (ADR-0013); without it the endpoint answers an honest 404. Provider
+  availability is a runtime dependency only for that endpoint.
+- Lazer replay upload over SignalR `/signalr/spectator` is implemented
+  and integration-tested; live spectating is not implemented (honest
+  error/404). Actual-client replay upload/two-client verification on the
+  macOS host was BLOCKED/NOT TESTED in this session.
+- lazer user presence works over the SignalR metadata hub; multiplayer
+  and referee hubs remain honest 404s.
+- Replay growth is operator-managed (monitor `NAGOYA_REPLAY_DIR`; no
+  automatic eviction yet); `lzma-rs` LZMA is valid but literal-only.
+- Stable macOS actual-client GUI re-verification after the submission
+  fix was blocked by the host display session locking; see
+  `docs/verification/actual-client-report.md` v0.4.3 section. Earlier
+  v0.4.2 macOS Stable and v0.4.0/v0.4.1 Lazer actual-client evidence
+  remains documented.

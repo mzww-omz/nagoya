@@ -294,6 +294,57 @@ non-core observed web endpoints (`osu-markasread.php`, `lastfm.php`,
 - [x] Release v0.4.2 tagged/pushed with limitations documented
       (2026-12-20).
 
+## Milestone 11 — Gameplay Completion & Operational Hardening (v0.4.3 branch, 2026-12-20)
+
+Status: **implementation complete on `feat/v0.4.3`; live actual-client GUI
+re-verification partially BLOCKED** by the macOS host display session
+becoming locked (loginwindow shield) and intermittent Wine startup
+crashes after the first gameplay run. Integration/unit/soak tests and
+captured actual-client request acceptance are green; actual Lazer replay
+upload/two-actual-client coexistence on this host are NOT TESTED/BLOCKED.
+Evidence: `docs/verification/actual-client-report.md` v0.4.3 section,
+`docs/compatibility.md`.
+
+- [x] Engineering policy updated: Rust-first, not Rust-only
+      (AGENTS.md §5, ADR-0005) with non-Rust dependency requirements.
+- [x] Legacy cryptographic provider: Rijndael-256-CBC/PKCS#7 decryption
+      via isolated Bouncy Castle C# 2.6.2 helper
+      (`tools/legacy-crypto-provider/`, NativeAOT) behind
+      `nagoya-legacy-crypto` (ADR-0013); published KAT + independent
+      CBC KAT + bounds/timeout/recovery tests; optional deployment.
+- [x] Stable score submission endpoint implemented using the provider:
+      bounded multipart parsing, authentication/online presence,
+      18-field decoding, beatmap identity + shared score validation,
+      server accuracy/pp, idempotency, transactional persistence,
+      personal best/ranking updates, `.osr` replay association,
+      reference charts/error responses (docs/protocol/score-submission.md).
+      Actual captured Stable client request accepted (200 charts, DB row,
+      replay stored); live actual-client rerun BLOCKED by locked display.
+- [x] Lazer replay transport: `/signalr/spectator` upload methods,
+      positional MessagePack decoding with timestamp extension, bounded
+      frame accumulation, `.osr` + Lazer JSON + LZMA serialization
+      (`lzma-rs = 0.3.0`), token→score association, atomic
+      `ReplayService` storage, download retrieval (ADR-0014); live
+      spectating intentionally not implemented.
+- [~] Two-client interoperability: synthetic cross-client integration
+      tests remain green; simultaneous unsupervised actual Stable +
+      actual Lazer on the macOS host BLOCKED (no lab-patched lazer
+      endpoint; host display locked).
+- [x] Operational hardening: portable `tools/client-lab/scripts/soak_test.py`
+      covering concurrency, duplicate races, replay storage growth,
+      reconnect, token expiry, RSS/FD/DB connections; provider
+      failure/recovery tests; graceful shutdown observed; measurements
+      recorded in the verification report. Long-duration multi-hour soak
+      and Ubuntu VPS execution remain follow-up runs.
+- [ ] Research branch integration: inspected published
+      `origin/research/client` (merged to main separately); no verified
+      finding required adoption for this milestone. Requested
+      `research/stable-protocol` branch was not published at the last
+      check; re-check before final merge/release.
+- [x] Documentation updates: compatibility matrix, protocol specs,
+      ADRs 0005/0013/0014, roadmap, CHANGELOG, README, security,
+      development, verification report; quality gates green.
+
 ## Later milestones (not part of v0.4.2)
 
 - Bancho TCP transport (port 13381-style listener).

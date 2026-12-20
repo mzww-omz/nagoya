@@ -1,13 +1,14 @@
 # Score submission contracts
 
 Evidence levels follow ADR-0006. Stable evidence is **community-verified**
-(bancho.py @ `f10c03a3`; the stable client and official Bancho are
-closed-source). Lazer evidence is **primary** (ppy/osu @ `88a1332`,
-ppy/osu-web @ `110e9d0`, ppy/osu-server-spectator @ `69129dd`).
+(bancho.py @ `f10c03a3`; the stable client is closed-source) plus actual
+client traffic observed in the macOS laboratory on 2026-12-20. Lazer
+evidence is **primary** (ppy/osu @ `88a1332`, ppy/osu-web @ `110e9d0`,
+ppy/osu-server-spectator @ `69129dd`).
 
 Nagoya normalizes both contracts into `nagoya_scoring::ScoreSubmission`
 at the gateway boundary; all validation lives in `nagoya-scoring` and is
-shared (project requirements §5, §8).
+shared (AGENTS.md §4, §8).
 
 ## osu!lazer (implemented; actual-client verified v0.4.0/v0.4.1)
 
@@ -16,163 +17,144 @@ Flow (ppy/osu `osu.Game/Screens/Play/SoloPlayer.cs`,
 
 ```text
 POST /api/v2/beatmaps/{beatmapId}/solo/scores      → { id: scoreToken }
-SignalR /spectator BeginPlaySessionV2/SendFrameDataV2 (replay frames; NOT implemented)
+SignalR /spectator BeginPlaySessionV2 / SendFrameDataV2 (replay frames; v0.4.3)
 PUT  /api/v2/beatmaps/{beatmapId}/solo/scores/{token}  (raw JSON)
-SignalR EndPlaySessionV2 → spectator ScoreUploader correlates the replay (NOT implemented)
+SignalR /spectator EndPlaySessionV2 → replay attached after score exists (v0.4.3)
 ```
 
 - Token creation (`CreateSoloScoreRequest`): form parameters
-  `version_hash`, `beatmap_hash`, `ruleset_id`. osu-web
-  (`ScoreTokensController@store`, `ScoreToken::assertValid`) requires
-  exact beatmap checksum equality and a valid ruleset; Nagoya
-  additionally requires the ruleset to match the beatmap exactly
-  (osu-web also allows converts — documented difference).
+  `version_hash`, `beatmap_hash`, `ruleset_id` (multipart/form-data from
+  the actual client). osu-web (`ScoreTokensController@store`,
+  `ScoreToken::assertValid`) requires exact beatmap checksum equality and
+  a valid ruleset; Nagoya additionally requires the ruleset to match the
+  beatmap exactly (documented difference).
 - Submission (`SubmitSoloScoreRequest`): raw JSON, `Content-Type:
-  application/json`. osu-web (`Solo\ScoresController@store`,
-  `Score::extractParams`, `Score::assertCompleted`) accepts exactly:
-  `accuracy`, `max_combo`, `maximum_statistics`, `mods`, `passed`,
-  `rank`, `statistics`, `total_score`, `total_score_without_mods`.
-  User, beatmap, ruleset and timestamps are derived server-side from
-  the token and session — **never trusted from the body**. PP is never
-  sent by the client (`SoloScoreInfo.ShouldSerializePP() => false`).
+  application/json`, accepted field subset `accuracy`, `max_combo`,
+  `maximum_statistics`, `mods`, `passed`, `rank`, `statistics`,
+  `total_score`, `total_score_without_mods`. User, beatmap, ruleset and
+  timestamps are derived server-side from the token and session — never
+  trusted from the body. PP is never read from the client.
 - Idempotency: the server-generated score token is the correlation key;
-  osu-web locks the token row and reuses `scoreToken->score_id` on
-  repeated PUTs. Nagoya mirrors this: the token is the
-  `submission_key`, repeated PUTs return the originally stored score.
-- Validation performed by osu-web and mirrored by Nagoya: known rank,
-  accuracy in [0,1], total_score in 1..2147483647, max_combo/passed
-  present, non-empty normalized statistics (snake_case keys, integer
-  values, zero omitted, ≤ 32 entries), mod exclusivity.
-- Nagoya additions (v0.4.1, `9eac507`, migration 0008): **server-side
-  accuracy recomputation** from the submitted `statistics` +
-  `maximum_statistics` using pinned ruleset-specific judgement weights
-  (ppy/osu @ `88a1332` `ScoreProcessor.GetBaseScoreForResult`: osu!
-  small_tick_hit=10, large_tick_hit=30, slider_tail_hit=150, meh=50,
-  ok=100, good=200, great/perfect=300; taiko ok=150; catch
-  great/large/small_tick_hit=300, large_bonus=200; mania perfect=305).
-  Hard checks: achieved ≤ maximum per judgement, accuracy cross-check
-  (0.01 tolerance), combo bound derived from maximum statistics,
-  grade-vs-accuracy bounds (ppy/osu `RankFromScore` semantics).
-  Soft check: judgement conservation on passed plays → non-competitive
-  `inconsistent_statistics` outcome. Plays lacking complete
-  `maximum_statistics` fall back to client-reported accuracy and are
-  **not competitive** (ADR-0007 policy preserved; validation is never
-  weakened to make submissions succeed). Beatmap identity verified
-  against official metadata (ID + MD5); server-computed pp via pinned
-  rosu-pp 4.0.1. **Actual-client evidence 2026-12-20**: the real client
-  submits `maximum_statistics` exactly as the pinned source predicts;
-  its submission was stored `server_computed` + competitive.
-- Replay upload travels over SignalR `/spectator`
-  (`BeginPlaySessionV2`/`SendFrameDataV2`/`EndPlaySessionV2`,
-  osu-server-spectator @ `69129dd` `SpectatorHub.cs`, `ScoreUploader.cs`,
-  `ScoreBuffer.cs`; MessagePack positional `[Key(n)]` decoding and
-  .osr/LZMA replay encoding required) — **not implemented**; the
-  transport-independent replay service, blob store and
-  `GET /api/v2/scores/{id}/download` landed in v0.4.1 (`f209219`,
-  ADR-0011), and `has_replay` is re-verified against actual blob
-  existence at serve time (honestly false for client plays until an
-  upload transport lands).
-- Pending score tokens are persisted via the `ScoreTokenRepository`
-  port (v0.4.1, `0b9f1cd`, migration 0009, ADR-0010): PostgreSQL
-  adapter in production, in-memory adapter for deterministic
-  development/tests; explicit pending/consumed/expired states, atomic
-  compare-and-swap consumption, idempotent retries (the token remains
-  the `submission_key`), expiry enforced at read time
-  (`NAGOYA_SCORE_TOKEN_TTL_SECS`, default 3600 s). Restart recovery
-  verified live 2026-12-20: a token created before a server restart
-  submitted successfully afterwards; a retry returned the same score;
-  an expired token answered 404.
+  the token is the `submission_key`, repeated PUTs return the originally
+  stored score. Concurrent identical PUTs return the same score id
+  (integration-tested; 16-way race in the portable soak check).
+- Validation (osu-web contract mirrored): known rank, accuracy in
+  [0,1], total_score in 1..2147483647, max_combo/passed present, non-empty
+  normalized statistics (snake_case keys, integer values, zero omitted,
+  ≤ 32 entries), mod exclusivity.
+- Nagoya additions (v0.4.1, migration 0008): server-side accuracy
+  recomputation from `statistics` + `maximum_statistics` with pinned
+  ruleset-specific judgement weights (ppy/osu @ `88a1332`
+  `ScoreProcessor.GetBaseScoreForResult`), hard checks (achieved ≤
+  maximum, accuracy cross-check 0.01 pp tolerance, combo bound, grade
+  bounds) and conservation soft check; incomplete maximum statistics →
+  client-reported, non-competitive. Beatmap identity verified against
+  metadata (ID + MD5); server-computed pp via pinned rosu-pp 4.0.1.
+- Replay upload (v0.4.3): SignalR `/spectator` hub methods
+  `BeginPlaySessionV2(scoreToken, SpectatorState)`,
+  `SendFrameDataV2(scoreToken, FrameDataBundle)`,
+  `EndPlaySessionV2(scoreToken, SpectatedUserState)` implemented from
+  ppy/osu @ `88a1332` and osu-server-spectator @ `69129dd`
+  (`SpectatorHub.cs`, `ScoreBuffer.cs`, `ScoreUploader.cs`,
+  `FileScoreStorage.cs`). MessagePack is positional (`[Key(n)]` arrays):
+  `SpectatorState = [beatmapId?, rulesetId?, APIMod[], state,
+  maximumStatistics]`; `FrameDataBundle = [FrameHeader, frames]`;
+  `FrameHeader = [totalScore, accuracy, combo, maxCombo, statistics,
+  ScoreProcessorStatistics, receivedTime?, mods?,
+  totalScoreWithoutMods?, pauses?]`; `LegacyReplayFrame = [time,
+  mouseX?, mouseY?, buttonState]`; `APIMod = [acronym, settings?]`.
+  `ReceivedTime` is a MessagePack-CSharp `DateTimeOffset` encoded as
+  `[timestamp-ext(-1), offsetMinutes]`; `nagoya-signalr` preserves the
+  timestamp extension for this. `Statistics`/`MaximumStatistics` map keys
+  are HitResult integers (string names also accepted). On
+  `EndPlaySessionV2` the token is resolved to the stored score (short
+  bounded retry for the upload race), ownership/pass/ranked status are
+  verified, frames are accumulated with bounds (4 sessions/connection,
+  1024 frames/bundle, 300 000 frames/session, 1024 pauses, coordinate and
+  time bounds), serialized to legacy `.osr` (`LegacyScoreEncoder` version
+  30000019, LZMA blocks as 5-byte properties + 8-byte size + stream via
+  pinned `lzma-rs = 0.3.0`) and attached through `ReplayService` with
+  atomic blob write + persistent metadata. Live spectating
+  (`StartWatchingUser` broadcast) is intentionally **not implemented**;
+  `StartWatchingUser` returns an explicit error and `EndWatchingUser` is
+  an idempotent no-op. `UserScoreProcessed` is sent after replay
+  attachment. Evidence: synthetic SignalR/HTTP integration test
+  (`crates/nagoya-lazer-gateway/tests/spectator_replay.rs`) and portable
+  soak script; actual-client replay upload verification on the macOS host
+  was BLOCKED/NOT TESTED in this session (see verification report).
+- Pending score tokens persist via `ScoreTokenRepository` (v0.4.1,
+  migration 0009, ADR-0010): PostgreSQL in production, in-memory for
+  tests; explicit pending/consumed/expired states, atomic CAS
+  consumption, expiry enforced at read time
+  (`NAGOYA_SCORE_TOKEN_TTL_SECS`, default 3600 s); restart recovery
+  verified live v0.4.1 and expiry re-verified by the v0.4.3 soak check.
 
-## osu!stable (investigated — endpoint blocked, see below)
+## osu!stable (implemented v0.4.3; integration-tested)
 
 Contract (bancho.py @ `f10c03a3` `app/api/domains/osu.py:626-702`,
-`app/encryption.py:36-59`, `app/objects/score.py:192-268`):
+`app/encryption.py:36-59`, `app/objects/score.py:192-268`,
+`app/services/score_submission.py`), confirmed by captured actual-client
+traffic on 2026-12-20:
 
 - Endpoint: `POST /web/osu-submit-modular-selector.php` (multipart).
-- Form fields: `x`, `ft`, `fs`, `bmk` (beatmap MD5 cross-check), `sbk`,
-  `iv` (base64 IV), `c1` (`unique_id1|unique_id2`), `st`, `pass`
-  (password MD5), `osuver` (`YYYYMMDD`), `s` (base64 encrypted client
-  hash); header `token`; multipart part `score` exactly twice:
-  `[0]` = base64 encrypted score text, `[1]` = replay file.
-- Encryption: **Rijndael-CBC with 32-byte (256-bit) blocks**,
-  key = ASCII `osu!-scoreburgr---------` + `osuver`, PKCS#7 padding
-  with block size 32. This is Rijndael-256, **not** AES (AES is
-  Rijndael with 128-bit blocks only).
-- Decrypted score fields (colon-delimited): beatmap MD5, username,
+- Form fields: `x`, `ft`, `fs`, `bmk` (beatmap MD5 cross-check), `sbk`
+  (optional storyboard MD5), `iv` (base64 of exactly 32 bytes), `c1`
+  (`unique_id1|unique_id2`), `st`, `pass` (password MD5), `osuver`
+  (8 digits, `YYYYMMDD`), `s` (base64 encrypted client hash);
+  multipart part `score` exactly twice: `[0]` = base64 encrypted score
+  text, `[1]` = replay file. The reference declares a `token` header;
+  the actual Stable40 build observed here omitted it on the
+  POST, so Nagoya accepts its presence (bounded/syntax-checked) but does
+  not require it. Authentication is the form credential plus online
+  presence.
+- Bounds: request body ≤ 16 MiB, ≤ 32 multipart fields, scalar fields
+  ≤ 4 KiB, score/client-hash ciphertext ≤ 64 KiB/16 KiB, replay ≤ 8 MiB
+  (service cap 32 MiB), strict field shapes and exactly two `score`
+  parts.
+- Encryption: **Rijndael-CBC with 32-byte (256-bit) blocks**, key =
+  ASCII `osu!-scoreburgr---------` + `osuver` (32 bytes), PKCS#7 padding
+  with block size 32, IV = decoded `iv` (32 bytes). This is Rijndael-256,
+  **not** AES. Decryption runs in the isolated Bouncy Castle C# 2.6.2
+  helper via `nagoya-legacy-crypto` (ADR-0013); the helper has no network
+  listener/DB access, fixed operation, bounded input, 2 s timeout and
+  kill/restart on failure. Provider unavailable → HTTP 503; decrypt or
+  malformed input → empty 200 (reference failure shape).
+- Decrypted score fields (colon-delimited, 18 fields observed):
+  beatmap MD5, username (one trailing supporter space stripped),
   client online checksum, n300, n100, n50, ngeki, nkatu, nmiss, score,
-  max_combo, perfect, grade, mods bitfield, passed, vanilla mode,
-  client time, osu version (+ client flags in trailing spaces).
-- Online checksum: MD5 over the "chickenmcnuggets…" format string
-  (bancho.py `app/objects/score.py:236-268`); used by bancho.py as the
-  duplicate-detection key.
-- Responses (HTTP 200): submission charts (pipe-delimited) on success,
-  `error: beatmap` (unknown MD5), `error: no` (duplicate or failed
-  play), empty body (auth failure).
-
-### Blocker (honest status)
-
-Nagoya v0.2.0/v0.3.0 does **not** implement the stable submission
-endpoint. The blocker is cryptographic, not architectural:
-
-- The stable client encrypts submissions with Rijndael-256-CBC
-  (256-bit blocks). No maintained, audited Rust crate implements
-  Rijndael with 256-bit blocks.
-- ADR-0005 prohibits implementing cryptographic primitives from
-  scratch, so Nagoya will not hand-roll the cipher.
-- An endpoint that no real stable client can use (e.g. accepting
-  unencrypted submissions) would deviate from the verified contract and
-  is deliberately not provided.
-
-### Re-investigation (v0.3.0 milestone §2)
-
-Re-examined during the v0.3.0 milestone; the limitation is retained.
-Evidence gathered:
-
-| Option | Finding | Verdict |
-|---|---|---|
-| `rijndael` crate (crates.io, v0.1.1, Jan 2025, BSD-3-Clause, author ericlagergren) | Downloaded and inspected the published crate: `src/lib.rs` is a **5-line WIP stub containing only doc comments** — no cipher implementation at all. The linked GitHub repository contains only `README.md`/`LICENSE` (no source), 1 star, a single commit. | Rejected: not an implementation, no maintenance or security evidence. |
-| RustCrypto `aes` crate family | AES is Rijndael restricted to 128-bit blocks; the API cannot express 32-byte blocks. | Rejected: wrong block size. |
-| RustCrypto/block-ciphers Rijndael PR (all block/key lengths 16–32 bytes) | Exists as an **unmerged pull request**; not published on crates.io. NIST's SP 800-197 work on wider-block AES may accelerate upstream adoption. | Not available; re-check at future milestones. |
-| FFI binding to a C library (e.g. libmcrypt) | libmcrypt is ancient and unmaintained; adds `unsafe` FFI and a non-Rust trust boundary against the project's Rust-first policy. | Rejected for now; documented as a possible future route if a maintained, audited C implementation appears. |
-| Hand-rolled Rust implementation | Prohibited by ADR-0005 (no hand-written production cryptography). | Rejected by policy. |
-
-The complete score lifecycle is instead verified end-to-end through
-the lazer gateway and through client-agnostic service-level tests that
-submit **stable-format** submissions (legacy mod bitmasks, stable
-client kind, online-checksum idempotency keys) directly to
-`ScoreService` — see `crates/nagoya-storage/tests/score_lifecycle.rs`.
-When an audited Rijndael-256 implementation becomes available, the
-endpoint maps onto the existing `ScoreService` unchanged.
-
-### Re-investigation (v0.4.2, 2026-12-20)
-
-A fresh crates.io search (`rijndael`, 2026-12-20) and source inspection
-of the candidates confirmed the blocker remains; no dependency was
-added:
-
-| Candidate | Finding (2026-12-20) | Verdict |
-|---|---|---|
-| `commonware-cryptography-aes` 0.0.1 (2026-12-16, MIT/Apache-2.0) | Published crate is a 1,190-byte placeholder; docs state "Version 0.0.1 contains no code yet. The first release follows with the next version". | Rejected: no implementation yet. |
-| `oqs-native-aes` 0.16.0 (2026-11-10, MIT) | Pure-Rust translation of liboqs/MQOM bitsliced code; provides `Rijndael256` for **ECB encryption only** (two 32-byte blocks, no inverse/decrypt, no CBC or padding); crate requires Rust 1.97 (workspace MSRV is 1.85 / current lab toolchain 1.96); 111 downloads, no independent security audit stated. | Rejected: no decryption/CBC and no audit/maintenance evidence meeting ADR-0005. |
-| `tc_misc_block_cipher` 0.1.0 (2026-11-04, MIT/Apache-2.0) | Pure-Rust Rijndael port with 256-bit blocks and keys, no unsafe, KATs from Bouncy Castle; single initial release, 122 downloads, no independent audit, and README documents table-lookup/branching **variable-time** implementation that leaks key timing. | Rejected: not established/audited and variable-time. |
-| `simple-rijndael` 0.3.2 (2022-05-17, MIT) | Pure-Rust osu!-oriented Rijndael-CBC with 32-byte blocks, PKCS#7/zero padding and an osu! test vector; last release 2022, single maintainer, no independent audit or security analysis. | Rejected: not maintained/audited under ADR-0005. |
-| `aes` (RustCrypto) / existing crates | Remains AES-128-bit-block only; no published RustCrypto wider-block Rijndael crate and no open RustCrypto `block-ciphers` Rijndael PR found. | Unchanged: wrong block size. |
-
-**Decision:** retain the documented blocker and do not implement
-`/web/osu-submit-modular-selector.php`. ADR-0005 still prohibits a
-hand-written cipher and the candidates above do not meet the
-"maintained, audited implementation" bar. Re-check again when an
-audited Rijndael-256-CBC implementation lands; the endpoint can then
-map onto the existing `ScoreService` unchanged.
-
-Additional stable-contract notes for that future endpoint:
-
-- Authentication: username (score field 1) + form `pass` (password
-  MD5) against `CredentialKind::StableMd5Hex` accounts.
-- Idempotency key: the client online checksum (score field 2), as in
-  bancho.py. Nagoya cannot recompute the checksum for verification
-  because it deliberately does not persist client hardware hashes
-  (docs/security.md) — documented limitation.
-- bancho.py records integrity-check failures (checksum/client-hash
-  mismatch) without rejecting; Nagoya's core validation (identity,
-  counts, accuracy recomputation, mods) applies regardless.
+  max_combo, perfect (`True`/`False`), grade (`XH`/`X`/`SH`/`S`/`A`/`B`/
+  `C`/`D`/`F`/`N`), mods decimal bitfield, passed (`True`/`False`),
+  vanilla mode (0–3), client time `yyMMddHHmmss`, osu version with
+  optional trailing client-flag spaces. Decrypted client hash is
+  bounded/validated but never stored or logged (privacy policy).
+- Server-side processing: bound upstream metadata by MD5 (unknown →
+  `error: beatmap`), `bmk` must equal the decrypted beatmap MD5,
+  authenticate `Username` + `pass` as `CredentialKind::StableMd5Hex`,
+  require online presence, map mods/counts/grade/mode to the shared
+  `ScoreService` (beatmap identity, mod validation, statistics/combo
+  checks, server-recomputed accuracy, server-computed pp for competitive
+  Vanilla), transactional persistence and ranking update. Stable scores
+  remain in the Stable partition (ADR-0007). Decryption is **not**
+  authenticity: all decrypted fields are untrusted input and validation
+  is never weakened.
+- Idempotency: submission key = client online checksum (field 2),
+  unique per user; duplicate → `error: no` and no second row. Online
+  checksum recomputation is not performed because hardware hashes are
+  deliberately not persisted (docs/security.md).
+- Replay association: for a passed stored score, replay bytes ≥ 24 bytes
+  are attached as `ReplayFormat::StableOsr` through `ReplayService`
+  after the score row exists (blob written atomically/checksummed before
+  metadata update); failed/too-short uploads leave `has_replay=false`.
+- Responses (HTTP 200 plain text): pipe-delimited submission charts on
+  success (`beatmapId`, `beatmapSetId`, `approvedDate`, `chartId:beatmap`
+  before/after rank/rankedScore/totalScore/maxCombo/accuracy/pp,
+  `onlineScoreId`, `chartId:overall` before/after, `achievements-new:`);
+  `error: beatmap`; `error: no` for duplicate/failed/rejected plays;
+  empty body for malformed input or auth failure; 429 rate-limited;
+  503 provider/storage unavailable; 404 when the provider is not
+  configured (optional deployment).
+- Unavailable chart fields (per-beatmap play/pass counters and per-mode
+  max combo) are emitted empty rather than fabricated.
+- Provider evaluation history: the v0.4.3 decision (Bouncy Castle C#
+  native helper) and the earlier rejected Rust candidates are recorded
+  in ADR-0005/ADR-0013 and `tools/legacy-crypto-provider/README.md`.

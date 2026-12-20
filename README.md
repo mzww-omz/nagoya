@@ -4,7 +4,22 @@
 osu!stable and osu!lazer — the server engine of the **oss!** project.
 Nagoya is an interoperability server, not a replacement for the game client.
 
-- Status: **v0.4.2 — macOS Stable laboratory & interoperability**
+- Status: **v0.4.3 branch (`feat/v0.4.3`) — Gameplay Completion &
+  Operational Hardening** (2026-12-20): stable score submission is now
+  implemented through the isolated Bouncy Castle Rijndael-256 provider
+  (bounded multipart parsing, validation via shared `ScoreService`,
+  idempotency, PostgreSQL/ranking persistence, `.osr` replay attach) and
+  the lazer spectator-hub replay upload transport is implemented
+  (positional MessagePack, bounded frames, `.osr`/LZMA serialization,
+  `ReplayService` attach and download). Both are integration-tested;
+  portable operational soak checks and measurements are included. The
+  v0.4.2 actual Stable macOS verification and v0.4.0/v0.4.1 actual Lazer
+  verification remain documented; live v0.4.3 actual-client GUI re-runs
+  were partially BLOCKED on the host (locked display session; no
+  lab-patched lazer endpoint) and are reported honestly in the
+  verification report. Rust-first-not-Rust-only policy is recorded in
+  AGENTS.md §5 / ADR-0005 with ADRs 0013–0014.
+- Previous status: **v0.4.2 — macOS Stable laboratory & interoperability**
   (2026-12-20): the full lazer chain (login → beatmap selection →
   gameplay → score submission → personal best → leaderboard) remains
   **verified with the actual osu!lazer client**, with server-side
@@ -116,6 +131,10 @@ integration tests. Current compatibility status and honest limitations:
   readiness, endpoint profiles, redacted structured logs, and
   `setup/doctor/launch/status/stop/repair/logs/reset` commands (see its
   [README](tools/osu-stable-opener-macos/README.md)).
+- `tools/legacy-crypto-provider/` — isolated Bouncy Castle C# 2.6.2
+  NativeAOT helper for legacy Rijndael-256-CBC decryption (optional
+  deployment via `NAGOYA_RIJNDAEL_PROVIDER`; no network/DB access,
+  bounded stdin/stdout protocol; see its README).
 - `tools/client-lab/` — interoperability laboratory: Linux scripts
   (TLS proxy, client build/launch, account provisioning, XTEST input
   stack/manual player) plus the native

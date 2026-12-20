@@ -203,3 +203,62 @@ environment investigation is in
    binaries/assets, screenshots or runtime artifacts (`tools/client-lab/
    work/` is git-ignored); record only sanitized versions, hashes,
    timestamps and PASS/FAIL/BLOCKED/NOT TESTED classifications.
+
+## v0.4.3 gameplay completion procedures
+
+### Legacy provider and stable score submission
+
+1. Build the isolated helper and verify its published-vector self-test:
+   `tools/legacy-crypto-provider/build.sh` then
+   `tools/legacy-crypto-provider/bin/nagoya-legacy-crypto-provider --self-test`.
+2. Start Nagoya with `NAGOYA_RIJNDAEL_PROVIDER=<helper path>` and
+   `NAGOYA_REPLAY_DIR=<dir>` (plus PostgreSQL for persistence). Without
+   the provider variable `POST /web/osu-submit-modular-selector.php`
+   must return an honest 404.
+3. Synthetic check: `cargo test -p nagoya-bancho-gateway --test
+   stable_score_submission` (KAT-encrypted Rijndael-256 multipart payloads
+   covering success, persistence, ranking partition, replay association,
+   duplicate/error responses, provider-disabled 404).
+4. Actual Stable check (requires an unlocked Aqua session and the macOS
+   lab): `python3 tools/client-lab/macos/lab.py experiment --name
+   v043-gameplay --gameplay-suite ...`. Success criteria: trace shows
+   `POST /web/osu-submit-modular-selector.php` → 200 with a charts body,
+   PostgreSQL scores table has a non-seeded `client_kind='stable'` row
+   for `labstable`/91011 with `replay_format='stable_osr'`, and the
+   replay directory contains the matching `.osr` blob. If the host
+   display session is locked (`loginwindow` shield), classify the GUI
+   run BLOCKED and use the captured-request acceptance check instead of
+   claiming a live pass.
+
+### Lazer spectator replay upload and retrieval
+
+1. `cargo test -p nagoya-lazer-gateway --test spectator_replay` verifies
+   negotiate → WebSocket → handshake → positional
+   `BeginPlaySessionV2`/`SendFrameDataV2`/`EndPlaySessionV2` →
+   score submission → `ReplayService` attachment → authenticated
+   `GET /api/v2/scores/{id}/download` returning a valid `.osr`, plus
+   token-ownership rejection, frame-bundle bounds and the honest
+   `StartWatchingUser` error.
+2. With a running server configured with `NAGOYA_REPLAY_DIR`, run
+   `tools/client-lab/scripts/soak_test.py`; replay upload/download,
+   reconnect and storage growth checks must PASS.
+3. Actual lazer check requires a client built with a lab development
+   endpoint (`https://osu.localhost` through the lab proxy or equivalent
+   local HTTP endpoint). Play a synthetic map to completion, verify the
+   score PUT succeeds, `EndPlaySessionV2` completes, the replay download
+   returns `.osr`, and the client can retrieve/play the replay from the
+   leaderboard/results. Record PASS/FAIL/BLOCKED/NOT TESTED honestly;
+   do not claim actual-client verification from synthetic SignalR tests.
+
+### Operational soak and hardening
+
+Run `tools/client-lab/scripts/soak_test.py` (see header for environment
+variables) against a disposable PostgreSQL database and replay directory.
+Settings for the recorded macOS M5 run: 16 workers, 128 submissions in
+16-way concurrency, 16-way duplicate-token race, 12 replay sessions ×
+60 frames, token TTL 5 s, 30 s idle polling, RSS/FD/DB connection
+sampling, SIGTERM graceful shutdown. Verify: 0 errors, all submissions
+have unique ids, duplicate race returns one id, replay files/growth are
+consistent with downloads, expired token → 404, reconnect upload succeeds,
+SIGTERM exits 0 and logs `nagoya server stopped`. The same script is the
+portable server-side test to run on the Ubuntu VPS.

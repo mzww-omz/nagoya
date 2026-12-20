@@ -31,6 +31,14 @@ Evidence tiers used throughout Nagoya docs:
 | bancho.py | https://github.com/osuAkatsuki/bancho.py.git | `f10c03a3969c1b48a0cf9a423384653633c52fba` | MIT (c) 2021 cmyui | Community evidence for the osu!stable Bancho protocol: packet IDs and directions (`app/packets.py`), packet framing and primitive encodings (`app/packets.py` `BanchoPacketReader`/`write*`), login request/response format and session token header (`app/api/domains/cho.py` `handle_osu_login_request`, `parse_login_data`), status update semantics (`ChangeAction`). Treated as interoperability evidence, not as a translation source. |
 | rosu-pp | https://github.com/MaxOhn/rosu-pp.git | `27a67242cad155a2767f5a25a423ca4ec3e3c274` | MIT (c) 2021 MaxOhn | Reference for standard performance point calculation algorithms and their versioning. Pinned as a direct dependency (`rosu-pp = "=4.0.1"`) in `nagoya-performance` since v0.2.0; algorithm version reported as `rosu-pp/4.0.1`. |
 
+## Non-Rust dependency evidence (v0.4.3)
+
+| Dependency | Version | License | Purpose / verification |
+|---|---|---|---|
+| Bouncy Castle C# (`BouncyCastle.Cryptography` NuGet) | `2.6.2` pinned | MIT | Rijndael-256-CBC engine in `tools/legacy-crypto-provider/`; source tag `release-2.6.2` commit `b4f2f6ad76bcd1f11f365ee50cc7447fbce79077` (Rijndael test vectors from Gladman/NIST-derived set used as published KAT); security assessment in `docs/security.md`, ADR-0013 |
+| Bouncy Castle Java (`bcprov-jdk18on`) | `1.87` (evaluation only) | MIT | Independent cross-check for the CBC/PKCS#7 KAT; JAR SHA-256 `12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa` |
+| `lzma-rs` (crates.io) | `=0.3.0` pinned | MIT | Pure-Rust LZMA compatibility for `.osr` replay blocks (5-byte properties + 8-byte size + stream layout); verified with independent Python `lzma` decode |
+
 ## Additional documentation
 
 | Resource | URL | Purpose |

@@ -25,6 +25,8 @@ futures-util = "0.3"
 tokio = { version = "1", features = ["sync", "net", "rt", "time"] }
 tracing = "0.1"
 rand = "0.8"
+lzma-rs = "=0.3.0"
+md-5 = "0.11"
 thiserror.workspace = true
 
 [dev-dependencies]
@@ -34,5 +36,4 @@ nagoya-bancho-gateway = { path = "../nagoya-bancho-gateway" }
 nagoya-bancho-protocol = { path = "../nagoya-bancho-protocol" }
 nagoya-social = { path = "../nagoya-social" }
 nagoya-performance = { path = "../nagoya-performance" }
-md-5 = "0.11"
 tokio-tungstenite = "0.29"
