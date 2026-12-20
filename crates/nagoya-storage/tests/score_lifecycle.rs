@@ -884,6 +884,36 @@ async fn leaderboard_pagination_and_deterministic_ordering() {
         "weighted pp {} should equal single-best aggregation {expected}",
         stats.weighted_pp
     );
+
+    // Personal best with its full-leaderboard position (v0.4.2 stable
+    // leaderboard contract): alice's best is #1, bob's is #2.
+    let (alice_best, alice_rank) = fixture
+        .ranking
+        .player_best_with_rank(
+            alice,
+            BeatmapId::new_trusted(BEATMAP_ID),
+            Ruleset::Osu,
+            RankingCategory::Vanilla,
+            RankingPartition::Stable,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(alice_best.performance.unwrap().pp, best_pp);
+    assert_eq!(alice_rank, 1);
+    let (_bob_best, bob_rank) = fixture
+        .ranking
+        .player_best_with_rank(
+            bob,
+            BeatmapId::new_trusted(BEATMAP_ID),
+            Ruleset::Osu,
+            RankingCategory::Vanilla,
+            RankingPartition::Stable,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(bob_rank, 2);
 }
 
 /// Full-ranking recalculation (v0.4.1): the rebuilt statistics are a

@@ -488,6 +488,162 @@ async fn postgres_score_record_and_leaderboard_round_trip() {
     assert_eq!(global.items[0].user_id, user.id);
 }
 
+/// PostgreSQL ordering is category-specific and personal-best rank
+/// uses the same total order (v0.4.2): Relax/Autopilot order by total
+/// score, never by the Vanilla pp formula.
+#[tokio::test]
+async fn postgres_category_ordering_and_best_rank() {
+    use nagoya_core::{ScoreRecord, ScoreRepository, StatsUpdate};
+    use nagoya_domain::{
+        AccuracySource, BeatmapId, ClientKind, Grade, HitCounts, ModConfiguration,
+        PerformanceAttributes, RankingCategory, RankingPartition, Ruleset, Score, ScoreId,
+        Timestamp,
+    };
+    use nagoya_ranking::LeaderboardQuery;
+
+    let _guard = DB_LOCK.lock().await;
+    let storage = require_db!();
+    let storage = Arc::new(storage);
+    sqlx::query("TRUNCATE TABLE scores, player_statistics RESTART IDENTITY CASCADE")
+        .execute(storage.pool())
+        .await
+        .expect("truncate scores");
+    let accounts = AccountService::new(storage.clone(), AuthRateLimit::default());
+    let alice = accounts
+        .register("alice", MD5_OF_PASSWORD, CredentialKind::StableMd5Hex)
+        .await
+        .unwrap()
+        .id;
+    let bob = accounts
+        .register("bob", MD5_OF_PASSWORD, CredentialKind::StableMd5Hex)
+        .await
+        .unwrap()
+        .id;
+    let repo = storage.as_ref() as &dyn ScoreRepository;
+
+    let seed = |user, key: &'static str, pp: Option<f64>, total: i64, category| {
+        let repo = repo;
+        async move {
+            let score = Score {
+                id: ScoreId(0),
+                user_id: user,
+                beatmap_id: BeatmapId::new_trusted(75),
+                ruleset: Ruleset::Osu,
+                mods: ModConfiguration::stable_nomod(),
+                ranking_category: category,
+                client_kind: ClientKind::Stable {
+                    version: "b20240101".to_owned(),
+                },
+                submission_key: key.to_owned(),
+                counts: HitCounts {
+                    n300: 300,
+                    ..HitCounts::default()
+                },
+                judgement_stats: None,
+                grade: Grade::X,
+                passed: true,
+                perfect: false,
+                client_total_score: total,
+                client_accuracy: Some(100.0),
+                client_max_combo: 300,
+                accuracy_percent: 100.0,
+                accuracy_source: AccuracySource::ServerComputed,
+                competitive: true,
+                unranked_reason: None,
+                performance: pp.map(|pp| PerformanceAttributes {
+                    pp,
+                    algorithm_version: "rosu-pp/4.0.1".to_owned(),
+                    inputs_digest: "d".to_owned(),
+                }),
+                replay: None,
+                submitted_at: Timestamp::from_unix(1_700_000_000),
+            };
+            repo.record_submission(&ScoreRecord {
+                stats: StatsUpdate {
+                    user_id: user,
+                    ruleset: Ruleset::Osu,
+                    category,
+                    partition: RankingPartition::Stable,
+                    play_count_delta: 1,
+                    pass_count_delta: 1,
+                    ranked_score_delta: total,
+                    total_score_delta: total,
+                    weighted_pp: None,
+                    weighted_accuracy: None,
+                },
+                score,
+            })
+            .await
+            .unwrap();
+        }
+    };
+
+    // Vanilla: bob has higher pp despite lower total score.
+    seed(
+        alice,
+        "van-alice",
+        Some(100.0),
+        5_000,
+        RankingCategory::Vanilla,
+    )
+    .await;
+    seed(bob, "van-bob", Some(200.0), 4_000, RankingCategory::Vanilla).await;
+    // Relax: no pp model; ordering must use total score (alice 6000 > bob 3000).
+    seed(alice, "rx-alice", None, 6_000, RankingCategory::Relax).await;
+    seed(bob, "rx-bob", None, 3_000, RankingCategory::Relax).await;
+
+    let query = |category| LeaderboardQuery {
+        beatmap_id: BeatmapId::new_trusted(75),
+        ruleset: Ruleset::Osu,
+        category,
+        partition: RankingPartition::Stable,
+        page: nagoya_ranking::PageRequest::first(),
+    };
+
+    let vanilla = repo
+        .leaderboard(&query(RankingCategory::Vanilla))
+        .await
+        .unwrap();
+    assert_eq!(vanilla.items.len(), 2);
+    assert_eq!(vanilla.items[0].user_id, bob);
+    assert_eq!(vanilla.items[1].user_id, alice);
+
+    // Relax leaderboard ignores pp (both None here) and orders by score.
+    let relax = repo
+        .leaderboard(&query(RankingCategory::Relax))
+        .await
+        .unwrap();
+    assert_eq!(relax.items.len(), 2);
+    assert_eq!(relax.items[0].user_id, alice);
+    assert_eq!(relax.items[1].user_id, bob);
+
+    let (_, alice_vanilla_rank) = repo
+        .player_best_with_rank(
+            alice,
+            BeatmapId::new_trusted(75),
+            Ruleset::Osu,
+            RankingCategory::Vanilla,
+            RankingPartition::Stable,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(alice_vanilla_rank, 2);
+    let (pb, alice_relax_rank) = repo
+        .player_best_with_rank(
+            alice,
+            BeatmapId::new_trusted(75),
+            Ruleset::Osu,
+            RankingCategory::Relax,
+            RankingPartition::Stable,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pb.client_total_score, 6_000);
+    assert_eq!(alice_relax_rank, 1);
+}
+
 /// Full-ranking recalculation over PostgreSQL (v0.4.1): the SQL
 /// aggregation paths reproduce the incrementally maintained state and
 /// the bucket replacement is transactional.

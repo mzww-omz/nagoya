@@ -483,6 +483,36 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
         Ok(matches.into_iter().next())
     }
 
+    async fn player_best_with_rank(
+        &self,
+        user_id: nagoya_domain::UserId,
+        beatmap_id: nagoya_domain::BeatmapId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Option<(nagoya_domain::Score, u32)>, nagoya_core::StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matches: Vec<nagoya_domain::Score> = inner
+            .scores_by_id
+            .values()
+            .filter(|score| {
+                score.competitive
+                    && score.beatmap_id == beatmap_id
+                    && score.ruleset == ruleset
+                    && score.ranking_category == category
+                    && nagoya_domain::RankingPartition::of(&score.client_kind) == partition
+            })
+            .cloned()
+            .collect();
+        matches.sort_by(|a, b| nagoya_ranking::compare_scores(a, b, category));
+        let found = matches
+            .iter()
+            .enumerate()
+            .find(|(_, score)| score.user_id == user_id)
+            .map(|(index, score)| (score.clone(), index as u32 + 1));
+        Ok(found)
+    }
+
     async fn player_bests(
         &self,
         user_id: nagoya_domain::UserId,

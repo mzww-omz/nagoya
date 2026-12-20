@@ -103,6 +103,25 @@ impl RankingService {
             .await?)
     }
 
+    /// The player's best competitive score on a beatmap together with
+    /// its 1-based position in the full leaderboard ordering.
+    pub async fn player_best_with_rank(
+        &self,
+        user_id: UserId,
+        beatmap_id: BeatmapId,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+    ) -> Result<Option<(Score, u32)>, RankingError> {
+        if !category.supports(ruleset) {
+            return Err(RankingError::UnsupportedCategory { category, ruleset });
+        }
+        Ok(self
+            .scores
+            .player_best_with_rank(user_id, beatmap_id, ruleset, category, partition)
+            .await?)
+    }
+
     /// The player's statistics in a bucket.
     pub async fn player_statistics(
         &self,

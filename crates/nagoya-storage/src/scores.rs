@@ -66,6 +66,20 @@ fn read_u32(row: &sqlx::postgres::PgRow, column: &str) -> Result<u32, StorageErr
         .map_err(|_| StorageError::Other(format!("invalid score row: negative {column}")))
 }
 
+/// The deterministic total-order clause for a ranking category
+/// (mirrors `nagoya_ranking::compare_scores`; ADR-0007: Relax and
+/// Autopilot never use the Vanilla pp formula).
+fn score_order_clause(category: RankingCategory) -> &'static str {
+    match category {
+        RankingCategory::Vanilla => {
+            "pp DESC NULLS LAST, total_score DESC, accuracy_percent DESC, submitted_at ASC, id ASC"
+        }
+        RankingCategory::Relax | RankingCategory::Autopilot => {
+            "total_score DESC, accuracy_percent DESC, submitted_at ASC, id ASC"
+        }
+    }
+}
+
 fn map_score_row(row: &sqlx::postgres::PgRow) -> Result<Score, StorageError> {
     let invalid = |msg: String| StorageError::Other(format!("invalid score row: {msg}"));
     let id: i64 = row
@@ -495,23 +509,27 @@ impl ScoreRepository for PostgresStorage {
     async fn leaderboard(&self, query: &LeaderboardQuery) -> Result<Page<Score>, StorageError> {
         let category = query.category.as_str();
         let partition = query.partition.as_str();
-        let rows = sqlx::query(
+        // Category-specific ordering (ADR-0007): Vanilla ranks by
+        // server-computed pp; Relax/Autopilot have no pp model and rank
+        // by total score. Mirrors nagoya_ranking::compare_scores.
+        let order = score_order_clause(query.category);
+        let sql = format!(
             "SELECT * FROM scores
              WHERE beatmap_id = $1 AND ruleset = $2 AND category = $3 AND competitive = TRUE
                AND client_kind = $4
-             ORDER BY pp DESC NULLS LAST, total_score DESC, accuracy_percent DESC,
-                      submitted_at ASC, id ASC
-             LIMIT $5 OFFSET $6",
-        )
-        .bind(query.beatmap_id.get() as i64)
-        .bind(query.ruleset.lazer_short_name())
-        .bind(category)
-        .bind(partition)
-        .bind(i64::from(query.page.limit))
-        .bind(i64::from(query.page.offset))
-        .fetch_all(self.pool())
-        .await
-        .map_err(|e| StorageError::Other(e.to_string()))?;
+             ORDER BY {order}
+             LIMIT $5 OFFSET $6"
+        );
+        let rows = sqlx::query(&sql)
+            .bind(query.beatmap_id.get() as i64)
+            .bind(query.ruleset.lazer_short_name())
+            .bind(category)
+            .bind(partition)
+            .bind(i64::from(query.page.limit))
+            .bind(i64::from(query.page.offset))
+            .fetch_all(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
         let total: i64 = sqlx::query(
             "SELECT COUNT(*) AS n FROM scores
              WHERE beatmap_id = $1 AND ruleset = $2 AND category = $3 AND competitive = TRUE
@@ -541,23 +559,65 @@ impl ScoreRepository for PostgresStorage {
         category: RankingCategory,
         partition: RankingPartition,
     ) -> Result<Option<Score>, StorageError> {
-        let row = sqlx::query(
+        let order = score_order_clause(category);
+        let sql = format!(
             "SELECT * FROM scores
              WHERE user_id = $1 AND beatmap_id = $2 AND ruleset = $3 AND category = $4
                AND client_kind = $5 AND competitive = TRUE
-             ORDER BY pp DESC NULLS LAST, total_score DESC, accuracy_percent DESC,
-                      submitted_at ASC, id ASC
-             LIMIT 1",
-        )
-        .bind(user_id.get())
-        .bind(beatmap_id.get() as i64)
-        .bind(ruleset.lazer_short_name())
-        .bind(category.as_str())
-        .bind(partition.as_str())
-        .fetch_optional(self.pool())
-        .await
-        .map_err(|e| StorageError::Other(e.to_string()))?;
+             ORDER BY {order}
+             LIMIT 1"
+        );
+        let row = sqlx::query(&sql)
+            .bind(user_id.get())
+            .bind(beatmap_id.get() as i64)
+            .bind(ruleset.lazer_short_name())
+            .bind(category.as_str())
+            .bind(partition.as_str())
+            .fetch_optional(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
         row.as_ref().map(map_score_row).transpose()
+    }
+
+    async fn player_best_with_rank(
+        &self,
+        user_id: UserId,
+        beatmap_id: BeatmapId,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+    ) -> Result<Option<(Score, u32)>, StorageError> {
+        let order = score_order_clause(category);
+        let sql = format!(
+            "SELECT * FROM (
+                SELECT scores.*,
+                       ROW_NUMBER() OVER (ORDER BY {order}) AS leaderboard_position
+                FROM scores
+                WHERE beatmap_id = $1 AND ruleset = $2 AND category = $3
+                  AND competitive = TRUE AND client_kind = $4
+             ) ranked
+             WHERE user_id = $5
+             ORDER BY leaderboard_position ASC
+             LIMIT 1"
+        );
+        let row = sqlx::query(&sql)
+            .bind(beatmap_id.get() as i64)
+            .bind(ruleset.lazer_short_name())
+            .bind(category.as_str())
+            .bind(partition.as_str())
+            .bind(user_id.get())
+            .fetch_optional(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let position: i64 = row
+            .try_get("leaderboard_position")
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        let position = u32::try_from(position)
+            .map_err(|_| StorageError::Other("invalid leaderboard position".to_owned()))?;
+        Ok(Some((map_score_row(&row)?, position)))
     }
 
     async fn player_bests(
@@ -568,22 +628,23 @@ impl ScoreRepository for PostgresStorage {
         partition: RankingPartition,
         limit: u32,
     ) -> Result<Vec<Score>, StorageError> {
-        let rows = sqlx::query(
+        let order = score_order_clause(category);
+        let sql = format!(
             "SELECT * FROM scores
              WHERE user_id = $1 AND ruleset = $2 AND category = $3 AND client_kind = $4
                AND competitive = TRUE
-             ORDER BY pp DESC NULLS LAST, total_score DESC, accuracy_percent DESC,
-                      submitted_at ASC, id ASC
-             LIMIT $5",
-        )
-        .bind(user_id.get())
-        .bind(ruleset.lazer_short_name())
-        .bind(category.as_str())
-        .bind(partition.as_str())
-        .bind(i64::from(limit))
-        .fetch_all(self.pool())
-        .await
-        .map_err(|e| StorageError::Other(e.to_string()))?;
+             ORDER BY {order}
+             LIMIT $5"
+        );
+        let rows = sqlx::query(&sql)
+            .bind(user_id.get())
+            .bind(ruleset.lazer_short_name())
+            .bind(category.as_str())
+            .bind(partition.as_str())
+            .bind(i64::from(limit))
+            .fetch_all(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
         rows.iter().map(map_score_row).collect()
     }
 

@@ -258,6 +258,18 @@ pub trait ScoreRepository: Send + Sync {
         partition: nagoya_domain::RankingPartition,
     ) -> Result<Option<nagoya_domain::Score>, StorageError>;
 
+    /// The player's best competitive score on a beatmap in a bucket
+    /// together with its 1-based position in the full leaderboard
+    /// ordering (stable legacy leaderboard personal best, v0.4.2).
+    async fn player_best_with_rank(
+        &self,
+        user_id: UserId,
+        beatmap_id: nagoya_domain::BeatmapId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Option<(nagoya_domain::Score, u32)>, StorageError>;
+
     /// The player's best competitive scores in a bucket, best first,
     /// limited (input to global aggregation).
     async fn player_bests(
