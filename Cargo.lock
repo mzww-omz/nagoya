@@ -1566,6 +1566,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nagoya-client-gameplay"
+version = "0.4.2"
+dependencies = [
+ "nagoya-client-beatmap",
+ "nagoya-client-input",
+ "nagoya-client-platform",
+ "nagoya-client-resources",
+ "nagoya-domain",
+ "thiserror",
+]
+
+[[package]]
 name = "nagoya-client-input"
 version = "0.4.2"
 dependencies = [
