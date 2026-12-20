@@ -1525,6 +1525,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nagoya-client-audio"
+version = "0.4.2"
+dependencies = [
+ "nagoya-client-platform",
+]
+
+[[package]]
 name = "nagoya-client-input"
 version = "0.4.2"
 dependencies = [
