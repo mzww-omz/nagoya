@@ -379,8 +379,59 @@ pub struct LocalDirectoryProvider {
     sets: HashMap<BeatmapsetId, SetEntry>,
     by_beatmap_id: HashMap<BeatmapId, BeatmapsetId>,
     by_md5: HashMap<String, BeatmapId>,
+    /// Canonical client filenames (lowercase) -> beatmap ID, for the
+    /// osu!stable `osu-getbeatmapinfo.php` filename contract.
+    by_filename: HashMap<String, BeatmapId>,
     /// Sets in deterministic (ID-ascending) order for search.
     order: Vec<BeatmapsetId>,
+}
+
+/// Replace characters Windows forbids in filenames with `_` (osu!stable
+/// stores each `.osu` under its display filename inside `Songs/`).
+fn sanitize_filename_component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+            out.push('_');
+        } else {
+            out.push(c);
+        }
+    }
+    out.trim_end_matches([' ', '.']).to_owned()
+}
+
+/// The canonical osu!stable filename of a difficulty:
+/// `Artist - Title (Creator) [Version].osu` (the format osu!stable
+/// creates when importing a beatmap).
+pub fn stable_filename(beatmap: &BeatmapMetadata) -> String {
+    format!(
+        "{} - {} ({}) [{}].osu",
+        sanitize_filename_component(&beatmap.artist),
+        sanitize_filename_component(&beatmap.title),
+        sanitize_filename_component(&beatmap.mapper),
+        sanitize_filename_component(&beatmap.version),
+    )
+}
+
+/// Normalize a filename for case-insensitive lookup (Windows clients
+/// treat filenames case-insensitively; the `osu-getbeatmapinfo.php`
+/// body carries the local display filename).
+fn normalize_filename(filename: &str) -> Option<String> {
+    let trimmed = filename.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 {
+        return None;
+    }
+    let base = trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(trimmed)
+        .to_lowercase();
+    let without_ext = base.strip_suffix(".osu").unwrap_or(&base);
+    if without_ext.is_empty() {
+        None
+    } else {
+        Some(without_ext.to_owned())
+    }
 }
 
 impl LocalDirectoryProvider {
@@ -434,10 +485,29 @@ impl LocalDirectoryProvider {
         }
         order.sort_by_key(|id| id.get());
 
+        let mut by_filename = HashMap::new();
+        for set_id in &order {
+            let Some(entry) = sets.get(set_id) else {
+                continue;
+            };
+            for beatmap in &entry.metadata.beatmaps {
+                if let Some(key) = normalize_filename(&stable_filename(beatmap)) {
+                    by_filename.insert(key, beatmap.beatmap_id);
+                }
+                // Also accept the provider's own content filename
+                // (`<diff_id>.osu`) as an operator-friendly alias.
+                if let Some(key) = normalize_filename(&format!("{}.osu", beatmap.beatmap_id.get()))
+                {
+                    by_filename.entry(key).or_insert(beatmap.beatmap_id);
+                }
+            }
+        }
+
         Ok(Self {
             sets,
             by_beatmap_id,
             by_md5,
+            by_filename,
             order,
         })
     }
@@ -725,6 +795,19 @@ impl BeatmapSetProvider for LocalDirectoryProvider {
         }
         Ok(build_zip(&files))
     }
+
+    async fn beatmap_by_filename(
+        &self,
+        filename: &str,
+    ) -> Result<Option<BeatmapMetadata>, BeatmapLookupError> {
+        let Some(key) = normalize_filename(filename) else {
+            return Ok(None);
+        };
+        let Some(id) = self.by_filename.get(&key).copied() else {
+            return Ok(None);
+        };
+        self.metadata_for(id).map(Some)
+    }
 }
 
 /// Assemble a .osz (zip) archive with stored (uncompressed) entries.
@@ -902,6 +985,29 @@ mod tests {
         assert!(names.contains(&"90011.osu".to_owned()));
         assert!(names.contains(&"audio.wav".to_owned()));
         assert!(!names.contains(&"set.json".to_owned()));
+
+        // Filename lookup accepts the canonical osu!stable display
+        // filename (case-insensitively, with or without `.osu`) and
+        // the provider's own `<diff_id>.osu` alias.
+        let by_filename = rt
+            .block_on(provider.beatmap_by_filename("Tester - First Song (Mapper) [Normal].osu"))
+            .unwrap()
+            .expect("canonical filename resolves");
+        assert_eq!(by_filename.beatmap_id.get(), 90011);
+        let casefolded = rt
+            .block_on(provider.beatmap_by_filename("tester - FIRST song (mapper) [normal]"))
+            .unwrap()
+            .expect("case-insensitive lookup");
+        assert_eq!(casefolded.beatmap_id.get(), 90011);
+        let alias = rt
+            .block_on(provider.beatmap_by_filename("90011.osu"))
+            .unwrap()
+            .expect("content alias resolves");
+        assert_eq!(alias.beatmap_id.get(), 90011);
+        assert!(rt
+            .block_on(provider.beatmap_by_filename("unknown - song.osu"))
+            .unwrap()
+            .is_none());
 
         let _ = std::fs::remove_dir_all(&root);
     }

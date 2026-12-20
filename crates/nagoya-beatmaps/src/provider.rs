@@ -128,6 +128,19 @@ pub trait BeatmapSetProvider: Send + Sync {
     /// The downloadable archive (.osz) for a set, assembled from the
     /// provider's own content files.
     async fn download(&self, id: BeatmapsetId) -> Result<Vec<u8>, BeatmapLookupError>;
+
+    /// Resolve a difficulty by its canonical client filename
+    /// (`Artist - Title (Creator) [Version].osu`), used by the osu!stable
+    /// `osu-getbeatmapinfo.php` contract (bancho.py @ `f10c03a3`
+    /// `BeatmapInfoService.fetch_beatmap_info` looks maps up by the
+    /// filename stored in the client's local database). Providers that
+    /// cannot resolve filenames return `Ok(None)` — an honest "unknown".
+    async fn beatmap_by_filename(
+        &self,
+        _filename: &str,
+    ) -> Result<Option<BeatmapMetadata>, BeatmapLookupError> {
+        Ok(None)
+    }
 }
 
 #[async_trait]
@@ -148,5 +161,12 @@ where
 
     async fn download(&self, id: BeatmapsetId) -> Result<Vec<u8>, BeatmapLookupError> {
         (**self).download(id).await
+    }
+
+    async fn beatmap_by_filename(
+        &self,
+        filename: &str,
+    ) -> Result<Option<BeatmapMetadata>, BeatmapLookupError> {
+        (**self).beatmap_by_filename(filename).await
     }
 }
