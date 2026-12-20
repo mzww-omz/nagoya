@@ -1,0 +1,13 @@
+[package]
+name = "nagoya-client-skin"
+description = "Legacy skin package parser, skin.ini config, asset registry, resolver and original default skin for the nagoya! client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-client-resources = { path = "../nagoya-client-resources" }
+nagoya-domain = { path = "../nagoya-domain" }
+thiserror.workspace = true
+png = "0.17"

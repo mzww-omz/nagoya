@@ -712,3 +712,21 @@ binaries, prefixes, logs, screenshots and credentials live in git-ignored
    NOT TESTED (v0.4.0 report row 5).
 7. Replay upload/storage: not implemented in v0.4.0 (`has_replay`
    always false) — see compatibility.md limitation 8.
+
+## nagoya! client foundation (feat/client-foundation) — addendum (2026-12-21)
+
+The first client implementation milestone (`crates/nagoya-client-*`,
+ADR-0015) was verified **headless only** in the development
+environment (Linux VPS, no GPU/audio/display): deterministic unit and
+integration tests (841 workspace tests passing), skin F00–F11
+conformance fixtures at S1, replay record/verify incl. cross-process
+hash reproduction, and partition-invariance across render schedules.
+
+**Actual-client verification of the nagoya! client: NOT TESTED.** No
+interactive shell exists yet (windowing/wgpu/OS input/audio device are
+documented gaps), and no actual osu!stable/osu!lazer comparison run was
+performed for client behavior. All client compatibility claims remain
+at ADR-0006 level 4 / skin S1; proposed V-metric thresholds in
+`gameplay-verification.md` §1 are targets, not measurements. The Mac
+verification work collects actual-client skin evidence separately;
+results should be recorded here when available.

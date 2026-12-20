@@ -1,0 +1,9 @@
+[package]
+name = "nagoya-client-platform"
+description = "Monotonic clock abstractions and monotonic<->beatmap clock maps for the nagoya! client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

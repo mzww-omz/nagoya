@@ -1,0 +1,22 @@
+[package]
+name = "nagoya-client-render"
+description = "Renderer abstraction, headless recording renderer, snapshot-to-draw-command mapping and frame pacer for the nagoya! client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-client-gameplay = { path = "../nagoya-client-gameplay" }
+nagoya-client-skin = { path = "../nagoya-client-skin" }
+nagoya-client-resources = { path = "../nagoya-client-resources" }
+nagoya-client-input = { path = "../nagoya-client-input" }
+nagoya-domain = { path = "../nagoya-domain" }
+
+[dev-dependencies]
+# Test-only: the full-pipeline integration test parses a generated .osu
+# fixture and drives a Session through a platform clock map. Dev-dependencies
+# do not appear in the published dependency graph; the crate's runtime
+# dependency rule (gameplay, skin, resources, input, domain) is unchanged.
+nagoya-client-beatmap = { path = "../nagoya-client-beatmap" }
+nagoya-client-platform = { path = "../nagoya-client-platform" }
