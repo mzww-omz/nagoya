@@ -510,15 +510,21 @@ pub async fn osu_submit_modular_selector(
     if state.scores.is_none() || state.legacy_crypto.is_none() {
         return status(StatusCode::NOT_FOUND);
     }
-    let Some(token_header) = headers
-        .get("token")
-        .and_then(|v| v.to_str().ok())
-        .filter(|v| !v.is_empty() && v.len() <= 256 && v.bytes().all(|b| b.is_ascii_graphic()))
-        .map(str::to_owned)
-    else {
-        return empty_ok();
-    };
-    let _token = token_header;
+    // The reference endpoint declares a `token` header, but the actual
+    // Stable client build observed in the macOS laboratory omits it on
+    // the submission POST (verified 2026-12-20); authentication is the
+    // form credential + online presence. When present it is bounded and
+    // syntax-checked but has no auth role in Nagoya.
+    if let Some(token_value) = headers.get("token") {
+        let valid = token_value
+            .to_str()
+            .ok()
+            .filter(|v| v.len() <= 256 && v.bytes().all(|b| b.is_ascii_graphic()))
+            .is_some();
+        if !valid {
+            return empty_ok();
+        }
+    }
     let content_type = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
