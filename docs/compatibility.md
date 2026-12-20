@@ -13,59 +13,36 @@ Evidence sources: **primary** (ppy repositories), **community-verified**
 (independent community implementations, cross-checked), **assumed**
 (not allowed for implemented behavior).
 
-> **Honest status (v0.4.3 branch, 2026-12-20):** stable score submission
-> is **implemented and integration-tested** through the isolated Bouncy
-> Castle Rijndael-256 provider (ADR-0013), and the captured actual Stable
-> client submission request (`b20261118.1`) was accepted by the fixed
-> endpoint (HTTP 200 charts, PostgreSQL row, `.osr` replay stored). A live
-> actual-client gameplay→submission GUI re-run after the endpoint fix was
-> **BLOCKED** because the host macOS display session became locked
-> (`loginwindow` shield; occasional Wine `AccessViolation` startup
-> crashes); this is recorded honestly in the v0.4.3 verification report.
-> Lazer spectator replay upload (`BeginPlaySessionV2`/
-> `SendFrameDataV2`/`EndPlaySessionV2`) is **implemented and
-> integration-tested** end-to-end (SignalR MessagePack → bounded frames →
-> `.osr`/LZMA → `ReplayService` → download), and operational soak checks
-> passed with measurements; **actual osu!lazer replay upload/retrieval
-> and two-actual-client coexistence were NOT TESTED/BLOCKED** on this host
-> (no lab-patched lazer endpoint; locked display). The v0.4.2 actual
-> Stable verification and v0.4.0/v0.4.1 actual Lazer verification below
-> remain the latest actual-client evidence where still accurate.
->
-> **Previous status (v0.4.2, 2026-12-20):** the **actual osu!stable
-> client is actual-client verified on macOS (Apple M5, macOS 27.2.1,
-> Whisky 4.8.11 = Wine 11.19 with CrossOver patches)** against Nagoya
-> for: login success and wrong-password failure, session establishment,
-> polling/ping-pong, stats/presence packets, channel info/auto-join/
-> join/part, friends list/add/remove and `osu-getfriends.php`,
-> client-authored public and private chat, peer→client chat and status
-> updates, explicit logout/re-login with peer-observed presence,
-> server-restart recovery, stable web endpoints (`bancho_connect.php`,
-> `osu-getbeatmapinfo.php`, `osu-osz2-getscores.php`), avatar host
-> honest 404, synthetic beatmap import/metadata display, gameplay
-> rendering, mouse + keyboard gameplay, completion/results screens,
-> and Stable leaderboard retrieval (explicitly **lab-seeded synthetic
-> rows**, not online score submissions). Remaining items: audible audio
-> is **NOT TESTED** (manual listening required); stable score submission
-> is **BLOCKED** on the documented Rijndael-256/ADR-0005 limit (v0.4.2
-> crates.io re-evaluation retained the blocker); observed non-core
-> endpoints (`osu-markasread.php`, `lastfm.php`, `osu-rate.php`) remain
-> honest 404s. See the
-> [actual-client verification report](verification/actual-client-report.md)
-> and [macOS environment report](verification/macos-stable-environment.md).
-> The v0.4.1 Lazer status below remains valid: the lazer login →
-> beatmap selection → gameplay → score submission → personal best →
-> leaderboard chain **has been verified with the actual osu!lazer
-> client**, as has bidirectional realtime chat and the SignalR metadata
-> hub connection.
-> v0.4.1 additionally verified live: server-side accuracy recomputation
-> on an actual-client submission, persistent score tokens surviving a
-> server restart mid-submission (with idempotent retry and expired-token
-> rejection), mark-as-read (204 + persisted read state), and an honest
-> replay-download 404. Not yet verified: two-client presence display,
-> client-triggered mark-as-read, replay upload transport.
-> Every row below carries its own evidence level; level-6 claims cite the
-> report.
+> **Honest status (v0.4.3 final verification, `verify/v0.4.3`, 2026-12-20/21):**
+> the **actual osu!stable** client (Stable40 `b20261118.1`, macOS 27.2.1
+> Apple M5, Whisky 4.8.11 = Wine 11.19) completed live gameplay →
+> `/web/osu-submit-modular-selector.php` → Rijndael-256 provider →
+> PostgreSQL persistence → personal best/leaderboard rendering (scores
+> 235/236/239), replay retrieval via `/web/osu-getreplay.php` (200,
+> actual client replay mode), and Stable presence/chat coexistence with
+> the actual Lazer client. The **actual osu!lazer** client (lab build
+> from pinned ppy/osu @ `88a1332` + lab-test-only endpoint/CA commits)
+> completed live gameplay → SignalR `/signalr/spectator` replay upload →
+> PostgreSQL/`.osr` storage (scores 237/238), fresh-home leaderboard →
+> F1 `DownloadReplayRequest` → ReplayPlayer playback, and presence/chat
+> against Stable. Two actual clients simultaneously online, shared
+> read-state (`last_read_message_id`), server restart recovery,
+> Stable-replay download, shared presence bridge into the Lazer metadata
+> hub + authenticated user lookup (`/api/v2/users/lookup`), and live
+> legacy-provider failure/recovery (503 → restored/restarted helper 200)
+> are **actual-client verified**. Original skin fixture conformance is
+> recorded separately in
+> [client-skin-conformance.md](verification/client-skin-conformance.md)
+> (F05 audio BLOCKED/NOT TESTED; F06 mania actual gameplay NOT TESTED).
+> Remaining disclosed gaps: audible audio **NOT TESTED** (manual
+> listening required); Stable-triggered `osu-markasread.php` **NOT
+> TESTED** (endpoint integration-tested; shared read marker observed
+> from Lazer); `lastfm.php`/`osu-rate.php` honest 404s; live spectating
+> out of scope; `lzma-rs` literal-only; multi-hour/VPS soak follow-up.
+> Earlier v0.4.2/v0.4.0/v0.4.1 actual-client evidence remains below as
+> history. Details and full evidence:
+> [verification/actual-client-report.md](verification/actual-client-report.md)
+> and [verification/macos-stable-environment.md](verification/macos-stable-environment.md).
 
 ## osu!stable (Bancho)
 
@@ -94,9 +71,9 @@ All stable-protocol evidence is **community-verified** (bancho.py @
 | Privileges packet (71) | community | Integration-tested | Nagoya sends actual privileges; reference ORs SUPPORTER (documented difference) |
 | Multiplayer packets (26–61, 70–91…) | community | Investigated | Registry documented; not implemented |
 | Spectator packets (13–18, 42/43) | community | Investigated | Not implemented |
-| Stable web endpoints (`bancho_connect.php`, `osu-getfriends.php`, `osu-getbeatmapinfo.php`, `osu-osz2-getscores.php`) | community | **Actual-client verified** (macOS v0.4.2) | `b832fb6` + `411538c` + `38b8b82`: shared Beatmap/BeatmapSet/Ranking/Social services; actual client received 200s (`getfriends` body `4`; beatmapinfo line for 91011; getscores seeded Stable rows rendered; connect empty 200); unknown/unranked/unsupported scopes honest markers/empty; leaderboard rows were **lab-seeded synthetic rows** |
+| Stable web endpoints (`bancho_connect.php`, `osu-getfriends.php`, `osu-getbeatmapinfo.php`, `osu-osz2-getscores.php`, `osu-getreplay.php`, `osu-markasread.php`) | community | **Actual-client verified** (macOS v0.4.2; replay download v0.4.3) | `b832fb6` + `411538c` + `38b8b82` + `4ab8f45`: shared Beatmap/BeatmapSet/Ranking/Social services; actual client received 200s (`getfriends` body `4`; beatmapinfo line for 91011; getscores seeded Stable rows rendered; connect empty 200). v0.4.3: actual results-screen `Watch Replay` issued `GET /web/osu-getreplay.php?c=239&m=0…` → 200 1453 B and entered replay mode; `osu-markasread.php` implemented/integration-tested (Stable-triggered call not observed — NOT TESTED); unknown/unranked/unsupported scopes honest markers/empty |
 | Avatar host (`a.localhost/{id}`) | community | **Actual-client verified (404)** / Integration-tested (file serving) | Optional operator `NAGOYA_AVATARS_DIR`; bound numeric id/default.jpg; actual client requested ids and received honest 404 with no operator files; integration tests cover serving |
-| Stable score submission (`/web/osu-submit-modular-selector.php`) | community | Implemented + Integration-tested + actual-client request shape accepted; live GUI rerun BLOCKED | v0.4.3: multipart/decryption via isolated Bouncy Castle C# 2.6.2 helper (`nagoya-legacy-crypto`), authentication, bounded parsing, 18-field decoding, beatmap identity/statistics validation via shared ScoreService, server accuracy+pp, idempotency, transactional persistence, ranking, `.osr` replay association, charts/error responses (docs/protocol/score-submission.md, ADR-0013). Integration tests pass; captured actual client request accepted (200 charts, score row 232, replay `232.osr`); full live actual-client rerun BLOCKED by locked host display |
+| Stable score submission (`/web/osu-submit-modular-selector.php`) | community | **Actual-client verified** (macOS v0.4.3) | v0.4.3: multipart/decryption via isolated Bouncy Castle C# 2.6.2 helper (`nagoya-legacy-crypto`), authentication, bounded parsing, 18-field decoding, beatmap identity/statistics validation via shared ScoreService, server accuracy+pp, idempotency, transactional persistence, ranking, `.osr` replay association, charts/error responses (docs/protocol/score-submission.md, ADR-0013). Integration tests pass; live actual Stable gameplay submitted scores **235/236** on 91011 and **239** on 92011 (HTTP 200 charts, PostgreSQL `server_computed`/`competitive`, replays `235/236/239.osr`); actual client rendered Global Ranking + Personal Best. Provider failure/recovery verified live (503 → 200). |
 | Stable-format submissions via core ScoreService | community | Integration-tested | v0.2.0: legacy bitmasks, online-checksum idempotency keys, full lifecycle verified at service level |
 | Raw TCP transport (port 13381-style) | — | Not investigated | Future milestone; necessity not established by protocol evidence |
 | Tournament client | community | Not investigated | |
@@ -113,6 +90,7 @@ ppy/osu-server-spectator @ `69129dd`).
 | OAuth error shape | primary | Integration-tested | error/message/hint |
 | `GET /api/v2/me/{ruleset?}` | primary | **Actual-client verified** | client profile panel renders; APIMe field subset; gaps documented |
 | Bearer auth + 401 shape | primary | Integration-tested | |
+| `GET /api/v2/users/lookup/` and `/api/v2/users/?ids[]=…` | primary | **Actual-client verified** (v0.4.3) | `1a4b44b`: authenticated, ≤50 IDs, deduplicated, invalid/unknown/restricted handled honestly; actual Lazer dashboard resolved `labstable Online`; integration test `notifications_ws::users_lookup_reports_profile_and_online_presence` |
 | Credential kind enforcement | primary+community | Integration-tested | Stable-MD5 accounts cannot use password grant |
 | OAuth client validation (registry, secrets, grant allowlists) | primary (OAuth2) | Integration-tested | v0.2.0: operator-issued clients; open development mode without a registry (warned) |
 | Refresh-token rotation + concurrent-reuse detection | primary (OAuth2 BCP) | Integration-tested | v0.2.0: compare-and-swap rotation; reuse revokes the session |
@@ -140,13 +118,13 @@ ppy/osu-server-spectator @ `69129dd`).
 | Chat realtime transport | primary | **Actual-client verified** | v0.3.1: notifications WebSocket at `/api/v2/notifications/ws` (URL advertised via `GET /api/v2/notifications` → `notification_endpoint`); client sends `chat.start`/`chat.end`, receives `chat.message.new` (with mandatory `users` sender array), `chat.channel.join`/`chat.channel.part`; verified bidirectionally with the actual lazer client 2026-12-19 (docs/verification/actual-client-report.md). REST remains the history/catch-up path |
 | Channel show (`GET …/channels/{id}`) | primary | **Actual-client verified** | v0.3.1 fix: response is `GetChannelResponse` `{"channel":…,"users":[…]}`, 404 for non-members (osu-web `ChannelsController@show`); bare-object shape crashed the actual client (NRE) before the fix |
 | Chat ack heartbeat (`POST /api/v2/chat/ack`) | primary | **Actual-client verified** | v0.3.1: `ChatAckRequest`/`ChatAckResponse` (`{silences:[]}`); re-affirms shared presence; multipart params accepted; silences not implemented (client default: none) |
-| Mark-as-read (`PUT …/channels/{id}/mark-as-read/{msg}`) | primary | Implemented + live-verified via REST (v0.4.1) | `37df6bc`, migration 0010: persists `channel_members.last_read_message_id`; 204 on success; path user must be the caller; integration-tested incl. unauthorized updates. Actual-client-triggered call not observed this session (client considered the channel read); endpoint verified live via REST (204 + persisted row) |
+| Mark-as-read (`PUT …/channels/{id}/mark-as-read/{msg}`) + shared read state | primary | Implemented + live-verified via REST (v0.4.1); shared state **actual-client verified** (v0.4.3) | `37df6bc`, migration 0010: persists `channel_members.last_read_message_id`; 204; path user must be caller. v0.4.3 `4ab8f45`: chat JSON exposes top-level `last_read_id`/`last_message_id` and `current_user_attributes.last_read_id`; sending marks sender read; live Lazer message 15 auto-marked user 5 `last_read_message_id=15`; Stable `/web/osu-markasread.php` writes shared state (integration-tested). Actual-client-triggered Lazer `PUT mark-as-read` not separately observed (sender auto-read covers) |
 | Remaining API v2 surface | primary | Investigated | Not implemented |
-| SignalR metadata hub (`/signalr/metadata`) | primary | **Actual-client verified** (connection) | v0.4.0 (`b351675`/`0ae9b3f`/`38f92fc`): `nagoya-signalr` crate (MessagePack hub protocol, JSON handshake, VarInt framing, WebSocket transport, negotiate tokens) + presence/status contracts; actual client connects (`OnlineMetadataClient connected!`, negotiate 200 + WS tunnel). Displaying a second user's presence in the UI: NOT TESTED |
-| SignalR spectator hub (`/signalr/spectator`) | primary | **Replay-upload methods integration-tested; live spectating not implemented** | v0.4.3 (`cf70b46`): negotiate + WebSocket + MessagePack positional decoding for `BeginPlaySessionV2`/`SendFrameDataV2`/`EndPlaySessionV2`; `StartWatchingUser` returns an explicit not-implemented error; multiplayer/referee remain honest 404; timestamp extension support added to `nagoya-signalr`. Actual-client replay upload NOT TESTED/BLOCKED on this host (no lab-patched lazer endpoint) |
-| Replay upload (SignalR spectator) | primary | **Integration-tested** (synthetic lazer client); actual-client BLOCKED/NOT TESTED | v0.4.3 (`cf70b46`, ADR-0014): bounded frame accumulation, `.osr` + Lazer extension JSON + LZMA (`lzma-rs = 0.3.0`), token→score association, atomic `ReplayService` attach, `GET /api/v2/scores/{id}/download`, `has_replay` true after attachment; portable soak upload/download + reconnect checks PASS; live actual-client upload/playback not driven on this host |
+| SignalR metadata hub (`/signalr/metadata`) + stable-presence bridge | primary | **Actual-client verified** (connection v0.4.0; cross-client presence display v0.4.3) | v0.4.0 (`b351675`/`0ae9b3f`/`38f92fc`): `nagoya-signalr` crate (MessagePack hub protocol, JSON handshake, VarInt framing, WebSocket transport, negotiate tokens). v0.4.3 `1a4b44b`: shared `PresenceService` events bridge into the metadata hub with lag resync; actual Lazer dashboard resolved `labstable Online` via `GET /api/v2/users/lookup/?ids[]=3&ruleset_id=0`; Stable polling received Lazer `USER_PRESENCE`/`USER_STATS`; both clients reconnected after server restart |
+| SignalR spectator hub (`/signalr/spectator`) | primary | **Replay upload actual-client verified; live spectating not implemented** | v0.4.3 (`cf70b46`): negotiate + WebSocket + MessagePack positional decoding for `BeginPlaySessionV2`/`SendFrameDataV2`/`EndPlaySessionV2`; `StartWatchingUser` returns an explicit not-implemented error; multiplayer/referee remain honest 404; timestamp extension support in `nagoya-signalr`. Actual lab Lazer uploaded scores 237/238 (`bytes=13317 frames=1208`, `bytes=9928 frames=1112`); blobs attached as `.osr`; client reconnected after server restart |
+| Replay upload (SignalR spectator) | primary | **Actual-client verified** (v0.4.3) | v0.4.3 (`cf70b46`, ADR-0014): bounded frame accumulation, `.osr` + Lazer extension JSON + LZMA (`lzma-rs = 0.3.0`), token→score association, atomic `ReplayService` attach, `GET /api/v2/scores/{id}/download`, `has_replay` true after attachment; portable soak PASS. Actual Lazer scores 237 (91011) and 238 (92011) uploaded and persisted (`stable_osr`); actual client download/playback verified from a fresh home |
 | Spectator / multiplayer / referee hubs (unimplemented parts) | primary | Honest 404 / explicit error | `/signalr/multiplayer` and `/signalr/referee` answer 404; spectator live-watching methods error honestly; full live spectating remains out of scope |
-| Replay download (`GET /api/v2/scores/{id}/download`) | primary | Implemented + live-verified (v0.4.1) | `f209219` (ADR-0011): honest 404 when no replay exists (verified live); 200 path integration-tested with MD5 re-verification at serve time; blob existence re-checked so `has_replay` never stays true for an inaccessible replay |
+| Replay download (`GET /api/v2/scores/{id}/download`) | primary | **Actual-client verified** (v0.4.3) | `f209219` (ADR-0011): honest 404 when no replay exists; 200 with MD5 re-verification at serve time; blob re-checked for `has_replay`. Actual Lazer in fresh home: F1 issued `DownloadReplayRequest GET /api/v2/scores/238/download` → 200, imported replay and entered `ReplayPlayer` (`Watching lablazer play …`) |
 | Client version checks | primary | Investigated | osu-server-spectator `CLIENT_CHECK_VERSION`; not implemented |
 
 ## Shared / crossplay
@@ -155,7 +133,7 @@ ppy/osu-server-spectator @ `69129dd`).
 |---|---|---|
 | Shared accounts | Integration-tested | One storage, two credential kinds (ADR-0005) |
 | Shared sessions | Integration-tested | Same session service for both gateways |
-| Shared presence | Integration-tested | Lazer login marks presence; stable clients see it |
+| Shared presence | **Actual-client verified** (v0.4.3) | Shared `PresenceService` broadcasts bridged into Lazer metadata hub (`1a4b44b`); actual Stable and Lazer simultaneously online, Lazer dashboard showed `labstable Online`; Stable received Lazer presence/stats; both reconnected after restart |
 | Unified competitive leaderboards | Not implemented (policy) | v0.2.0: separate Stable/Lazer partitions (ADR-0007) until scoring semantics are demonstrably comparable |
 | Shared score lifecycle (both gateways → one ScoreService) | — | Integration-tested | v0.2.0: gateways normalize to one submission domain |
 | Shared social graph (friends, blocks, mutes) | — | Integration-tested | v0.3.0: one SocialService + SocialRepository for both gateways; cross-client tests verify stable↔lazer visibility |
@@ -175,10 +153,11 @@ ppy/osu-server-spectator @ `69129dd`).
    gameplay rendering, mouse + keyboard gameplay and results screens
    are actual-client verified (as of v0.4.2). Remaining: audible audio is
    NOT TESTED (manual listening required); stable score submission is
-   implemented/integration-tested on the v0.4.3 branch with the isolated
-   Rijndael-256 provider and captured actual-client request acceptance
-   (live post-fix GUI rerun BLOCKED by locked display); non-core web
-   endpoints (`osu-markasread.php`, `lastfm.php`, `osu-rate.php`) are
+   live actual-client verified on the v0.4.3 verification branch with
+   the isolated Rijndael-256 provider (scores 235/236/239) and replay
+   retrieval (`osu-getreplay.php`); `osu-markasread.php` is
+   integration-tested and shares read state with Lazer (Stable-triggered
+   call not observed — NOT TESTED); `lastfm.php`/`osu-rate.php` remain
    honest 404s. Startup can
    intermittently exit with Wine-side access violations (opener retries),
    an `Unsupported operating system` modal must be acknowledged via
@@ -190,12 +169,13 @@ ppy/osu-server-spectator @ `69129dd`).
 2. Stable evidence is community-sourced; packet layouts could differ from
    current official Bancho behavior in unverified ways.
 3. ~~Stable score submission endpoint is not implemented~~ **Resolved on
-   the v0.4.3 branch** (ADR-0013): Rijndael-256-CBC decryption uses the
-   isolated pinned Bouncy Castle C# 2.6.2 helper under the Rust-first-
-   not-Rust-only policy; `NAGOYA_RIJNDAEL_PROVIDER` enables the endpoint
-   (unset = honest 404). Integration-tested and actual captured request
-   accepted; live actual GUI rerun blocked by locked host display this
-   session (docs/verification/actual-client-report.md).
+   the v0.4.3 branch and actual-client verified** (ADR-0013):
+   Rijndael-256-CBC decryption uses the isolated pinned Bouncy Castle C#
+   2.6.2 helper; `NAGOYA_RIJNDAEL_PROVIDER` enables the endpoint (unset =
+   honest 404). Integration-tested and live actual Stable gameplay
+   submissions 235/236/239 persisted with charts/PB/leaderboard and
+   provider failure/recovery (503 → 200) verified
+   (docs/verification/actual-client-report.md).
 4. ~~Lazer slider-tick accuracy~~ **Resolved in v0.4.1** (`9eac507`):
    accuracy is recomputed server-side from submitted `statistics` +
    `maximum_statistics` with pinned ruleset-specific judgement weights.
@@ -211,13 +191,14 @@ ppy/osu-server-spectator @ `69129dd`).
    explicit lifecycle states; restart recovery and idempotent retry
    verified live. The in-memory adapter remains for deterministic
    development/tests.
-8. ~~Replay upload transport not implemented~~ **Resolved on the v0.4.3
-   branch for lazer (SignalR spectator upload subset) and stable
-   (submission-attached `.osr`)**: bounded spectator frames are serialized
-   to `.osr`/LZMA and attached via `ReplayService`; download and
-   `has_replay` re-verification work. Live spectating remains
-   unimplemented. Actual-client lazer upload/retrieval was NOT TESTED/
-   BLOCKED on this host (synthetic integration + soak PASS).
+8. ~~Replay upload transport not implemented~~ **Resolved and
+   actual-client verified in v0.4.3** for lazer (SignalR spectator upload
+   subset) and stable (submission-attached `.osr`): bounded spectator
+   frames serialize to `.osr`/LZMA and attach via `ReplayService`;
+   download and `has_replay` re-verification work. Actual Lazer scores
+   237/238 uploaded and a fresh-home client downloaded/played score 238;
+   actual Stable score 239 was downloaded via `osu-getreplay.php` and
+   played. Live spectating remains unimplemented.
 9. Geolocation is not implemented (presence sends country 0 / 0,0
    coordinates; `/me` omits `country_code`).
 10. ~~Global ranks refresh only on the submitting player's own record~~
@@ -265,21 +246,27 @@ ppy/osu-server-spectator @ `69129dd`).
     actual-client-triggered call was not observed this session (the
     client considered the channel read); the endpoint is verified via
     REST against the live server and by integration tests.
-23. **Lazer presence display of other users in the client UI is not
-    actual-client verified** — the metadata hub connection is (v0.4.0),
-    but no second actual client was driven to observe presence rendering.
+23. ~~Lazer presence display of other users in the client UI not
+    actual-client verified~~ **Resolved in v0.4.3**: shared presence is
+    bridged into the metadata hub and the actual Lazer dashboard showed
+    `labstable Online` (user lookup endpoint + stable presence bridge,
+    `1a4b44b`), verified with simultaneous actual Stable and Lazer
+    clients. Stable→Lazer and Lazer→Stable chat/read state and restart
+    recovery were observed in the same run.
 24. **Beatmap set pages show zero play/favourite counts and no fail-time
     graph** — play counts are not yet aggregated from stored scores and
     no ratings system exists; the fields are honest zeros, not fabricated
     values.
 25. ~~Stable web endpoints observed but not implemented~~ **Resolved/
-    updated in v0.4.2**: `bancho_connect.php`, `osu-getfriends.php`,
-    `osu-getbeatmapinfo.php` and `osu-osz2-getscores.php` are
-    implemented in the Bancho gateway with shared services and verified
-    with the actual macOS client; `a.localhost/{id}` serves optional
-    operator files or answers honest 404. Non-core endpoints observed
-    from the client (`osu-markasread.php`, `lastfm.php`, `osu-rate.php`)
-    remain honest 404s.
+    updated in v0.4.2/v0.4.3**: `bancho_connect.php`,
+    `osu-getfriends.php`, `osu-getbeatmapinfo.php`,
+    `osu-osz2-getscores.php`, `osu-getreplay.php` and
+    `osu-markasread.php` are implemented in the Bancho gateway with
+    shared services; replay download is actual-client verified in v0.4.3
+    and the others via actual client in v0.4.2. `a.localhost/{id}`
+    serves optional operator files or honest 404. Non-core endpoints
+    observed from the client (`lastfm.php`, `osu-rate.php`) remain
+    honest 404s.
 26. **macOS Stable laboratory runtime constraints**: requires an
     Apple Silicon/x86_64 host with Rosetta 2 (Apple Silicon), Xcode CLT
     `swiftc`, Docker/OrbStack for rootless loopback :443 publishing
@@ -288,19 +275,28 @@ ppy/osu-server-spectator @ `69129dd`).
     no existing user prefix is reused or modified. Startup crashes and
     modal acknowledgement are documented in the verification report.
 
-## v0.4.3 branch verification notes (2026-12-20)
+## v0.4.3 verification notes (2026-12-20/21)
+
+> Final `verify/v0.4.3` actual-client results are summarized at the top
+> of this document and in `docs/verification/actual-client-report.md`
+> (v0.4.3 final verification section). The notes below preserve the
+> earlier v0.4.3 initial run context, including the historical host lock
+> that was resolved for the final run.
 
 - **Rust-first, not Rust-only policy** documented in AGENTS.md §5 and
   ADR-0005; non-Rust dependency requirements enforced for the pinned
   Bouncy Castle C# 2.6.2 helper (narrow interface, MIT license, version
   pinning, security assessment, reproducible NativeAOT build, integration
   tests, optional deployment).
-- **Actual-client limits in this session**: macOS host display session
-  locked (`loginwindow` + display shield) prevented further GUI runs
-  after the first gameplay suite; Stable had intermittent Wine startup
-  crashes/updater loops (known environmental). Lazer actual-client replay
-  upload/two-client coexistence remain NOT TESTED/BLOCKED on this host.
-  All other v0.4.3 claims are integration/unit/soak tested as stated.
+- **Historical initial-run limits (superseded by final `verify/v0.4.3`
+  section above)**: during the earlier v0.4.3 run the macOS host display
+  session was locked (`loginwindow` + display shield), Stable had
+  intermittent Wine startup crashes/updater loops, and no lab-patched
+  Lazer endpoint existed. The final verification run on an unlocked host
+  with the lab Lazer build resolved those blockers and verified live
+  Stable submission/replay, Lazer replay upload/playback, two-client
+  presence/chat/read state, restart recovery and provider
+  failure/recovery.
 - **Operational measurements** (macOS M5, 16 GiB, release binary,
   PostgreSQL lab cluster, shared DB): 128 concurrent submissions (16
   workers) completed in 0.139 s with 0 errors; 16-way duplicate-token
@@ -317,8 +313,9 @@ The client foundation milestone implements **original native behavior
 and public-format parsing only**. Evidence levels below follow ADR-0006
 for engine behavior and the S0–S3 scale of `skin-compatibility.md` §1
 for skin features. **No feature is claimed stable-compatible**; every
-compatibility question remains open per `skin-compatibility.md` §3 and
-`gameplay-engine.md` §15.
+unresolved compatibility question is tracked in `skin-compatibility.md` §3 and
+`gameplay-engine.md` §15; the macOS reference-client findings are
+recorded separately.
 
 | Area | Status | Evidence |
 |---|---|---|
@@ -328,7 +325,7 @@ compatibility question remains open per `skin-compatibility.md` §3 and
 | LazerReference judgement windows | Implemented as a comparison profile ([OBSERVED-REF] pinned ppy/osu `OsuHitWindows`) | `nagoya-client-gameplay` boundary matrices OD 0/5/8/10 |
 | Stable-compat judgement rounding | **NOT IMPLEMENTED — UNRESOLVED** (0.5 vs 1.5 ms public conflict) | `gameplay-verification.md` §4.1 boundary procedure pending |
 | Skin package import + `skin.ini` + resolution (F00–F11) | Implemented, **S1 fixture-tested** (independently derived expected traces) | `nagoya-client-skin` 143 tests incl. `tests/conformance.rs` |
-| Skin actual-client comparison (S2/S3) | **NOT TESTED** | Mac verification work collects actual-client skin evidence separately |
+| Skin reference-client comparison | **Partial actual Stable/Lazer evidence; Nagoya S2/S3 NOT TESTED** | [client-skin-conformance.md](verification/client-skin-conformance.md); no same-fixture comparison against the Nagoya resolver yet |
 | Native replay (NGRP v1) record/verify | Implemented, unit+integration-tested (level 4); cross-process hash reproduction demonstrated via `selftest --emit` + `verify-replay` | `nagoya-client-replay` 31 tests; `nagoya-client` selftest 15/15 |
 | Legacy `.osr` replay codec | **NOT IMPLEMENTED** (deferred; LZMA + stable quantization OPEN) | `gameplay-engine.md` §15 |
 | Sliders/spinners/mania/taiko/catch compilation, mods pipeline | **NOT IMPLEMENTED** (deferred; beatmap parser accepts the formats) | crate docs |

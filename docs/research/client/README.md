@@ -17,7 +17,10 @@ gameplay, verification, and an implementation roadmap.
 > (branch `research/stable-skinning`) extended the skin documents listed
 > below; stable actual-client skin observation remains BLOCKED on the
 > development host (ADR-0012) with reproducible macOS lab procedures
-> defined in `skin-behavioral-tests.md` §4.
+> defined in `skin-behavioral-tests.md` §4. The separate macOS
+> [client skin conformance report](../../verification/client-skin-conformance.md)
+> records partial actual Stable/Lazer observations; same-fixture Nagoya
+> S2/S3 conformance remains pending.
 
 ## Documents
 

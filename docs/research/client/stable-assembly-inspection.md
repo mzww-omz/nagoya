@@ -68,6 +68,12 @@ downgrades an earlier claim.
 | Version resource | VS_FIXEDFILEINFO states FileVersion/ProductVersion **1.3.3.7** (string table shows 1.3.3.8) — internally inconsistent and evidently **not maintained**; do not use for build identification. The macOS lab client identifies as `b20261118.1` through other channels; this install's exact build tag is **UNKNOWN** from static metadata alone |
 | Runtime | .NET Framework v4.0.30319 (all managed assemblies) |
 
+The separate macOS [client skin conformance report](../../verification/client-skin-conformance.md)
+identifies Stable build `b20261118.1` with the same `osu!.exe` SHA-256
+listed above. That independently recorded build identification and its
+partial runtime observations supplement the VPS metadata evidence;
+the hash match does not establish untested parser behavior.
+
 ## 4. Architecture findings [INSPECTED-STABLE]
 
 1. **`osu!.exe` is the single logic assembly**: 2,907 TypeDefs,
@@ -160,8 +166,9 @@ Mapping to the public `skin.ini` vocabulary [DOCUMENTED wiki
 `CursorExpand`, `CursorRotate`, `CursorTrailRotate`, `SliderBallFlip`,
 `SpinnerFrequencyModulate`, `SpinnerFadePlayfield`, `SpinnerNoBlink`,
 `LayeredHitSounds`, `AnimationFramerate`, `AllowSliderBallTint`,
-`ComboBurstRandom`, `Version` — confirm stable implements these keys
-with these exact (case-sensitive, British-spelled) names.
+`ComboBurstRandom`, `Version` — corroborate the documented names at the field-metadata level.
+The metadata does not establish literal INI key spelling, case sensitivity,
+or parser acceptance.
 **Inferred mappings** (field name ≠ ini key spelling; marked
 INFERRED) — `OverlayAboveNumber` ↔ `HitCircleOverlayAboveNumber`,
 `ComboSoundBursts` ↔ `CustomComboBurstSounds`, `FontHitCircle` /
@@ -190,9 +197,10 @@ Exact-name matches with the documented `[Mania]` keys: `ColumnWidth`,
 `StageSeparation`, `WidthForNoteHeightScale` (all four documented on
 the wiki `[Mania]` page) and `SplitStages` (field appears as
 `splitStages`/`SplitStagesFromSkin`; exact ini spelling INFERRED).
-This confirms stable implements the broad `[Mania]` key set
-documented publicly — including keys the current nagoya parser does
-not yet implement (GAP-P11) — with these exact names.
+This corroborates the broad documented `[Mania]` vocabulary at the
+field-metadata level, including keys the current nagoya parser does not
+yet implement (GAP-P11). Literal spellings, parser acceptance, and case
+sensitivity remain unverified by static metadata.
 
 ### 6.4 Enum types and numeric values (readable constants)
 

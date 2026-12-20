@@ -1,5 +1,7 @@
 # Skin behavioral tests — reproducible differential procedures
 
+> Integration note: the separate macOS [F-series conformance report](../../verification/client-skin-conformance.md) contains partial Stable/Lazer observations (including animation-gap, explicit HD, duplicate combo, malformed PNG and transparency outcomes). BT-D procedures below remain unexecuted as written; review the overlapping evidence before rerunning. Audio and mania gameplay still need measurement.
+
 Reproducible test procedures for legacy skin compatibility, covering
 both (a) deterministic headless conformance testing of the Nagoya
 resolver and (b) differential actual-client comparison on the lab

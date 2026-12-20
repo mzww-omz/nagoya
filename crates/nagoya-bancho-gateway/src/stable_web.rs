@@ -38,8 +38,8 @@ use axum::response::{IntoResponse, Response};
 use nagoya_beatmaps::BeatmapLookupError;
 use nagoya_core::AuthError;
 use nagoya_domain::{
-    BeatmapId, BeatmapMetadata, BeatmapStatus, CredentialKind, GameMode, ModConfiguration,
-    RankingCategory, RankingPartition, Ruleset, User, UserId,
+    BeatmapId, BeatmapMetadata, BeatmapStatus, ClientPrivileges, CredentialKind, GameMode,
+    ModConfiguration, RankingCategory, RankingPartition, Ruleset, ScoreId, User, UserId,
 };
 use serde::Deserialize;
 use tracing::{debug, warn};
@@ -654,6 +654,163 @@ pub async fn osu_osz2_getscores(
         .map(|(score, name, rank)| (score, name.as_str(), *rank));
     let body = format_legacy_leaderboard(metadata.status, &metadata, &rows, personal_best_ref);
     text_response(StatusCode::OK, body)
+}
+
+// ---------------------------------------------------------------------------
+// /web/osu-getreplay.php
+
+#[derive(Debug, Deserialize)]
+pub struct GetReplayQuery {
+    u: String,
+    h: String,
+    m: String,
+    c: String,
+}
+
+/// `GET /web/osu-getreplay.php` — stable replay download.
+///
+/// Reference: bancho.py @ `f10c03a3` `osuGetReplay`
+/// (`app/api/domains/osu.py`) and `ReplayService.fetch_replay_file`
+/// (`app/services/replays.py`): authenticate the online stable player,
+/// validate `m` (0..=3) and `c` (score id), hide replays of restricted
+/// players from other non-staff viewers, and serve the stored `.osr`
+/// bytes; 404 when the score/replay does not exist (or is hidden), 401
+/// on authentication failure.
+pub async fn osu_getreplay(
+    State(state): State<Arc<BanchoGatewayState>>,
+    headers: HeaderMap,
+    connect_info: ConnectInfo<SocketAddr>,
+    Query(params): Query<GetReplayQuery>,
+) -> Response {
+    let user = match authenticate_online_stable(
+        &state,
+        &headers,
+        Some(connect_info),
+        &params.u,
+        &params.h,
+    )
+    .await
+    {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    if !query_values_bounded([&params.u, &params.h, &params.m, &params.c]) {
+        return bad_request("query parameter too long");
+    }
+    if parse_bounded_i64(&params.m, 0, 3).is_none() {
+        return bad_request("invalid m parameter");
+    }
+    let Some(raw_id) = parse_bounded_i64(&params.c, 0, i64::MAX) else {
+        return bad_request("invalid c parameter");
+    };
+    let score_id = ScoreId(raw_id as u64);
+    let Some(replays) = &state.replays else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    // Visibility: bancho.py `can_view_player` hides replays of
+    // restricted (hidden) players from everyone but the owner and staff.
+    if let Some(scores) = &state.scores {
+        match scores.find_score(score_id).await {
+            Ok(Some(score)) => {
+                if let Ok(Some(owner)) = state.accounts.find_user(score.user_id).await {
+                    if owner.restricted
+                        && owner.id != user.id
+                        && !user.privileges.contains(ClientPrivileges::MODERATOR)
+                    {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                }
+            }
+            Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+            Err(err) => {
+                warn!(%err, "stable replay score lookup failed");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        }
+    }
+    match replays.get_replay(score_id).await {
+        Ok(Some((_reference, bytes))) => {
+            let mut response = Response::new(axum::body::Body::from(bytes));
+            *response.status_mut() = StatusCode::OK;
+            let response_headers = response.headers_mut();
+            response_headers.insert(
+                header::CONTENT_TYPE,
+                "application/octet-stream".parse().unwrap(),
+            );
+            response_headers.insert(
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{}.osr\"", score_id.0)
+                    .parse()
+                    .unwrap(),
+            );
+            response
+        }
+        Ok(None) | Err(nagoya_core::ReplayError::ScoreNotFound(_)) => {
+            StatusCode::NOT_FOUND.into_response()
+        }
+        Err(err) => {
+            warn!(%err, "stable replay download failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /web/osu-markasread.php
+
+#[derive(Debug, Deserialize)]
+pub struct MarkAsReadQuery {
+    u: String,
+    h: String,
+    channel: String,
+}
+
+/// `GET /web/osu-markasread.php` — stable read-state acknowledgement.
+///
+/// Reference: bancho.py @ `f10c03a3` `osuMarkAsRead` and
+/// `MailReadService.mark_channel_as_read` (`app/services/mail.py`): the
+/// `channel` parameter names the private-conversation partner; unknown
+/// names and public channel names are silent no-ops, and the response is
+/// an empty HTTP 200 after authentication. Read state is persisted in
+/// the shared `channel_members.last_read_message_id`, so Lazer sessions
+/// see the same marker.
+pub async fn osu_markasread(
+    State(state): State<Arc<BanchoGatewayState>>,
+    headers: HeaderMap,
+    connect_info: ConnectInfo<SocketAddr>,
+    Query(params): Query<MarkAsReadQuery>,
+) -> Response {
+    let user = match authenticate_online_stable(
+        &state,
+        &headers,
+        Some(connect_info),
+        &params.u,
+        &params.h,
+    )
+    .await
+    {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    if !query_values_bounded([&params.u, &params.h, &params.channel]) {
+        return bad_request("query parameter too long");
+    }
+    if params.channel.len() > 32 {
+        return bad_request("channel name too long");
+    }
+    let Some(social) = &state.social else {
+        return StatusCode::OK.into_response();
+    };
+    match social
+        .mark_conversation_read(user.id, params.channel.as_str())
+        .await
+    {
+        Ok(()) => StatusCode::OK.into_response(),
+        Err(err) => {
+            warn!(%err, "stable mark-as-read failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 #[cfg(test)]

@@ -487,3 +487,94 @@ async fn post_message_accepts_multipart_form_data() {
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(json["content"].as_str(), Some("multipart hello"));
 }
+
+#[tokio::test]
+async fn users_lookup_reports_profile_and_online_presence() {
+    // Contract evidence: ppy/osu @ 88a1332 LookupUsersRequest
+    // (`users/lookup/?ids[]=…`) and osu-web @ 110e9d0
+    // UsersController@index (`users?ids[]=…`), observed from the actual
+    // Lazer dashboard "Currently online" presence display (v0.4.3).
+    let server = TestServer::start().await;
+    let alice = server.register("alice", "hunter2").await;
+    let bob = server.register("bob", "hunter2").await;
+    let alice_token = server.login("alice", "hunter2").await;
+    let _bob_token = server.login("bob", "hunter2").await;
+
+    let path = format!(
+        "/api/v2/users/lookup/?ids[]={}&ids[]={}&ids[]=999999",
+        alice.id.get(),
+        bob.id.get()
+    );
+    let (status, text) = server.http("GET", &path, Some(&alice_token), "").await;
+    assert_eq!(status, 200, "lookup failed: {text}");
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let users = json["users"].as_array().expect("users array missing");
+    assert_eq!(users.len(), 2, "unknown ids must be omitted: {json}");
+    assert_eq!(users[0]["id"], alice.id.get());
+    assert_eq!(users[0]["username"], "alice");
+    assert_eq!(users[0]["is_online"], true);
+    assert_eq!(users[0]["is_active"], true);
+    assert_eq!(users[0]["is_bot"], false);
+    assert_eq!(users[0]["support_level"], 0);
+    assert_eq!(
+        users[0]["session_verification_method"],
+        serde_json::Value::Null
+    );
+    let join_date = users[0]["join_date"].as_str().unwrap();
+    assert!(
+        join_date.ends_with("+00:00"),
+        "join_date shape: {join_date}"
+    );
+    assert_eq!(
+        users[0]["avatar_url"],
+        format!("https://a.ppy.sh/{}", alice.id.get())
+    );
+
+    // The plain osu-web-style route accepts comma-separated ids too.
+    let (status, text) = server
+        .http(
+            "GET",
+            &format!("/api/v2/users?ids={},{}", bob.id.get(), alice.id.get()),
+            Some(&alice_token),
+            "",
+        )
+        .await;
+    assert_eq!(status, 200, "users route failed: {text}");
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["users"].as_array().unwrap().len(), 2);
+
+    // Authentication and parameter validation.
+    let (status, _) = server.http("GET", &path, None, "").await;
+    assert_eq!(status, 401, "unauthenticated lookup must be rejected");
+    let (status, _) = server
+        .http(
+            "GET",
+            "/api/v2/users/lookup/?ids[]=0",
+            Some(&alice_token),
+            "",
+        )
+        .await;
+    assert_eq!(status, 400, "non-positive ids must be rejected");
+    let (status, _) = server
+        .http(
+            "GET",
+            "/api/v2/users/lookup/?ids[]=nope",
+            Some(&alice_token),
+            "",
+        )
+        .await;
+    assert_eq!(status, 400, "malformed ids must be rejected");
+    let too_many = (1..=51)
+        .map(|id| format!("ids[]={id}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let (status, _) = server
+        .http(
+            "GET",
+            &format!("/api/v2/users/lookup/?{too_many}"),
+            Some(&alice_token),
+            "",
+        )
+        .await;
+    assert_eq!(status, 400, "excess ids must be rejected");
+}

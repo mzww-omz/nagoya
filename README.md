@@ -4,21 +4,24 @@
 osu!stable and osu!lazer — the server engine of the **oss!** project.
 Nagoya is an interoperability server, not a replacement for the game client.
 
-- Status: **v0.4.3 branch (`feat/v0.4.3`) — Gameplay Completion &
-  Operational Hardening** (2026-12-20): stable score submission is now
-  implemented through the isolated Bouncy Castle Rijndael-256 provider
-  (bounded multipart parsing, validation via shared `ScoreService`,
-  idempotency, PostgreSQL/ranking persistence, `.osr` replay attach) and
-  the lazer spectator-hub replay upload transport is implemented
-  (positional MessagePack, bounded frames, `.osr`/LZMA serialization,
-  `ReplayService` attach and download). Both are integration-tested;
-  portable operational soak checks and measurements are included. The
-  v0.4.2 actual Stable macOS verification and v0.4.0/v0.4.1 actual Lazer
-  verification remain documented; live v0.4.3 actual-client GUI re-runs
-  were partially BLOCKED on the host (locked display session; no
-  lab-patched lazer endpoint) and are reported honestly in the
-  verification report. Rust-first-not-Rust-only policy is recorded in
-  AGENTS.md §5 / ADR-0005 with ADRs 0013–0014.
+- Status: **v0.4.3 verification branch (`verify/v0.4.3`) — Gameplay
+  Completion & Operational Hardening** (2026-12-20/21; feature branch
+  `feat/v0.4.3` is already merged into `main`): stable score submission
+  through the isolated Bouncy Castle Rijndael-256 provider and lazer
+  spectator-hub replay upload/retrieval are now **actual-client
+  verified** on the macOS lab (live Stable submissions 235/236/239 with
+  charts/PB/leaderboard and `osu-getreplay.php` playback; live Lazer
+  scores 237/238 uploaded, fresh-home replay 238 downloaded/played in
+  ReplayPlayer). Two simultaneous actual Stable + Lazer clients,
+  shared presence/chat/read state, stable-presence bridge + user lookup
+  (`/api/v2/users/lookup`), server restart recovery and legacy-provider
+  failure/recovery (503 → 200) are verified. Original diagnostic skin
+  fixture comparison is in
+  [client-skin-conformance.md](docs/verification/client-skin-conformance.md)
+  (audio F05 BLOCKED/NOT TESTED; mania F06 actual gameplay NOT TESTED).
+  Rust-first-not-Rust-only policy is recorded in AGENTS.md §5 / ADR-0005
+  with ADRs 0013–0014. Details and honest limits:
+  [actual-client verification report](docs/verification/actual-client-report.md).
 - Previous status: **v0.4.2 — macOS Stable laboratory & interoperability**
   (2026-12-20): the full lazer chain (login → beatmap selection →
   gameplay → score submission → personal best → leaderboard) remains
@@ -83,6 +86,7 @@ cargo test --workspace --all-features
 
 - osu!stable Bancho endpoint: `POST /` (HTTP transport)
 - osu!lazer endpoints: `POST /oauth/token`, `GET /api/v2/me[/{ruleset}]`,
+  `GET /api/v2/users/lookup/?ids[]=…` (presence/user resolution, v0.4.3),
   `GET /api/v2/notifications` + notifications WebSocket
   (`/api/v2/notifications/ws`, realtime chat — **verified with the actual
   client**), `POST /api/v2/chat/ack`,

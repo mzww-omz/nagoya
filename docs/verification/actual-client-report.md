@@ -3,15 +3,136 @@
 Milestone: verify Nagoya against the **actual** osu!stable and osu!lazer
 clients (synthetic clients are not promoted to actual-client verification).
 
-Report dates: 2026-12-19 (v0.3.1), **2026-12-20 (v0.4.0, v0.4.1, v0.4.2
-and v0.4.3 branch — see the sections below)**. Nagoya commits: `9871f88` … `6003af4`
+Report dates: 2026-12-19 (v0.3.1), **2026-12-20/21 (v0.4.0, v0.4.1, v0.4.2
+and v0.4.3 — see the sections below)**. Nagoya commits: `9871f88` … `6003af4`
 (v0.3.1), `b351675` … `ad43383` (v0.4.0), `9eac507` … `32c81b5` (v0.4.1),
-`411538c` … v0.4.2 release (see "Server commits" per section and the
-compatibility-driven fix log).
+`411538c` … v0.4.2 release, plus the v0.4.3 verification branch
+(`verify/v0.4.3`, based on merged `origin/main` `5c74893` — see the
+verification sections and the compatibility-driven fix log).
 
-## v0.4.3 branch verification — Gameplay Completion & Operational Hardening (2026-12-20, UTC)
+## v0.4.3 final verification — `verify/v0.4.3` (2026-12-20/21 UTC)
 
-Branch: `feat/v0.4.3` from `v0.4.2` (`03f878f`). Server commits on the
+Branch `verify/v0.4.3` based on latest `origin/main` (`5c74893`, which
+already contains the merged `feat/v0.4.3` feature work and the separate
+`research/client` merge). Verification/fix commits on this branch:
+`4ab8f45` (stable replay download, stable mark-as-read, shared channel
+read state), `ebd9c8e` (lab login panel settling), `1a4b44b` (Lazer
+stable-presence bridge + user lookup endpoint), `73f2280` (macOS Lazer
+lab helper), `524c120` (lab focus/login OCR robustness), `0fe13c8`
+(user lookup integration test), `ac81099` (original skin fixture
+generator), plus documentation. **No client implementation crate was
+modified.** The lab-patched Lazer build is pinned ppy/osu @ `88a1332`
+plus lab-test-only development-endpoint and process-local lab-CA commits
+in the git-ignored `tools/client-lab/work/macos/lazer-src` tree; normal
+TLS chain/hostname validation remains enforced. Host: MacBook Air Apple
+M5, macOS 27.2.1, 16 GiB, Rosetta 2, Whisky 4.8.11 (Wine 11.19),
+PostgreSQL 55433 (`nagoya_lab`), loopback TLS proxy 443, release Nagoya
+server on 127.0.0.1:8080. Test accounts only (`labstable`,
+`lablazer`); credentials/artifacts remain in the git-ignored lab root.
+
+### Result summary (final, honest classification)
+
+| Requirement / area | Result | Evidence |
+|---|---|---|
+| Stable actual client: live gameplay → Rijndael-256 provider → PostgreSQL → PB/leaderboard | **PASS** | Experiment `20261220-104948-v043-live-gameplay3`: actual Stable `b20261118.1` played synthetic map 91011 and submitted live online scores **235** (total 1398, accuracy 43.75 %, replay `235.osr` 1925 B) and **236** (total 360, accuracy 12.5 %, replay `236.osr` 1312 B); both HTTP 200 bancho.py-compatible charts; Rijndael provider decrypted actual client payloads; PostgreSQL rows `server_computed`, `competitive=t`, `client_kind=stable`, `replay_format=stable_osr`. Clean-map run `20261220-121404-v043-stable-9201` on synthetic set 9201/92011 (`Nagoya Lab Replay [Playback]`): live score **239** (total 360, accuracy 16.6667 %, replay `239.osr` 1453 B); actual song select rendered `Global Ranking` + `Personal Best #1 labstable Score: 360 (6x) 16.67 %`. |
+| Stable actual client: replay retrieval/playback | **PASS** | In `20261220-121404-v043-stable-9201`, clicking results `Watch Replay` caused the proxy-observed request `GET /web/osu-getreplay.php?c=239&m=0&u=<redacted>&h=<redacted>` → HTTP **200**, 1453 bytes; the actual client entered `REPLAY MODE - Watching labstable play ...`. New endpoint implemented in `4ab8f45` from pinned bancho.py evidence. |
+| Stable mark-as-read and shared read state | **PASS** (implementation/integration + Lazer actual-client shared state); Stable-triggered call **NOT TESTED** | `4ab8f45` implements `GET /web/osu-markasread.php` (bancho.py `Channel.read` contract) and shared `mark_conversation_read`; integration tests `web_integration` PASS. Lazer chat JSON now exposes top-level `last_read_id`/`last_message_id` and `current_user_attributes.last_read_id`; a Lazer-authored message auto-marks the sender read (DB row: `messages.id=15` in channel 1 from `lablazer`, `channel_members` user 5 `last_read_message_id=15`). A Stable client-triggered `osu-markasread.php` request was not observed in the lab window — NOT TESTED (not inferred). |
+| Lazer actual client: gameplay → SignalR replay upload → `.osr` storage | **PASS** | Actual lab Lazer (pinned `88a1332` + lab-only patches) played synthetic maps and uploaded two replays: score **237** on 91011 (127919, accuracy 45.8333 %, 3×300 2×100 3 miss) and score **238** on 92011 (184080, accuracy 55.5556 %, 3×300 1×100 2 miss). Server log: `lazer replay uploaded and attached score_id=237 bytes=13317 frames=1208`; `score_id=238 bytes=9928 frames=1112`. DB rows `client_kind=lazer`, `replay_format=stable_osr`, `replay_key=237.osr`/`238.osr`; blobs exist in lab replay dir. |
+| Lazer actual client: replay retrieval/playback | **PASS** | Fresh isolated client home `lazer-home-download` with no local score: Global leaderboard showed `#1 lablazer 184,080`; pressing F1 emitted `DownloadReplayRequest GET /api/v2/scores/238/download` → **200**, imported replay; pressing F1 again entered `ReplayPlayer`, displayed `Watching lablazer play Nagoya Lab Replay...`, and replay frames were processed. |
+| Two simultaneous actual clients (Stable + Lazer) | **PASS** | `labstable` (Stable) and `lablazer` (Lazer) were online at the same time. After the presence defect fix (`1a4b44b`): shared `PresenceService` broadcasts bridge into the Lazer metadata hub, and `GET /api/v2/users/lookup/?ids[]=…` + `GET /api/v2/users/?ids[]=…` resolve online users. Lazer dashboard rendered `labstable Online` from `GET /api/v2/users/lookup/?ids[]=3&ruleset_id=0`; Stable polling received Lazer `USER_PRESENCE`/`USER_STATS` at 12:22:04Z and a Lazer-authored chat message at 12:39:22Z (`SEND_MESSAGE`, sender `lablazer`, DB message id 15 text `v０４３ーぁぜ２sたbぇー１`, `channel_members.last_read_message_id=15`). Before `1a4b44b`, Lazer “Currently online” was empty despite Stable online. |
+| Server restart with both actual clients connected | **PASS** | Nagoya restarted at ~12:35 UTC while both clients were connected. Stable stayed alive, re-polled and completed PING/PONG cycles; Lazer metadata/spectator/notifications connections re-established; after reconnect the Lazer dashboard again showed `labstable Online` and Stable polling received the subsequent Lazer message 15. |
+| Legacy cipher provider failure and recovery (live server) | **PASS** | Using live server + captured actual Stable request fixture `fe291e00a0cb.json` (3456 B, multipart boundary `-----------------------------28947758029299`): helper missing → HTTP **503**; helper restored → HTTP **200** `error: no` (duplicate, decrypt succeeded, fresh helper pid spawned); live helper killed → HTTP **503**; next request spawned a fresh helper → HTTP **200** `error: no`; helper binary restored; PostgreSQL still had the single stable 92011 row (no duplicate side effect). |
+| Skin interoperability research | **PASS** (separate report; audio/mania gaps) | Original fixture generator + actual Stable/Lazer marker captures are recorded in `docs/verification/client-skin-conformance.md` with fixture `.osk` SHA-256 hashes and per-fixture PASS/FAIL/BLOCKED/NOT TESTED. Actual outcomes include SD/HD selection evidence, animation gap prefix stop (frame 3 unused) in both clients, transparent suppression in both, malformed fallback/no crash in both, future version loads, duplicate combo-color divergence and decimal `AnimationFramerate` rejection difference; F05 audio is BLOCKED/NOT TESTED and F06 mania actual gameplay is NOT TESTED. |
+| Research policy | **PASS** | Original deterministic PNG/WAV fixtures only (`tools/client-lab/scripts/make-skin-fixtures.py`); no extracted/redistributed proprietary assets or client UI reproduction; client binaries/screenshots stay git-ignored. |
+
+### Defects found and fixed during final verification
+
+1. **Missing Stable replay download / mark-as-read** (`4ab8f45`):
+   `osu-getreplay.php` (authenticated online Stable replay bytes,
+   model/score validation, honest 400/404/503) and
+   `osu-markasread.php` (validated channel target, shared social read
+   state). Integration-tested in `web_integration.rs`.
+2. **Shared read state not exposed to Lazer chat** (`4ab8f45`):
+   `last_read_id`/`last_message_id`/`current_user_attributes.last_read_id`
+   derived from `channel_members.last_read_message_id`; sending a message
+   updates the sender's read marker. Verified by integration tests and
+   live Lazer-authored message 15.
+3. **Stable presence invisible to Lazer** (`1a4b44b`): shared presence
+   events were not bridged into the Lazer SignalR metadata hub, so the
+   actual Lazer dashboard showed no online Stable user. Added bounded
+   presence-event bridge with lag resynchronization and unit coverage;
+   actual Lazer dashboard then resolved `labstable Online`.
+4. **Lazer user lookup endpoint missing** (`1a4b44b`):
+   `GET /api/v2/users/lookup/?ids[]=…` and `GET /api/v2/users/?ids[]=…`
+   (authenticated, bounded ≤50 IDs, restricted accounts omitted, honest
+   subset; unit + integration test `0fe13c8`). Actual dashboard
+   `Currently online` resolved user 3.
+5. **Laboratory robustness** (`ebd9c8e`, `524c120`, `73f2280`,
+   `ac81099`): settled login panel/username verification, focus raises
+   target windows (macOS AXRaise), moves skinned cursor off login fields
+   before OCR, added Lazer helper, and added the deterministic skin
+   fixture generator. Also switched the host input source back to
+   ABC/US during this hermetically isolated lab run after macOS
+   Kotoeri had been selected by the desktop session; this was a host
+   input-layout reset, not a client or server change.
+
+### Quality gates (final `verify/v0.4.3`)
+
+- `cargo fmt --all -- --check` — **PASS**.
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+  — **PASS**.
+- `cargo test --workspace --all-features` — **PASS**: 472 tests across
+  52 suites (one pre-existing timing-sensitive
+  `beatmap_discovery::leaderboard_reflects_submitted_scores_and_personal_best`
+  failure observed once in an early run; passed standalone and in the
+  clean full rerun).
+- `NAGOYA_TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55433/nagoya_test_v043_final
+  cargo test -p nagoya-storage --all-features` — **PASS**: 76 tests
+  across 9 suites against disposable PostgreSQL database.
+- `cargo build --workspace --release` — **PASS**.
+- `python3 -m unittest discover -s tools/client-lab/macos/tests` —
+  **PASS**: 42 tests.
+- `tools/legacy-crypto-provider/bin/nagoya-legacy-crypto-provider
+  --self-test` — `self-test ok`.
+
+### Honest limitations (final v0.4.3)
+
+- Audible audio verification remains **NOT TESTED/BLOCKED** (no
+  calibrated loopback audio capture in the lab); skin F05 hitsound
+  identity/audibility and corrupt-WAV playback are **NOT TESTED**.
+- Skin F06 mania actual-client gameplay (repeated `[Mania]` sections,
+  column/note rendering) is **NOT TESTED** (no original mania beatmap
+  driver run in this window); its package import was observed only.
+- Stable client-triggered `/web/osu-markasread.php` was **NOT TESTED**;
+  the endpoint is integration-tested and shared read state was observed
+  from the actual Lazer sender's auto-read marker.
+- Live spectating remains out of scope; `lzma-rs` is literal-only;
+  multi-hour soak and Ubuntu VPS execution remain follow-up runs with
+  the portable script.
+- Skin fixture `hitcircle@2x` color was occluded by the diagnostic
+  filled approachcircle at 1×; SD-vs-HD selection is proven by HD-only
+  approachcircle/cursor but hitcircle-specific HD pixel identity is
+  **NOT TESTED** (details in the skin conformance report).
+- Wine-side stable startup still intermittently reports
+  `Unsupported operating system` / startup access violations; the lab
+  only acknowledges the modal through normal GUI clicks and never
+  disables it.
+
+
+
+## v0.4.3 initial branch verification (earlier 2026-12-20 run; superseded by final section above)
+
+> **Historical note:** this section records the earlier run in which the
+> host display session became locked before actual-client re-verification
+> and the lab-patched Lazer endpoint was not yet built. Its BLOCKED /
+> NOT TESTED rows for live Stable submission, Lazer replay upload,
+> two-client presence/chat and restart recovery were superseded by the
+> **v0.4.3 final verification** section above (`verify/v0.4.3`). Keep
+> this section as history of the initial run and its operational soak
+> measurements.
+
+Branch: `feat/v0.4.3` from `v0.4.2` (`03f878f`) (later merged into
+`origin/main` `5c74893`; final verification is on `verify/v0.4.3`). Server commits on the
 branch: `78a5fc9` (policy), `ebb8cb3` (legacy provider), `bdc791d` /
 `7e06442` (stable submission + observed client header fix), `cf70b46`
 (spectator replay transport), `04521f1` (macOS lab provider/replay
@@ -724,9 +845,10 @@ hash reproduction, and partition-invariance across render schedules.
 
 **Actual-client verification of the nagoya! client: NOT TESTED.** No
 interactive shell exists yet (windowing/wgpu/OS input/audio device are
-documented gaps), and no actual osu!stable/osu!lazer comparison run was
-performed for client behavior. All client compatibility claims remain
-at ADR-0006 level 4 / skin S1; proposed V-metric thresholds in
+documented gaps). Nagoya has not yet been compared against the same
+fixtures in the reference clients. All Nagoya client compatibility claims
+remain at ADR-0006 level 4 / skin S1; proposed V-metric thresholds in
 `gameplay-verification.md` §1 are targets, not measurements. The Mac
-verification work collects actual-client skin evidence separately;
-results should be recorded here when available.
+reference-client skin comparison is recorded in
+[client-skin-conformance.md](client-skin-conformance.md); it does not
+establish Nagoya S2/S3 conformance.

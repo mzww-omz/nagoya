@@ -60,20 +60,26 @@ UNRESOLVED → UNKNOWN/OPEN.
   `tools/osu-stable-opener-macos/` + `tools/client-lab/macos/`) —
   `docs/verification/actual-client-report.md` v0.4.2 section and
   `docs/verification/macos-stable-environment.md`.
-- **Existing OBSERVED evidence is screen-reachability only, all with the DEFAULT skin.**
-  No lab run — on any host — has ever loaded a custom skin. Specifically:
+- **Historical v0.4.2 OBSERVED evidence below concerns screen reachability with the default skin.**
+  Specifically:
   - main menu reached and rendered (OCR detects menu/login texts) [OBSERVED — V: v0.4.2 acceptance row 4];
   - synthetic beatmap import + song-select metadata rendering [OBSERVED — V: row 20];
   - song-select leaderboard rendering (lab-seeded synthetic rows) [OBSERVED — V: row 21];
   - gameplay rendering, mouse + keyboard play, completion, results screen [OBSERVED — V: row 22];
   - notification rendering ("Welcome to Nagoya.") [OBSERVED — V: row 6];
   - audio playback **NOT TESTED** (manual listening required) [V: row 18];
-  - stable score submission **BLOCKED** (Rijndael-256, ADR-0005) [V: row 23].
-- **Consequence:** no claim in this document about skin-element behavior in stable is
-  OBSERVED. Every stable-facing verification status is **NOT TESTED**, with a reproducible
-  macOS-lab procedure defined per screen (and per family in the companion matrix).
-  REFERENCE claims describe lazer, not stable; wiki/reference disagreements are marked
-  CONFLICTING.
+  - stable score submission was **BLOCKED at v0.4.2** [V: row 23]; the v0.4.3
+    actual-client report records successful live submissions and replay retrieval.
+- **Separate macOS v0.4.3 skin evidence:** the [client skin conformance report](../../verification/client-skin-conformance.md)
+  records actual Stable/Lazer observations using original diagnostic fixtures (F00–F09,
+  including F02b and F04b). Covered subsets include loading, cursor/circle selection,
+  duplicate combo colors, explicit HD selection, animation gaps, static fallback,
+  malformed PNG fallback and transparent suppression. Audio and mania gameplay remain
+  untested. See the companion matrix for partial-observation cross-references.
+- **Scope of these tables:** the broader screen-specific procedures below remain
+  NOT TESTED as written; the Mac F-series observations do not verify all element
+  families or promote Nagoya S1 coverage to S2/S3. REFERENCE claims describe lazer,
+  not stable; wiki/reference disagreements are marked CONFLICTING.
 
 ### 0.5 Current nagoya implementation (audited) — summary [INSPECTED]
 

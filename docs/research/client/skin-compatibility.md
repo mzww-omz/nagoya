@@ -1,17 +1,23 @@
 # Skin compatibility matrix and conformance plan
 
 Companion to `skinning.md`. This document tracks **research and
-verification status**. Updated 2026-12-20 (branch
-`research/stable-skinning`): a nagoya! skin resolver **now exists**
-(`crates/nagoya-client-skin` on `feat/client-foundation`, merged base of
-this branch) with a passing F00–F11 conformance suite (174 tests across
-`nagoya-client-skin` + `nagoya-client-render`), so S1 status below is
-partially achieved; no actual-client skin conformance run has been
-performed (stable BLOCKED on the dev host per ADR-0012; procedures in
-`skin-behavioral-tests.md` §4). See `skinning.md` §15 for the
-reference-confirmed semantics established this cycle,
-`skin-resource-catalog.md` for the full element catalog, and
-`skin-implementation-gap-analysis.md` for the implementation audit.
+verification status**, distinct from implemented support. The headless
+nagoya! skin resolver (`nagoya-client-skin`) has partial S1 fixture coverage;
+same-fixture comparison against reference clients is pending. An
+actual-client **comparison** of original diagnostic fixtures against
+osu!stable and osu!lazer was performed 2026-12-20/21 and is recorded
+separately in
+[`docs/verification/client-skin-conformance.md`](../../verification/client-skin-conformance.md)
+(hashes, client builds, procedures, per-fixture PASS/FAIL/BLOCKED/NOT
+TESTED). It does not, by itself, promote any nagoya! feature to S2/S3.
+
+The VPS research cycle (2026-12-20) adds the reference-confirmed semantics
+in `skinning.md` §15, full element catalog (`skin-resource-catalog.md`),
+and implementation audit (`skin-implementation-gap-analysis.md`). Stable
+static metadata findings are recorded in `stable-assembly-inspection.md`.
+The BT-D procedures in `skin-behavioral-tests.md` §4 remain unexecuted as
+written; consult the separate Mac F-series observations below before
+selecting follow-up experiments.
 
 ## 1. Status model
 
@@ -37,10 +43,10 @@ Adapted from ADR-0006; a feature occupies only one level at a time.
 
 | Level | Required evidence | Current status |
 |---|---|---|
-| **S0 — specified** | Public/reference evidence and an original requirement exist | All features in this document |
+| **S0 — specified** | Public/reference evidence and an original requirement exist | Specified features not yet fixture-tested |
 | **S1 — fixture-tested** | Independently generated fixtures pass against nagoya! | **Partial** — F00–F11 core families pass (174 tests, 2026-12-20); catalog-breadth, cursor, mania-breadth, taiko-prefix and profile-divergence fixtures NOT yet implemented (see gap analysis) |
-| **S2 — cross-client compared** | Same fixture run against nagoya! and a comparison client; logical outcomes recorded | **None yet** (procedures BT-D01…D15 defined in `skin-behavioral-tests.md` §4) |
-| **S3 — actual-client verified** | Actual stable/lazer client result recorded with version, host, fixture hash, and PASS/FAIL/BLOCKED/NOT TESTED | **None yet** — stable BLOCKED on dev host (ADR-0012); macOS lab procedures defined but NOT TESTED this cycle |
+| **S2 — cross-client compared** | Same fixture run against nagoya! and a comparison client; logical outcomes recorded | **None yet** (BT-D01–D15 procedures defined; same-fixture Nagoya comparison pending) |
+| **S3 — actual-client verified** | Actual stable/lazer client result recorded with version, host, fixture hash, and PASS/FAIL/BLOCKED/NOT TESTED | **Nagoya S3 NOT TESTED**; reference-client comparison recorded 2026-12-20/21 (see [client-skin-conformance.md](../../verification/client-skin-conformance.md)) |
 
 A public wiki statement alone never promotes a feature to S3. “Supported”
 may be used for a feature only after its required S1 tests pass;
@@ -148,7 +154,7 @@ claim that the feature has been implemented.
 | SK-F93 | Interlaced/palette/16-bit PNG handling | INSPECTED (nagoya rejects interlaced; palette transparency undetected) | Decoder capability extension | GAP-R11/R12; BT-D13 |
 | SK-F94 | `.jpg` element formats | PUB (`menu-background.jpg` jpg-only; pause-overlay/fail-background jpg allowed, png preferred) | Per-element format lists in registry | NOT IMPLEMENTED (png-only candidates); GAP-R13 |
 | SK-F95 | Stable skin class hierarchy (base + per-ruleset subclasses) | INSPECTED-STABLE 2026-12-20 (`stable-assembly-inspection.md` §6.1: `Skin`, `SkinOsu`, `SkinFruits`, `SkinMania`) | Mirrors lazer's per-ruleset legacy transformers (structurally convergent) | Evidence recorded; taiko subclass naming UNKNOWN |
-| SK-F96 | Stable `[General]`/`[Fonts]`/`[Mania]` key implementation with exact spellings | INSPECTED-STABLE 2026-12-20 (§6.2–6.3: `SkinOsu`/`SkinMania` readable config fields match documented key names) | Confirms documented key set incl. keys nagoya does not parse yet | Evidence recorded; ini-literal spellings of inferred mappings remain UNKNOWN (encrypted strings) |
+| SK-F96 | Stable `[General]`/`[Fonts]`/`[Mania]` configuration metadata | INSPECTED-STABLE 2026-12-20 (§6.2–6.3: readable field names match documented keys) | Corroborates the documented key set; parser acceptance, literal spelling and case sensitivity require observation | Field names verified; parser semantics UNKNOWN (encrypted strings) |
 | SK-F97 | Stable mania/style enum numeric values | INSPECTED-STABLE 2026-12-20 (§6.4: `ManiaNoteBodyStyle` Stretch=0/RepeatTop=2/RepeatBottom=3/RepeatTopAndBottom=4, value 1 absent; `ComboBurstStyle` Left=0/Right=1/Both=2; `ManiaSpecialStyle` None=0/Left=1/Right=2; `SampleSet` Normal=1/Soft=2/Drum=3; `Origins` 10 values; `LoopTypes` LoopForever=0/LoopOnce=1) | Convergent with lazer reference enums — use these values in config parsing | **CLOSED for enum values** (convergent REFERENCE+INSPECTED-STABLE); behavioral semantics still OPEN |
 
 ## 3. Unresolved requirements register
@@ -177,6 +183,23 @@ reference symbol, or an actual-client result.
 
 No unresolved item may be closed by assumption. Close it with a cited
 public source, a pinned reference symbol, or an actual-client result.
+
+Actual-client comparison evidence (2026-12-20/21, original fixtures; see
+[client-skin-conformance.md](../../verification/client-skin-conformance.md)):
+OPEN-01 F09 `Version: 9.9` loaded/rendered in both clients (internal
+resolution/warning NOT TESTED); OPEN-02/03 F02/F02b showed BOM/comments/
+bad-line isolation and last-wins duplicate `Name`, but a cross-client
+divergence for duplicate `Combo1` (Stable appears last-wins, Lazer
+appends) and first combo index 1 in both; OPEN-05 explicit
+`HighResolution` 0/1 selected SD vs `@2x` approach/cursor in Stable and
+Lazer always used `@2x` (800-pixel auto-threshold and isolated
+`hitcircle@2x` color NOT TESTED); OPEN-06 both clients stop at the first
+animation gap (frame 3 unused), static fallback works, decimal
+`AnimationFramerate` is warned/rejected by Stable and silently ignored
+by Lazer, exact timing NOT TESTED; OPEN-08 mania actual-client gameplay
+NOT TESTED; OPEN-12 corrupt PNG fallback/no-crash PASS in both, corrupt
+WAV audio BLOCKED/NOT TESTED. OPEN-04/07/09/10/11 remain unmeasured by
+this run.
 
 ## 4. Conformance profiles
 
