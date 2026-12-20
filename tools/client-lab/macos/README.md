@@ -1,0 +1,164 @@
+# macOS Stable laboratory
+
+Native macOS extension of `tools/client-lab/` for launching, observing,
+stopping and reproducing **actual osu!stable** experiments against
+Nagoya. Linux tooling (`scripts/`) is preserved unchanged.
+
+Runtime artifacts live under the git-ignored laboratory root (default
+`tools/client-lab/work/macos`; override with `--root` or
+`NAGOYA_MACOS_LAB_ROOT`). No client binaries, assets, credentials or
+generated traces are committed.
+
+## Components
+
+- `lab.py` — unified orchestrator and CLI:
+  - PostgreSQL (disposable local cluster via Homebrew `initdb`/`pg_ctl`
+    on `127.0.0.1:55433`, database `nagoya_lab`; no Docker required),
+  - Nagoya release server on `127.0.0.1:8080` with local synthetic
+    beatmaps and test accounts (`labstable`, `labpeer`, `lablazer`; random
+    passwords generated into a `0600` git-ignored secrets file, never
+    logged or passed in argv),
+  - TLS lab proxy on `127.0.0.1:443` **and `[::1]:443`** using
+    Docker/OrbStack port publishing (no root/sudo needed),
+  - experiments with bounded timeouts and clean stop,
+  - repeated cold-launch qualification summaries.
+- `proxy.py` — observability TLS proxy (stdlib only): per-request
+  correlation IDs, timestamped request/response records, HTTP Host
+  headers, TLS version/cipher diagnostics, Bancho packet framing/packet
+  name decoding, message/presence/login packet decoding, sanitized
+  fixtures, connection/timeout errors. Routes only allowed `*.localhost`
+  hosts and rejects others locally (never forwards/intercepts unrelated
+  application traffic). Forces TLS 1.2 maximum because Wine 11.19's
+  GnuTLS SslStream fails TLS 1.3 decryption with this proxy; osu!stable
+  uses TLS 1.2. Redacts passwords, session tokens, cookies, Authorization,
+  and `u`/`h`/`ch` query parameters by default; the login password digest
+  is never written to traces/fixtures (only non-sensitive shape metadata).
+- `gui_probe.swift` — native CoreGraphics/AppKit/ApplicationServices/
+  Vision helper compiled on demand to `<root>/tools/gui_probe`:
+  - `observe` (windows/focus/permissions), `permissions [--request]`,
+  - `screenshot <path> [--window-id|--pid]` (requires Screen Recording),
+  - `input move|click|key|type|type-stdin|clear` (requires Accessibility;
+    credentials are passed over stdin; physical US-key events work with
+    Wine where unicode-string events are ignored),
+  - `focus`, `ocr <image>` (Vision OCR with bounding boxes),
+    `image-stats`, `ax-press` (Accessibility action on a titled button).
+- `tests/test_lab.py` — pure tests (run on any OS): redaction, window
+  and modal classification, process attribution, trace/network audit,
+  experiment result classification (pass/fail/blocked/not-tested,
+  modal-blocked vs crash vs stall), packet fixture redaction, proxy
+  packet decoding, client version parsing.
+
+## Quick start
+
+See the prerequisite setup in
+`docs/verification/macos-stable-environment.md` and
+`tools/osu-stable-opener-macos/README.md`.
+
+```sh
+# 1. One-time isolated runtime/prefix setup (client binaries imported
+#    from an authorized existing installation; no assets copied):
+cargo run -p osu-stable-opener-macos -- setup --client-dir /path/to/osu!
+
+# 2. Start PostgreSQL, Nagoya, and the TLS lab proxy:
+python3 tools/client-lab/macos/lab.py up
+
+# 3. Run one observable experiment including actual-client login:
+python3 tools/client-lab/macos/lab.py experiment --name baseline --login \
+    --duration-secs 15 --launch-timeout-secs 120 --attempts 4
+
+# 4. Core Bancho checks: login + peer chat delivery + server restart:
+python3 tools/client-lab/macos/lab.py experiment --name core-ops \
+    --login --peer-message "nagoya macos lab hello" \
+    --restart-server-delay 5 --duration-secs 20 --attempts 4
+
+# Expected login failure check:
+python3 tools/client-lab/macos/lab.py experiment --name login-failure \
+    --login-wrong-password --duration-secs 5 --attempts 4
+
+# Repeated cold launches:
+python3 tools/client-lab/macos/lab.py qualify --runs 3 --login \
+    --duration-secs 10 --launch-timeout-secs 90 --attempts 4
+
+# Teardown:
+python3 tools/client-lab/macos/lab.py down
+```
+
+## Modal handling (do not bypass client restrictions)
+
+The client displays an **`Unsupported operating system`** modal warning
+during startup under Wine. The laboratory:
+
+1. detects that exact window title (owned by a managed osu process),
+2. captures a window screenshot, OCRs the dialog and extracts the `OK`
+   button location,
+3. acknowledges it through normal GUI interaction (normal focus + CGEvent
+   click, with Return fallback; an Accessibility `AXPress` attempt is
+   recorded first),
+4. records the warning as diagnostic evidence (`logs/modals.jsonl` and
+   `modals/*.png`: title, bounds, screenshot, OCR text, click method,
+   acknowledgement/dismissal, duration, blocked → post-dismissal
+   readiness re-evaluation),
+5. re-evaluates readiness strictly: while the modal exists the phase is
+   `modal_blocked`, never ready/success; after dismissal the next sample
+   determines `loading`/`main_menu`/etc.
+
+The laboratory **never** disables, removes, or works around the client's
+online restriction or modifies the client binary. A blocked modal is
+classified separately from a startup crash or loading/updater stall
+(`failure_class`: `modal_blocked`, `startup_crashed`, `loading_stalled`,
+`updater_stalled`, `preflight_failed`, `none`).
+
+## Experiment artifacts
+
+Each experiment directory (`<root>/experiments/<UTC-timestamp>-<name>/`)
+contains:
+
+- `manifest.json` — host/macOS/arch, Wine engine/version, client build
+  metadata/hashes, Nagoya commit + dirty flag + binary hash, profile,
+  permissions, settings, phases, screenshots/stats, client logs list,
+  network summary + `network_audit`, diagnostics, modals, input/login/
+  peer/restart evidence, final result classification.
+- `result.json` — PASS/FAIL/BLOCKED/NOT TESTED per criterion + overall
+  + `failure_class`.
+- `logs/` — orchestrated events (`opener-events.jsonl`, `opener-launch.log`,
+  `nagoya.log`, `proxy-container.log`, `samples.jsonl`, `modals.jsonl`,
+  `login.json`, sanitized `client/` logs).
+- `network/trace.jsonl` (redacted), `network/summary.json`,
+  `network/audit.json`, sanitized `network/fixtures/*.json` (login request
+  body redacted; headers/tokens/credentials absent).
+- `screenshots/` (phase transitions, final main menu, input tests),
+  `gui-ocr.json`, `modals/` dialog captures.
+
+## Network audit (distinguishing official vs lab traffic)
+
+`network/audit.json` records, for each experiment:
+
+- launch arguments actually passed (`-devserver localhost`, profile,
+  Wine binary/version),
+- host DNS resolution for lab names (`127.0.0.1`/`::1`) and whether the
+  isolated prefix hosts file is configured,
+- proxy-routed Host headers (`osu.localhost`, `assets.localhost`,
+  `c.localhost`, `a.localhost`), rejected hosts, Bancho login request
+  metadata (username length/hash prefix, digest shape — never digest),
+- Bancho login replies (`USER_ID`) and server packets,
+- un-intercepted remote TCP endpoints observed via `lsof` on the actual
+  osu! process (e.g. official update/asset checks to Cloudflare-fronted
+  ppy.sh) and loopback endpoints to the lab proxy.
+
+Bancho login traffic is identified by `POST c.localhost /` through the
+lab TLS proxy with a login body and a `USER_ID` reply; official updater/
+asset traffic is not intercepted and is recorded separately.
+
+## Verification notes
+
+- Startup crashes occur intermittently under Wine (`System.AccessViolationException`
+  in the client's mixed-mode auth/module initializer, exit status 5).
+  The opener bounds retries (`--attempts`, default 4) and distinguishes
+  early crash exits from modal blocking, loading stalls and updater loops.
+- Stale empty `.require_update` files trigger force-repair mode which
+  drops `-devserver`; the opener clears them before each attempt (see its
+  README).
+- Audio verification remains a manual listening check; devices are
+  detected by doctor.
+- Generated artifacts stay outside tracked source directories
+  (`tools/client-lab/work/`).

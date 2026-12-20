@@ -26,6 +26,9 @@ jobs:
       - name: Test (no database)
         run: cargo test --workspace --all-features
 
+      - name: macOS laboratory unit tests
+        run: python3 -m unittest discover -s tools/client-lab/macos/tests
+
       - name: Build (release)
         run: cargo build --workspace --release
 
