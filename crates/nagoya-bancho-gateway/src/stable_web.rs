@@ -44,6 +44,12 @@ use nagoya_domain::{
 use serde::Deserialize;
 use tracing::{debug, warn};
 
+/// One legacy leaderboard row: score, username, 1-based global rank.
+type LegacyLeaderboardRow = (nagoya_domain::Score, String, u32);
+/// Rows plus the caller's ranked personal best, or an HTTP error response.
+type LegacyLeaderboardResult =
+    Result<(Vec<LegacyLeaderboardRow>, Option<LegacyLeaderboardRow>), Response>;
+
 use crate::handler::{client_ip, BanchoGatewayState};
 
 /// Maximum query parameter length accepted by the stable web handlers.
@@ -582,13 +588,7 @@ pub async fn osu_osz2_getscores(
     // filters are not part of the RankingService port; answer an honest
     // empty leaderboard instead of unfiltered rows.
     let scope_supported = matches!(leaderboard_type, 0 | 1);
-    let rows_and_pb: Result<
-        (
-            Vec<(nagoya_domain::Score, String, u32)>,
-            Option<(nagoya_domain::Score, String, u32)>,
-        ),
-        Response,
-    > = async {
+    let rows_and_pb: LegacyLeaderboardResult = async {
         if requesting_from_editor || !scope_supported || metadata.ruleset != ruleset {
             return Ok((Vec::new(), None));
         }

@@ -521,61 +521,58 @@ async fn postgres_category_ordering_and_best_rank() {
         .id;
     let repo = storage.as_ref() as &dyn ScoreRepository;
 
-    let seed = |user, key: &'static str, pp: Option<f64>, total: i64, category| {
-        let repo = repo;
-        async move {
-            let score = Score {
-                id: ScoreId(0),
+    let seed = |user, key: &'static str, pp: Option<f64>, total: i64, category| async move {
+        let score = Score {
+            id: ScoreId(0),
+            user_id: user,
+            beatmap_id: BeatmapId::new_trusted(75),
+            ruleset: Ruleset::Osu,
+            mods: ModConfiguration::stable_nomod(),
+            ranking_category: category,
+            client_kind: ClientKind::Stable {
+                version: "b20240101".to_owned(),
+            },
+            submission_key: key.to_owned(),
+            counts: HitCounts {
+                n300: 300,
+                ..HitCounts::default()
+            },
+            judgement_stats: None,
+            grade: Grade::X,
+            passed: true,
+            perfect: false,
+            client_total_score: total,
+            client_accuracy: Some(100.0),
+            client_max_combo: 300,
+            accuracy_percent: 100.0,
+            accuracy_source: AccuracySource::ServerComputed,
+            competitive: true,
+            unranked_reason: None,
+            performance: pp.map(|pp| PerformanceAttributes {
+                pp,
+                algorithm_version: "rosu-pp/4.0.1".to_owned(),
+                inputs_digest: "d".to_owned(),
+            }),
+            replay: None,
+            submitted_at: Timestamp::from_unix(1_700_000_000),
+        };
+        repo.record_submission(&ScoreRecord {
+            stats: StatsUpdate {
                 user_id: user,
-                beatmap_id: BeatmapId::new_trusted(75),
                 ruleset: Ruleset::Osu,
-                mods: ModConfiguration::stable_nomod(),
-                ranking_category: category,
-                client_kind: ClientKind::Stable {
-                    version: "b20240101".to_owned(),
-                },
-                submission_key: key.to_owned(),
-                counts: HitCounts {
-                    n300: 300,
-                    ..HitCounts::default()
-                },
-                judgement_stats: None,
-                grade: Grade::X,
-                passed: true,
-                perfect: false,
-                client_total_score: total,
-                client_accuracy: Some(100.0),
-                client_max_combo: 300,
-                accuracy_percent: 100.0,
-                accuracy_source: AccuracySource::ServerComputed,
-                competitive: true,
-                unranked_reason: None,
-                performance: pp.map(|pp| PerformanceAttributes {
-                    pp,
-                    algorithm_version: "rosu-pp/4.0.1".to_owned(),
-                    inputs_digest: "d".to_owned(),
-                }),
-                replay: None,
-                submitted_at: Timestamp::from_unix(1_700_000_000),
-            };
-            repo.record_submission(&ScoreRecord {
-                stats: StatsUpdate {
-                    user_id: user,
-                    ruleset: Ruleset::Osu,
-                    category,
-                    partition: RankingPartition::Stable,
-                    play_count_delta: 1,
-                    pass_count_delta: 1,
-                    ranked_score_delta: total,
-                    total_score_delta: total,
-                    weighted_pp: None,
-                    weighted_accuracy: None,
-                },
-                score,
-            })
-            .await
-            .unwrap();
-        }
+                category,
+                partition: RankingPartition::Stable,
+                play_count_delta: 1,
+                pass_count_delta: 1,
+                ranked_score_delta: total,
+                total_score_delta: total,
+                weighted_pp: None,
+                weighted_accuracy: None,
+            },
+            score,
+        })
+        .await
+        .unwrap();
     };
 
     // Vanilla: bob has higher pp despite lower total score.
