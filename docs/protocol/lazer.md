@@ -2,7 +2,7 @@
 
 Lazer does **not** use the legacy Bancho wire protocol. Its online stack is
 OAuth2 + REST API v2 + SignalR hubs. This document records the verified
-contracts and what Nagoya implements (current: v0.4.0; historical notes
+contracts and what Nagoya implements (current: v0.4.1; historical notes
 mention the introducing version).
 
 ## Evidence basis (primary sources)
@@ -110,7 +110,7 @@ Nagoya notes:
 ppy/osu-server-spectator @ `69129dd` `Startup.cs` maps four hubs with
 stateful reconnects enabled:
 
-| Hub path | Purpose | Status (v0.4.0) |
+| Hub path | Purpose | Status (v0.4.1) |
 |---|---|---|
 | `/spectator` | Spectator sessions, score processing, replay upload | Not implemented — honest 404 on negotiate |
 | `/multiplayer` | Lazer multiplayer rooms (playlist-based) | Not implemented — honest 404 on negotiate |
@@ -180,9 +180,21 @@ PostgreSQL → PB + leaderboard rendered in the client; see
 [verification/actual-client-report.md](../verification/actual-client-report.md)).
 Replay upload (spectator hub `IScoreProcessor` pipeline, ppy/osu-server-spectator
 `Hubs/ScoreUploader.cs`, `ScoreBuffer.cs`) is **not implemented**;
-`has_replay` is honestly false. Client-provided pp values are never
-trusted — pp is recomputed server-side (`nagoya-performance` with
-rosu-pp).
+v0.4.1 ships the transport-independent replay service + filesystem
+blob store + `GET /api/v2/scores/{id}/download` (ADR-0011), and
+`has_replay` is honestly false until an upload transport lands.
+Client-provided pp values are never trusted — pp is recomputed
+server-side (`nagoya-performance` with rosu-pp).
+
+**v0.4.1 additions** (`9eac507`, `0b9f1cd`): accuracy is recomputed
+server-side from the submitted `statistics` + `maximum_statistics`
+with pinned ruleset-specific judgement weights (see
+[score-submission.md](score-submission.md)); the actual client was
+confirmed submitting `maximum_statistics`, and its submission was
+stored `server_computed` + competitive. Pending score tokens are
+PostgreSQL-backed with explicit lifecycle states — a token created
+before a server restart submits successfully afterwards (verified
+live 2026-12-20), retries are idempotent, expired tokens answer 404.
 
 ## 6. Beatmap discovery (v0.4.0)
 
@@ -216,7 +228,7 @@ operator's own authorized content; the official API provider mirrors
 upstream metadata with operator credentials. Nagoya ships no beatmap
 content.
 
-## Chat, friends and blocks (v0.3.0, realtime corrected v0.3.1)
+## Chat, friends and blocks (v0.3.0, realtime corrected v0.3.1, mark-as-read v0.4.1)
 
 The verified lazer social contracts (chat channels, messages, updates,
 private conversations, friends, blocks) are specified in
@@ -237,3 +249,9 @@ client uses to resolve every sender), `chat.channel.join` and
 implements this socket at `/api/v2/notifications/ws` (v0.3.1,
 commit `b8ff8af`), translating the shared `nagoya-social` event
 stream; REST joins push `chat.channel.join` (commit `bd19fb7`).
+
+**v0.4.1**: `PUT /api/v2/chat/channels/{id}/mark-as-read/{message}`
+is implemented (`37df6bc`, migration 0010) — 204 + persisted
+per-channel read state (`channel_members.last_read_message_id`),
+path user must be the caller. Verified live via REST; the
+actual-client-triggered call was not observed this session.

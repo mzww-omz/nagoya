@@ -1,12 +1,12 @@
-# Actual-Client Verification Report — Nagoya v0.3.1 / v0.4.0
+# Actual-Client Verification Report — Nagoya v0.3.1 / v0.4.0 / v0.4.1
 
 Milestone: verify Nagoya against the **actual** osu!stable and osu!lazer
 clients (synthetic clients are not promoted to actual-client verification).
 
-Report dates: 2026-12-19 (v0.3.1, below) and **2026-12-20 (v0.4.0 —
-see the next section)**. Nagoya commits: `9871f88` … `6003af4` (v0.3.1),
-`b351675` … `ad43383` (v0.4.0; see "Server commit" per section and the
-compatibility-driven fix log).
+Report dates: 2026-12-19 (v0.3.1), **2026-12-20 (v0.4.0 and v0.4.1 —
+see the sections below)**. Nagoya commits: `9871f88` … `6003af4` (v0.3.1),
+`b351675` … `ad43383` (v0.4.0), `9eac507` … `32c81b5` (v0.4.1; see
+"Server commits" per section and the compatibility-driven fix log).
 
 ## Result states
 
@@ -35,6 +35,51 @@ and the lazer `DevelopmentEndpointConfiguration` are the clients' own
 documented development mechanisms); client binaries only from official
 sources (ppy.sh, WineHQ, Microsoft, Ubuntu archives); no hand-written
 cryptography.
+
+---
+
+## v0.4.1 verification (2026-12-20, UTC) — Gameplay Integrity & Reliability
+
+Server commits: `9eac507` (judgement-weight accuracy recomputation,
+migration 0008), `0b9f1cd` (persistent score tokens, migration 0009,
+ADR-0010), `37df6bc` (mark-as-read, migration 0010), `19dd85d`
+(ranking recalculation), `f209219` (replay service + download
+endpoint, ADR-0011), `32c81b5` (maintenance task). Same host
+environment as the v0.4.0 section (table above); lab PostgreSQL
+`nagoya_lab` on 127.0.0.1:55433; migrations 0008/0009/0010 applied
+cleanly. Test account `v041test` (user_id 8) created via the CLI for
+REST-level checks; the actual client ran as `lablazer` (user_id 4).
+
+### Acceptance tests
+
+| # | Operation | Result | Evidence |
+|---|---|---|---|
+| 1 | Cold startup + login | PASS (regression) | actual client (running since the v0.4.0 session) reconnected to the redeployed v0.4.1 server: notifications WS 200 + tunnel, chat channels/updates 200 |
+| 2 | Metadata hub connection | PASS (regression) | `OnlineMetadataClient connected!` count 5→6→7 across two server restarts; proxy log negotiate 200 + WS tunnel |
+| 3 | Two-client presence display | NOT TESTED | no second actual client driven this session (remaining work) |
+| 4 | Beatmap discovery + metadata | PASS (regression) | lab set 9001 / diff 90011 served and rendered as in v0.4.0 |
+| 5 | Gameplay completion | PASS | manual XTEST play via `tools/client-lab/scripts/play.py`: 40/40 GREAT, SS, 100.00%, PP 16, #1 — screenshot `work/logs/v041-results.png` |
+| 6 | Score token creation | PASS | actual client requested a token after gameplay; token row persisted in PostgreSQL (`score_tokens`, state transitions observed) |
+| 7 | Score submission | PASS | `PUT /api/v2/beatmaps/90011/solo/scores/5119752956627359603` → **200** (proxy log 02:48:50) |
+| 8 | Server-side accuracy validation | PASS | DB score id 2: `accuracy_source=server_computed`, competitive=true, `statistics_json`/`maximum_statistics_json` = `{great:40,…}` — **confirms the actual client submits `maximum_statistics`** exactly as ppy/osu @ `88a1332` predicts; conservation + grade checks passed on real data |
+| 9 | PostgreSQL persistence | PASS | scores 1–3 present; token row `state=consumed score_id=2`; all v0.4.1 scores `server_computed` + competitive |
+| 10 | Personal best retrieval | PASS (regression) | results screen shows PB #1 (screenshot `work/logs/v041-results.png`) |
+| 11 | Leaderboard updates | PASS (regression) | global leaderboard rendered in the client after submission |
+| 12 | Replay upload + retrieval | NOT TESTED (upload) / PASS (honest download) | spectator-hub upload transport not implemented; `GET /api/v2/scores/{id}/download` without a replay → honest **404**, `has_replay=false` in the submission response (verified live); the 200 path is integration-tested with MD5 re-verification |
+| 13 | Server restart during a pending submission | PASS | token created → server killed + restarted → submit with the **pre-restart token** → **200**, score id 3, ranked=true, accuracy=1.0 (persistent tokens verified live) |
+| 14 | Safe retry after restart | PASS | idempotent retry with the same token → 200, **same score id 3** (no duplicate); expired token (expiry forced via SQL) → **404** |
+| 15 | Bidirectional realtime chat | PASS (regression) | REST-posted messages appeared live in the client's #osu overlay — screenshots `work/logs/v041-chat.png`, `v041-chat2.png`; history survived both restarts |
+| 16 | Mark-as-read behavior | PASS (REST) / NOT TESTED (client-triggered) | `PUT …/mark-as-read/{id}` → **204** (was 404 in v0.4.0); DB: `channel_members.last_read_message_id=7` for user 8. The actual-client-triggered call was not observed this session (the client considered the channel read) |
+| 17 | Reconnection without duplicate state | PASS | client survived two server restarts: chat ack 200, metadata hub reconnect, no duplicate channels/messages/scores |
+
+### Notes
+
+- Quality gates at each v0.4.1 commit: `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
+  `cargo test --workspace --all-features` (374 passed), live PostgreSQL
+  tests (75 passed, `NAGOYA_TEST_DATABASE_URL` against the lab instance).
+- Secrets redacted: lab passwords and tokens appear only in the
+  git-ignored `tools/client-lab/work/` directory, never in this report.
 
 ---
 

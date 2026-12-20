@@ -1,12 +1,15 @@
 # Manual client verification procedures
 
-**Status: NOT EXECUTED in the development environment.** No real osu!
-client (stable or lazer binary) was run against Nagoya v0.2.0. All
-verification used synthetic Rust clients speaking the documented
-protocols (evidence level 5, ADR-0006). The procedures below are
-reproducible instructions for an authorized environment; results must
-be recorded in `docs/compatibility.md` before any claim of actual-client
-compatibility (evidence level 6) is made.
+**Status (2026-12-20):** the lazer procedures below **have been
+executed** against v0.4.0 and v0.4.1 with the actual client — results
+are recorded in `docs/verification/actual-client-report.md` and
+`docs/compatibility.md`. The **stable** procedures remain NOT EXECUTED
+(GUI login environmentally blocked in the Linux/Wine lab; see the
+stable section and the blockers summary in the verification report).
+The procedures below are reproducible instructions for an authorized
+environment; results must be recorded in `docs/compatibility.md`
+before any claim of actual-client compatibility (evidence level 6,
+ADR-0006) is made.
 
 Record for every run: client version, server commit SHA, procedure
 steps, expected result, observed result.
@@ -45,13 +48,18 @@ Primary reference: ppy/osu wiki "Testing web-server-full-stack-with-osu!"
      score with server-computed `pp`.
    - Session persistence across restart (refresh token grant).
    - Logout and reconnect.
-   - Expected Nagoya-specific behavior: scores with slider-tick
-     statistics return `ranked: false` (unverified accuracy policy,
-     ADR-0007); classic-statistics scores return `ranked: true` with
-     server-computed pp.
-6. Known gaps to expect (do not report as regressions): no SignalR hubs
-   (multiplayer/spectator/metadata/referee), no replay upload, no
-   client version checks, geolocation absent.
+   - Expected Nagoya-specific behavior (v0.4.1): accuracy is
+     recomputed server-side from `statistics` + `maximum_statistics`
+     with pinned judgement weights; plays lacking complete maximum
+     statistics return `ranked: false` (ADR-0007 policy preserved).
+   - Pending score tokens survive a server restart: create a token,
+     restart the server, submit with the pre-restart token — the
+     submission must succeed and a retry must return the same score.
+6. Known gaps to expect (do not report as regressions): spectator/
+   multiplayer/referee SignalR hubs answer 404 (metadata hub is
+   implemented), no replay **upload** transport (download endpoint
+   exists; `has_replay` honestly false), no client version checks,
+   geolocation absent.
 
 ## osu!stable (authorized test environment only)
 
@@ -94,3 +102,54 @@ authorized test environment (synthetic-client coverage exists in
 4. Record client versions, server commit, procedure, expected and
    observed results in this document before claiming any
    actual-client compatibility.
+
+## osu!stable on macOS (Apple Silicon) — preparation checklist (v0.4.2)
+
+Stable compatibility verification is deferred to v0.4.2. The Linux lab
+remains blocked environmentally (Wine startup crashes; no XTEST mouse
+input under Wine — see the verification report's blockers summary); do
+not repeat that troubleshooting. `tools/osu-stable-opener/` (the Wine
+launcher) is preserved unchanged. The checklist below prepares a
+reproducible macOS verification environment; **no step has been
+executed and no support is claimed**:
+
+**Target host**: Mac with Apple Silicon (M-series), macOS 14+
+(Sonoma or newer), 16 GB RAM, ~20 GB free disk.
+
+1. **Client acquisition**: obtain the official osu!stable macOS build
+   from ppy's own distribution channels only. Note: current public
+   stable builds are Windows/x86; running them on macOS requires a
+   Windows VM (e.g. UTM/VirtualBuddy with an Arm Windows image) or
+   CrossOver/Wine with x86 translation (Rosetta 2 for the Wine
+   process). Record exactly which route is used — each has different
+   input and networking behavior.
+2. **x86 translation requirements** (unverified, to be validated):
+   - Rosetta 2 must be installed (`softwareupdate --install-rosetta`)
+     for any x86_64 process (Wine, Windows VM guest tools).
+   - Wine-on-macOS needs a 32-bit/64-bit prefix capable of running the
+     stable installer; .NET/Desktop runtime dependencies of the
+     installer must be satisfied inside the prefix.
+   - Input automation: the Linux lab's XTEST stack has no macOS
+     equivalent; plan for either manual play (a human clicks the
+     circles) or an accessibility-API-based automation harness —
+     do not assume the XTEST scripts port.
+3. **Network setup**: point the client at the Nagoya instance using
+   the client's own supported development mechanisms only (no global
+   DNS/hosts changes without recording them); TLS termination in
+   front of Nagoya with a certificate the client trusts; the stable
+   credential is a reusable MD5 digest — use a dedicated test account
+   (docs/security.md).
+4. **Verification sequence** (record each result PASS/FAIL/BLOCKED/
+   NOT TESTED in the verification report): cold startup → login
+   (Bancho HTTP) → presence → channel auto-join + member counts →
+   chat send/receive → friends list → logout/reconnect → session
+   persistence across a server restart → cross-client presence with a
+   lazer client on the same instance.
+5. **Score submission**: blocked until the Rijndael-256 endpoint
+   exists (docs/protocol/score-submission.md) — do not attempt
+   workarounds that disable encryption checks.
+6. **Evidence**: timestamped proxy logs, screenshots, exact
+   client/server versions, and the translation route used; redact
+   secrets. Preserve the existing stable protocol integration tests
+   (`crates/nagoya-bancho-gateway/tests/`) unchanged as the
+   synthetic-client regression baseline.

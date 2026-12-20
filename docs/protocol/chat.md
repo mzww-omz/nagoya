@@ -62,6 +62,7 @@ pinned client's request classes). Implemented endpoints:
 | `GET /api/v2/chat/channels/{id}/messages?limit&since&until` | `GetMessagesRequest` | Limit clamped 1..=50 (osu-web); since/until pagination; block/mute sender filter |
 | `POST /api/v2/chat/channels/{id}/messages` | `PostMessageRequest` | Params `message`, `is_action`, `uuid` (query, form or JSON body); client-UUID idempotency; 429 on rate limit |
 | `POST /api/v2/chat/new` | `CreateNewPrivateMessageRequest` | Params `target_id`, `message`, `is_action`, `uuid`; response `{channel, message, new_channel_id}` (`CreateNewPrivateMessageResponse`); 422 unknown target (osu-web) |
+| `PUT /api/v2/chat/channels/{id}/mark-as-read/{message}` | `MarkChannelAsReadRequest` | v0.4.1 (`37df6bc`, migration 0010): 204 on success; persists `channel_members.last_read_message_id`; path user must be the caller (ownership enforced; unauthorized updates rejected) |
 | `GET /api/v2/chat/updates?since` | `GetUpdatesRequest` | `{presence, messages}` (`GetUpdatesResponse`); **returns immediately — no long-poll hold** (documented deviation); messages = history after `since` merged with the session's realtime outbox events, deduplicated by message ID |
 | `GET /api/v2/friends` | `GetFriendsRequest` | `List<APIRelation>`: `{target_id, relation_type, mutual}` |
 | `POST /api/v2/friends?target={id}` | `AddFriendRequest` | `target` is a **query parameter** (client evidence); response `{user_relation: APIRelation}` (`AddFriendResponse`); 404 unknown target, 422 self |
@@ -69,7 +70,9 @@ pinned client's request classes). Implemented endpoints:
 | `GET /api/v2/blocks`, `POST /api/v2/blocks?target={id}`, `DELETE /api/v2/blocks/{id}` | `GetBlocksRequest`, `BlockUserRequest`, `UnblockUserRequest` | Same shapes as friends with `relation_type: "block"` |
 
 Deviations from osu-web (documented in docs/compatibility.md):
-updates returns immediately; response JSON is a honored field subset;
+updates returns immediately; mark-as-read read state is per-channel
+persistent but not yet synced across the client's sessions as an
+unread-count push; response JSON is a honored field subset;
 `relation_type` is emitted lowercase (the client's
 `StringEnumConverter` reads case-insensitively); kick events reach
 lazer clients via presence reconciliation rather than a dedicated

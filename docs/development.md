@@ -49,13 +49,20 @@ Configuration (environment variables):
 | `NAGOYA_CHAT_PM_FRIENDS_ONLY` | `true` | require a friend relationship for direct messages (privacy default) |
 | `NAGOYA_CHAT_MESSAGE_MAX_LEN` | `2000` | maximum chat message length in characters |
 | `NAGOYA_CHAT_HISTORY_LIMIT` | `1000` | newest messages retained per channel |
+| `NAGOYA_SCORE_TOKEN_TTL_SECS` | `3600` | pending lazer score-token lifetime (v0.4.1); expiry enforced at read time |
+| `NAGOYA_REPLAY_DIR` | unset | local filesystem replay blob directory (v0.4.1); unset = replay download disabled (404) and `has_replay` stays false |
+| `NAGOYA_MAINTENANCE_INTERVAL_SECS` | `300` | periodic purge of expired sessions + score-token expiry transitions (v0.4.1); correctness never depends on it |
+| `NAGOYA_NOTIFICATIONS_WS_URL` | unset | public WebSocket URL advertised to lazer clients as `notification_endpoint` (realtime chat socket) |
 
 The server mounts both gateways on one port:
 
 - Bancho (stable): `POST /`
 - Lazer: `POST /oauth/token`, `GET /api/v2/me[/{ruleset}]`,
   `POST /api/v2/beatmaps/{id}/solo/scores`,
-  `PUT /api/v2/beatmaps/{id}/solo/scores/{token}` (v0.2.0)
+  `PUT /api/v2/beatmaps/{id}/solo/scores/{token}` (v0.2.0; v0.4.1:
+  server-side accuracy recomputation + persistent tokens),
+  `GET /api/v2/scores/{id}/download` (replay download, v0.4.1),
+  `PUT /api/v2/chat/channels/{id}/mark-as-read/{message}` (v0.4.1)
 
 Graceful shutdown on Ctrl+C / SIGTERM.
 
@@ -148,8 +155,29 @@ curl -X PUT http://127.0.0.1:8080/api/v2/beatmaps/75/solo/scores/$TOKEN \
 
 The response contains the stored score with server-computed `pp` and
 `ranked`. Repeated PUTs with the same token return the same score
-(idempotent). See `docs/protocol/score-submission.md` for the contract
-and the stable-endpoint blocker.
+(idempotent). Since v0.4.1 the server recomputes accuracy from the
+submitted `statistics` + `maximum_statistics` with pinned
+ruleset-specific judgement weights (plays without complete maximum
+statistics fall back to client-reported accuracy and are
+non-competitive), and tokens persist in PostgreSQL across restarts.
+See `docs/protocol/score-submission.md` for the contract and the
+stable-endpoint blocker.
+
+## Ranking recalculation (v0.4.1)
+
+```sh
+export NAGOYA_DATABASE_URL=postgres://…   # needs persistent storage
+
+# Reproducible full-ranking recalculation (deterministic, idempotent):
+nagoya recalculate-rankings
+
+# Optionally filtered:
+nagoya recalculate-rankings --ruleset osu --category vanilla --partition lazer
+```
+
+Rebuilds every player's ranking row from the stored scores; safe to
+re-run. Local operator command (direct storage access, same trust
+boundary as the moderation CLI below).
 
 ## Administrative CLI (v0.3.0)
 

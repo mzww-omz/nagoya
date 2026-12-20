@@ -36,6 +36,9 @@ All configuration is via environment variables or CLI flags
 | `NAGOYA_BEATMAP_FILE_BASE_URL` | unset | Base URL for `.osu` file downloads from a permitted source; unset = pp calculation unavailable |
 | `NAGOYA_LOG` | `info` | Tracing filter |
 | `NAGOYA_CREDENTIAL` | unset | Scripted account provisioning credential (avoid argv; prefer the interactive hidden prompt) |
+| `NAGOYA_SCORE_TOKEN_TTL_SECS` | `3600` | Pending lazer score-token lifetime; expiry enforced at read time |
+| `NAGOYA_REPLAY_DIR` | unset | Local filesystem replay blob directory; unset = replay download disabled (honest 404) |
+| `NAGOYA_MAINTENANCE_INTERVAL_SECS` | `300` | Interval of the background task purging expired sessions and transitioning expired score tokens |
 
 ## Database setup
 
@@ -101,7 +104,29 @@ treat these hashes as reusable authentication secrets, ADR-0005).
   compatibility levels you have not demonstrated; the current
   verified matrix is `docs/compatibility.md`.
 
-## Known limitations (v0.4.0)
+## Operations (v0.4.1)
+
+- **Maintenance task**: a single bounded background task (interval
+  `NAGOYA_MAINTENANCE_INTERVAL_SECS`, default 300 s) purges expired
+  sessions and transitions expired score tokens. Correctness never
+  depends on it — expiry is enforced at read time; the task only
+  bounds storage growth.
+- **Replay storage**: set `NAGOYA_REPLAY_DIR` to a dedicated directory
+  on a filesystem with room to grow; replays are written atomically
+  (temp file + fsync + rename) with MD5 integrity and a 32 MiB
+  per-blob bound. Total storage quota is an operator responsibility
+  (monitor the directory; no automatic eviction exists yet). Without
+  an upload transport (spectator hub, not implemented in v0.4.1) the
+  directory stays empty and downloads answer an honest 404.
+- **Ranking recalculation**: after restoring a backup or suspecting
+  ranking drift, run `nagoya recalculate-rankings` (optionally with
+  `--ruleset/--category/--partition`); it is deterministic and safe to
+  re-run.
+- **Graceful shutdown**: SIGTERM/Ctrl+C stops acceptance, drains and
+  aborts the maintenance task; pending score tokens survive restarts
+  in PostgreSQL, so client retries after a restart succeed.
+
+## Known limitations (v0.4.1)
 
 Summarized here; the authoritative matrix with evidence levels is
 `docs/compatibility.md`:
@@ -111,11 +136,14 @@ Summarized here; the authoritative matrix with evidence levels is
 - lazer user presence works over the SignalR metadata hub
   (implemented in v0.4.0; actual-client verified connection);
   spectator/multiplayer hubs are not implemented (honest 404).
-- Replay upload/storage is not implemented (`has_replay` is always
-  false); pending score tokens are in-memory (single instance).
+- Replay **upload** transport is not implemented (spectator hub);
+  v0.4.1 ships the replay storage service + download endpoint, and
+  `has_replay` stays honestly false for client plays. Pending score
+  tokens are PostgreSQL-backed (restart-safe; verified live).
 - Stable GUI login could not be driven in the headless lab
   environment (no mouse input under Wine); stable login, presence and
   cross-client messaging remain NOT TESTED with the actual client.
   The lazer gameplay chain IS actual-client verified (v0.4.0).
-- `PUT /api/v2/chat/channels/{id}/mark-as-read/{msg}` is not
-  implemented (404; the client treats it as fire-and-forget).
+- `PUT /api/v2/chat/channels/{id}/mark-as-read/{msg}` is implemented
+  (v0.4.1); the actual-client-triggered call has not been observed
+  yet (endpoint verified via REST + integration tests).

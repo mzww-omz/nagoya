@@ -9,14 +9,14 @@ Nagoya normalizes both contracts into `nagoya_scoring::ScoreSubmission`
 at the gateway boundary; all validation lives in `nagoya-scoring` and is
 shared (project requirements §5, §8).
 
-## osu!lazer (implemented, integration-tested with a synthetic client)
+## osu!lazer (implemented; actual-client verified v0.4.0/v0.4.1)
 
 Flow (ppy/osu `osu.Game/Screens/Play/SoloPlayer.cs`,
 `SubmittingPlayer.cs`):
 
 ```text
 POST /api/v2/beatmaps/{beatmapId}/solo/scores      → { id: scoreToken }
-SignalR /spectator BeginPlaySessionV2/SendFrameDataV2 (replay frames; NOT implemented in Nagoya v0.2.0)
+SignalR /spectator BeginPlaySessionV2/SendFrameDataV2 (replay frames; NOT implemented)
 PUT  /api/v2/beatmaps/{beatmapId}/solo/scores/{token}  (raw JSON)
 SignalR EndPlaySessionV2 → spectator ScoreUploader correlates the replay (NOT implemented)
 ```
@@ -43,19 +43,45 @@ SignalR EndPlaySessionV2 → spectator ScoreUploader correlates the replay (NOT 
   accuracy in [0,1], total_score in 1..2147483647, max_combo/passed
   present, non-empty normalized statistics (snake_case keys, integer
   values, zero omitted, ≤ 32 entries), mod exclusivity.
-- Nagoya additions: server-side accuracy recomputation from the mapped
-  judgement counts with a 0.01pp cross-check tolerance; scores whose
-  statistics include slider ticks (lazer slider-accuracy scoring) are
-  recorded with client-reported accuracy and are **not competitive**;
-  beatmap identity verified against official metadata (ID + MD5);
-  server-computed pp via pinned rosu-pp 4.0.1.
+- Nagoya additions (v0.4.1, `9eac507`, migration 0008): **server-side
+  accuracy recomputation** from the submitted `statistics` +
+  `maximum_statistics` using pinned ruleset-specific judgement weights
+  (ppy/osu @ `88a1332` `ScoreProcessor.GetBaseScoreForResult`: osu!
+  small_tick_hit=10, large_tick_hit=30, slider_tail_hit=150, meh=50,
+  ok=100, good=200, great/perfect=300; taiko ok=150; catch
+  great/large/small_tick_hit=300, large_bonus=200; mania perfect=305).
+  Hard checks: achieved ≤ maximum per judgement, accuracy cross-check
+  (0.01 tolerance), combo bound derived from maximum statistics,
+  grade-vs-accuracy bounds (ppy/osu `RankFromScore` semantics).
+  Soft check: judgement conservation on passed plays → non-competitive
+  `inconsistent_statistics` outcome. Plays lacking complete
+  `maximum_statistics` fall back to client-reported accuracy and are
+  **not competitive** (ADR-0007 policy preserved; validation is never
+  weakened to make submissions succeed). Beatmap identity verified
+  against official metadata (ID + MD5); server-computed pp via pinned
+  rosu-pp 4.0.1. **Actual-client evidence 2026-12-20**: the real client
+  submits `maximum_statistics` exactly as the pinned source predicts;
+  its submission was stored `server_computed` + competitive.
 - Replay upload travels over SignalR `/spectator`
   (`BeginPlaySessionV2`/`SendFrameDataV2`/`EndPlaySessionV2`,
-  osu-server-spectator `SpectatorHub.cs`, `ScoreUploader.cs`) — **not
-  implemented** in Nagoya v0.2.0; `has_replay` is therefore always
-  false.
-- Pending score tokens are held in a bounded, expiring in-memory store
-  (single-instance limitation, documented in docs/security.md).
+  osu-server-spectator @ `69129dd` `SpectatorHub.cs`, `ScoreUploader.cs`,
+  `ScoreBuffer.cs`; MessagePack positional `[Key(n)]` decoding and
+  .osr/LZMA replay encoding required) — **not implemented**; the
+  transport-independent replay service, blob store and
+  `GET /api/v2/scores/{id}/download` landed in v0.4.1 (`f209219`,
+  ADR-0011), and `has_replay` is re-verified against actual blob
+  existence at serve time (honestly false for client plays until an
+  upload transport lands).
+- Pending score tokens are persisted via the `ScoreTokenRepository`
+  port (v0.4.1, `0b9f1cd`, migration 0009, ADR-0010): PostgreSQL
+  adapter in production, in-memory adapter for deterministic
+  development/tests; explicit pending/consumed/expired states, atomic
+  compare-and-swap consumption, idempotent retries (the token remains
+  the `submission_key`), expiry enforced at read time
+  (`NAGOYA_SCORE_TOKEN_TTL_SECS`, default 3600 s). Restart recovery
+  verified live 2026-12-20: a token created before a server restart
+  submitted successfully afterwards; a retry returned the same score;
+  an expired token answered 404.
 
 ## osu!stable (investigated — endpoint blocked, see below)
 
