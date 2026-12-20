@@ -936,16 +936,6 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         }
     }
 
-    let bancho_state = Arc::new(
-        BanchoGatewayState::new(
-            accounts.clone(),
-            sessions.clone(),
-            presence.clone(),
-            bancho_config,
-        )
-        .with_social(social.clone()),
-    );
-
     // Score lifecycle services shared by the gateways.
     let beatmap_provider = build_beatmap_provider(&storage)?;
     let file_provider = build_file_provider();
@@ -955,11 +945,13 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         file_provider,
         PerformanceCalculator::new(),
     ));
-    // Ranking service for the lazer leaderboard endpoint (v0.4.0).
+    // Ranking service shared by the stable and lazer leaderboard
+    // endpoints (v0.4.0 lazer; v0.4.2 stable).
     let ranking_service = Arc::new(nagoya_core::RankingService::new(storage.score_repository()));
-    // Beatmapset provider for the discovery endpoints (v0.4.0): only
-    // the local content provider serves sets; other modes leave
-    // discovery disabled (the endpoints answer 404).
+    // Beatmapset provider for the discovery endpoints (v0.4.0) and the
+    // stable filename-info contract (v0.4.2): only the local content
+    // provider serves sets; other modes leave discovery disabled (the
+    // endpoints answer 404 / honest empty filenames).
     let beatmap_sets: Option<Arc<dyn nagoya_beatmaps::BeatmapSetProvider>> =
         if std::env::var("NAGOYA_BEATMAP_PROVIDER").as_deref() == Ok("local") {
             match build_local_provider() {
@@ -972,6 +964,32 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         } else {
             None
         };
+
+    // The Bancho gateway gets the same shared services as Lazer plus the
+    // beatmap/ranking services needed by the actual-client stable web
+    // endpoints (osu-getbeatmapinfo, osu-osz2-getscores).
+    let mut bancho_state = BanchoGatewayState::new(
+        accounts.clone(),
+        sessions.clone(),
+        presence.clone(),
+        bancho_config,
+    )
+    .with_social(social.clone())
+    .with_beatmaps(beatmap_provider.clone())
+    .with_ranking(ranking_service.clone());
+    if let Some(sets) = &beatmap_sets {
+        bancho_state = bancho_state.with_beatmap_sets(sets.clone());
+    }
+    match std::env::var("NAGOYA_AVATARS_DIR") {
+        Ok(dir) => {
+            info!(%dir, "serving operator-provided avatars from local directory");
+            bancho_state = bancho_state.with_avatars_dir(std::path::PathBuf::from(dir));
+        }
+        Err(_) => {
+            info!("NAGOYA_AVATARS_DIR unset: avatar requests answer honest 404");
+        }
+    }
+    let bancho_state = Arc::new(bancho_state);
 
     // SignalR hubs (v0.4.0): the metadata hub presence contracts.
     // The shutdown watch is flipped when the server stops so live

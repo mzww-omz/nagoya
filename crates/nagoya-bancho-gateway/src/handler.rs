@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,10 @@ use nagoya_bancho_protocol::packets::{
     ServerPacket,
 };
 use nagoya_bancho_protocol::{decode_frames, DecodeLimits, EncodeLimits};
-use nagoya_core::{AccountService, AuthError, PresenceEvent, PresenceService, SessionService};
+use nagoya_beatmaps::{BeatmapProvider, BeatmapSetProvider};
+use nagoya_core::{
+    AccountService, AuthError, PresenceEvent, PresenceService, RankingService, SessionService,
+};
 use nagoya_domain::{Channel, ClientKind, User, UserId};
 use nagoya_social::{SocialError, SocialEvent, SocialService};
 use tracing::{debug, info, warn};
@@ -105,6 +109,17 @@ pub struct BanchoGatewayState {
     /// ignored. Gateways never duplicate social business logic — all
     /// rules live in `nagoya-social`.
     pub social: Option<Arc<SocialService>>,
+    /// Beatmap metadata provider for the stable web leaderboard endpoint
+    /// (`osu-osz2-getscores.php`); `None` makes it answer 404.
+    pub beatmaps: Option<Arc<dyn BeatmapProvider>>,
+    /// Beatmapset provider for the stable filename/grades contract
+    /// (`osu-getbeatmapinfo.php`); `None` returns honest empty info.
+    pub beatmap_sets: Option<Arc<dyn BeatmapSetProvider>>,
+    /// Ranking service for stable leaderboards; `None` answers 404.
+    pub ranking: Option<Arc<RankingService>>,
+    /// Optional operator-provided avatar directory served on the avatar
+    /// host (`a.localhost/{id}`). `None` answers honest 404.
+    pub avatars_dir: Option<PathBuf>,
     pub config: BanchoGatewayConfig,
     activity: Mutex<ActivityTracker>,
 }
@@ -122,6 +137,10 @@ impl BanchoGatewayState {
             sessions,
             presence,
             social: None,
+            beatmaps: None,
+            beatmap_sets: None,
+            ranking: None,
+            avatars_dir: None,
             config,
             activity: Mutex::new(ActivityTracker::default()),
         }
@@ -131,6 +150,31 @@ impl BanchoGatewayState {
     /// chat messaging for stable clients).
     pub fn with_social(mut self, social: Arc<SocialService>) -> Self {
         self.social = Some(social);
+        self
+    }
+
+    /// Attach the shared beatmap metadata provider (enables the stable
+    /// leaderboard endpoint).
+    pub fn with_beatmaps(mut self, beatmaps: Arc<dyn BeatmapProvider>) -> Self {
+        self.beatmaps = Some(beatmaps);
+        self
+    }
+
+    /// Attach the beatmapset provider (enables stable filename metadata).
+    pub fn with_beatmap_sets(mut self, sets: Arc<dyn BeatmapSetProvider>) -> Self {
+        self.beatmap_sets = Some(sets);
+        self
+    }
+
+    /// Attach the shared ranking service (enables stable leaderboards).
+    pub fn with_ranking(mut self, ranking: Arc<RankingService>) -> Self {
+        self.ranking = Some(ranking);
+        self
+    }
+
+    /// Configure the operator-provided read-only avatar directory.
+    pub fn with_avatars_dir(mut self, dir: PathBuf) -> Self {
+        self.avatars_dir = Some(dir);
         self
     }
 
@@ -218,7 +262,7 @@ pub async fn handle_bancho_request(
     }
 }
 
-fn client_ip(headers: &HeaderMap, connect_info: Option<SocketAddr>) -> String {
+pub(crate) fn client_ip(headers: &HeaderMap, connect_info: Option<SocketAddr>) -> String {
     // Direct peer address is authoritative when available; behind a
     // reverse proxy, operators should terminate TLS there and set
     // X-Forwarded-For (documented in docs/development.md).

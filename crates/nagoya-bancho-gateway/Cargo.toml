@@ -11,14 +11,17 @@ nagoya-domain = { path = "../nagoya-domain" }
 nagoya-core = { path = "../nagoya-core" }
 nagoya-auth = { path = "../nagoya-auth" }
 nagoya-bancho-protocol = { path = "../nagoya-bancho-protocol" }
+nagoya-beatmaps = { path = "../nagoya-beatmaps" }
 nagoya-social = { path = "../nagoya-social" }
+nagoya-ranking = { path = "../nagoya-ranking" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "original-uri", "macros"] }
 bytes = "1"
 tokio = { version = "1", features = ["sync", "net", "rt"] }
 tracing = "0.1"
 thiserror.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
 nagoya-storage = { path = "../nagoya-storage" }
-serde_json = "1"

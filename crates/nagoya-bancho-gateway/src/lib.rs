@@ -20,6 +20,7 @@
 
 mod handler;
 mod login;
+mod stable_web;
 mod translate;
 mod web;
 
@@ -28,16 +29,33 @@ pub use login::{LoginBody, LoginBodyError, OsuClientVersion, OsuStream};
 
 use std::sync::Arc;
 
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 use axum::Router;
 
 /// Build the gateway router (`POST /` plus the osu!stable web endpoints
-/// the actual client requests on startup; see `web` module docs).
+/// the actual client requests on startup; see `web` and `stable_web`
+/// module docs).
 pub fn router(state: Arc<BanchoGatewayState>) -> Router {
     Router::new()
         .route("/", post(handler::handle_bancho_request))
         .route("/menu-content.json", get(web::menu_content))
         .route("/web/osu-getseasonal.php", get(web::seasonal_backgrounds))
         .route("/web/osu-title-image.php", get(web::title_image))
+        .route("/web/bancho_connect.php", get(stable_web::bancho_connect))
+        .route("/web/osu-getfriends.php", get(stable_web::osu_getfriends))
+        .route(
+            "/web/osu-getbeatmapinfo.php",
+            post(stable_web::osu_getbeatmapinfo),
+        )
+        .route(
+            "/web/osu-osz2-getscores.php",
+            get(stable_web::osu_osz2_getscores),
+        )
+        // osu!stable avatar host (`a.localhost/{user_id}`). The path is
+        // served only when the Host header is the lab/operator avatar
+        // host; otherwise every unknown single-segment path stays 404.
+        .route("/{avatar_path}", get(web::avatar))
+        .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(state)
 }
