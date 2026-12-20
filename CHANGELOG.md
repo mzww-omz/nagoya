@@ -4,6 +4,69 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [0.4.1] — 2026-12-20 — "Gameplay Integrity & Reliability"
+
+### Added
+
+- **Lazer judgement-weight accuracy recomputation** (`9eac507`,
+  migration `0008_score_judgement_statistics`): the server recomputes
+  accuracy from the submitted `statistics` + `maximum_statistics`
+  using pinned ruleset-specific judgement weights (ppy/osu @ `88a1332`
+  `ScoreProcessor` semantics), with conservation, accuracy, combo and
+  grade cross-checks and explicit competitive / non-competitive /
+  rejected outcomes (ADR-0007 policy preserved). The v0.4.0
+  slider-tick limitation is resolved; plays lacking complete maximum
+  statistics fall back to client-reported accuracy and are marked
+  non-competitive.
+- **Persistent score token lifecycle** (`0b9f1cd`, migration
+  `0009_score_tokens`, ADR-0010): `ScoreTokenRepository` port with
+  in-memory and PostgreSQL adapters; explicit
+  pending/consumed/expired states; atomic compare-and-swap
+  consumption; idempotent retries; expiry enforced at read time.
+  Restart-during-pending-submission recovery **verified live** with
+  the actual client's token flow.
+- **Replay infrastructure** (`f209219`, ADR-0011): transport-independent
+  `ReplayService` + `ReplayBlobStore` port, atomic filesystem and
+  in-memory backends, MD5 integrity, strict storage keys, 32 MiB
+  per-blob bound, score ownership association, and
+  `GET /api/v2/scores/{id}/download`. `has_replay` is re-verified
+  against actual blob existence at serve time. The lazer spectator-hub
+  upload transport is investigated and documented but **not
+  implemented**; `has_replay` remains honestly false for client plays.
+- **Ranking recalculation** (`19dd85d`): deterministic personal-best
+  selection, double-apply protection, and a reproducible full-ranking
+  recalculation via the `nagoya recalculate-rankings` operator CLI
+  (`--ruleset/--category/--partition` filters).
+- **Chat mark-as-read** (`37df6bc`, migration
+  `0010_channel_read_state`): `PUT /api/v2/chat/channels/{id}/mark-as-read/{message}`
+  persists per-channel read state; 204 on success; ownership
+  enforced. Verified live via REST (204 + persisted
+  `last_read_message_id`).
+- **Periodic maintenance task** (`32c81b5`):
+  `NAGOYA_MAINTENANCE_INTERVAL_SECS` (default 300 s) purges expired
+  sessions and transitions expired score tokens; correctness never
+  depends on it (expiry is enforced at read time).
+
+### Verification (actual Lazer client + live REST, 2026-12-20)
+
+Actual client: gameplay → token → submission → **200** with
+`accuracy_source=server_computed`, competitive; the client confirmed
+submitting `maximum_statistics` exactly as the pinned source
+predicts; client survived two server restarts (metadata hub + chat
+reconnect, no duplicate state); realtime chat push re-verified.
+Live REST: restart during a pending submission → pre-restart token
+submits → 200; idempotent retry → same score id; expired token →
+404; mark-as-read → 204 + persisted; replay download without replay
+→ honest 404. Evidence:
+`docs/verification/actual-client-report.md` (v0.4.1 section).
+
+### Known remaining gaps
+
+Two-client presence display, client-triggered mark-as-read (endpoint
+verified via REST + integration tests), and the spectator-hub replay
+upload transport are not yet verified/implemented. osu!stable remains
+deferred to v0.4.2 (environmental blockers unchanged).
+
 ## [0.4.0] — 2026-12-20 — "Playable Lazer"
 
 **Primary acceptance criterion met**: log in → select a beatmap →

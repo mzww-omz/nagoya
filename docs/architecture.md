@@ -16,9 +16,14 @@ nagoya-server          executable: wiring, CLI, lifecycle (owns all deps)
  │    ├── nagoya-domain      transport-independent domain model (std only)
  │    ├── nagoya-auth        Argon2id, session tokens, rate limiting
  │    ├── nagoya-beatmaps    beatmap metadata/file providers, cache, retry
- │    ├── nagoya-scoring     submission domain + validation (pure logic)
+ │    ├── nagoya-scoring     submission domain + validation, incl. lazer
+ │    │                      judgement-weight accuracy recomputation (v0.4.1)
+ │    ├── replays module     ReplayService + ReplayBlobStore port (v0.4.1,
+ │    │                      ADR-0011) — transport-independent replay storage
  │    ├── nagoya-performance pp/difficulty calculation (pinned rosu-pp)
  │    ├── nagoya-ranking     ordering, pagination, aggregation (pure logic)
+ │    ├── score token port   ScoreTokenRepository (v0.4.1, ADR-0010) —
+ │    │                      persistent pending-submission lifecycle
  │    └── nagoya-social      social domain + service + router (v0.3.0)
  ├── nagoya-bancho-protocol  reusable Bancho codec (no axum/sqlx/services)
  └── nagoya-storage          adapters: in-memory, PostgreSQL (SQLx)
@@ -112,3 +117,6 @@ lazer consumes the same event stream merged with history
 | [0005](adr/0005-credential-handling.md) | Compatibility-aware credential handling |
 | [0006](adr/0006-evidence-levels.md) | Evidence levels for compatibility claims |
 | [0007](adr/0007-score-lifecycle-and-ranking-partitions.md) | Score lifecycle, partitions, verification policy |
+| [0009](adr/0009-signalr-transport-driver.md) | SignalR transport as a dedicated driver crate (v0.4.0) |
+| [0010](adr/0010-persistent-score-tokens.md) | Persistent score token lifecycle (v0.4.1) |
+| [0011](adr/0011-replay-storage.md) | Replay storage and availability honesty (v0.4.1) |

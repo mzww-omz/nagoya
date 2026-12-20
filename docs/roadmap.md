@@ -186,13 +186,54 @@ using the actual osu!lazer client — MET 2026-12-20** (evidence:
 - [ ] Presence display of a second user driven with two actual clients.
 - [ ] Persistent mark-as-read + client read acknowledgement.
 
-## Later milestones (not part of v0.4.0)
+## Milestone 9 — Gameplay Integrity & Reliability (v0.4.1, 2026-12-20)
+
+Primary acceptance criterion: scores submitted by the actual Lazer
+client are correctly validated, persistently stored, reflected in
+rankings, associated with valid replays where supported, and
+consistent across server restarts — **MET for validation, storage,
+rankings and restart consistency; replay upload transport remains
+open** (evidence: `docs/verification/actual-client-report.md`, v0.4.1
+section).
+
+- [x] Server-side lazer accuracy recomputation with pinned
+      ruleset-specific judgement weights + nested maximum-statistics
+      consistency checks (`9eac507`, migration 0008); slider-tick
+      limitation resolved; unverifyable plays stay non-competitive.
+- [x] Persistent score token lifecycle: PostgreSQL-backed repository
+      port + adapters, explicit states, atomic consumption, idempotent
+      retries, expiry (`0b9f1cd`, migration 0009, ADR-0010);
+      restart-during-pending-submission recovery verified live.
+- [x] Replay infrastructure: transport-independent service + blob
+      store port, atomic filesystem backend, MD5 integrity, download
+      endpoint (`f209219`, ADR-0011); `has_replay` never claims an
+      inaccessible replay.
+- [x] Ranking: deterministic personal best, double-apply protection,
+      reproducible full recalculation (`19dd85d`,
+      `nagoya recalculate-rankings`).
+- [x] Persistent channel read state + mark-as-read endpoint
+      (`37df6bc`, migration 0010); verified live via REST.
+- [x] Periodic maintenance task for expired sessions/tokens
+      (`32c81b5`).
+- [x] Actual-client re-verification after all changes: submission,
+      persistence, restart recovery, idempotent retry, expired-token
+      rejection, chat push, reconnect without duplicate state.
+- [ ] Spectator-hub replay upload transport (MessagePack positional
+      decoding + .osr/LZMA encoding; evidence collected in
+      docs/protocol/score-submission.md).
+- [ ] Two simultaneous actual clients: presence display matrix.
+- [ ] Client-triggered mark-as-read observation (endpoint verified via
+      REST + integration tests).
+- [ ] Stable compatibility (deferred to v0.4.2; environmental
+      blockers unchanged).
+
+## Later milestones (not part of v0.4.1)
 
 - Bancho TCP transport (port 13381-style listener).
 - Multiplayer rooms (stable protocol) and lazer SignalR
   spectator/multiplayer hubs.
-- Spectator (stable frames + lazer hub).
-- Replay storage and download.
+- Spectator (stable frames + lazer hub), including the lazer
+  spectator-hub replay upload transport.
 - Stable actual-client verification (blocked environmentally: Wine
   startup crashes, no XTEST mouse input under Wine).
 - Nagoya Credits economy (`nagoya-economy`) — only after core stability.

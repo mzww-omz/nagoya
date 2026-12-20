@@ -13,10 +13,16 @@ Evidence sources: **primary** (ppy repositories), **community-verified**
 (independent community implementations, cross-checked), **assumed**
 (not allowed for implemented behavior).
 
-> **Honest status (v0.4.0, 2026-12-20):** the lazer login → beatmap
+> **Honest status (v0.4.1, 2026-12-20):** the lazer login → beatmap
 > selection → gameplay → score submission → personal best → leaderboard
 > chain **has been verified with the actual osu!lazer client**, as has
 > bidirectional realtime chat and the SignalR metadata hub connection.
+> v0.4.1 additionally verified live: server-side accuracy recomputation
+> on an actual-client submission, persistent score tokens surviving a
+> server restart mid-submission (with idempotent retry and expired-token
+> rejection), mark-as-read (204 + persisted read state), and an honest
+> replay-download 404. Not yet verified: two-client presence display,
+> client-triggered mark-as-read, replay upload transport.
 > osu!stable remains verified with synthetic clients only (GUI login
 > blocked environmentally — see the
 > [actual-client verification report](verification/actual-client-report.md)).
@@ -70,9 +76,9 @@ ppy/osu-server-spectator @ `69129dd`).
 | Credential kind enforcement | primary+community | Integration-tested | Stable-MD5 accounts cannot use password grant |
 | OAuth client validation (registry, secrets, grant allowlists) | primary (OAuth2) | Integration-tested | v0.2.0: operator-issued clients; open development mode without a registry (warned) |
 | Refresh-token rotation + concurrent-reuse detection | primary (OAuth2 BCP) | Integration-tested | v0.2.0: compare-and-swap rotation; reuse revokes the session |
-| Solo score token creation (`POST …/solo/scores`) | primary | **Actual-client verified** | v0.4.0: actual client requested a token after gameplay (multipart/form-data — fixed in `f481b14`); exact checksum + ruleset match (stricter than osu-web converts); token ids kept in Int64 range (`e5ebf4c`) |
-| Solo score submission (`PUT …/solo/scores/{token}`) | primary | **Actual-client verified** | v0.4.0: actual client's SS/100% run submitted → 200 → PostgreSQL row → PB + global leaderboard rendered in the client (report rows 8–11); JSON subset, server-derived identity, idempotent replays, server pp |
-| Score validation states (competitive / unranked / rejected) | primary+community | Unit-tested | v0.2.0: nagoya-scoring; unverified accuracy is never competitive |
+| Solo score token creation (`POST …/solo/scores`) | primary | **Actual-client verified** | v0.4.0: actual client requested a token after gameplay (multipart/form-data — fixed in `f481b14`); exact checksum + ruleset match (stricter than osu-web converts); token ids kept in Int64 range (`e5ebf4c`). v0.4.1 (`0b9f1cd`, migration 0009, ADR-0010): tokens persisted in PostgreSQL with explicit pending/consumed/expired states, atomic compare-and-swap consumption, idempotent retry; restart-during-pending-submission recovery verified live |
+| Solo score submission (`PUT …/solo/scores/{token}`) | primary | **Actual-client verified** | v0.4.0: actual client's SS/100% run submitted → 200 → PostgreSQL row → PB + global leaderboard rendered in the client (report rows 8–11); JSON subset, server-derived identity, idempotent replays, server pp. v0.4.1: accuracy recomputed server-side from submitted statistics + maximum_statistics with pinned judgement weights; actual-client submission verified `server_computed` + competitive; tokens now PostgreSQL-backed (restart recovery verified live) |
+| Score validation states (competitive / unranked / rejected) | primary+community | Unit-tested + actual-client verified (v0.4.1) | v0.2.0: nagoya-scoring; unverified accuracy is never competitive. v0.4.1 (`9eac507`, migration 0008): judgement-weight accuracy recomputation (ppy/osu @ `88a1332` ScoreProcessor weights) with conservation/accuracy/combo/grade cross-checks; incomplete maximum_statistics → client-reported, non-competitive |
 | Performance calculation (rosu-pp 4.0.1, pinned) | primary (rosu-pp) | Unit-tested | v0.2.0: all four rulesets; pinned regression values on synthetic maps; differential any-mode vs mode-specific paths |
 | Beatmap metadata provider (official API v2) | primary | Unit-tested | v0.2.0: checksum lookup, status sync, caching, rate limit/retry; live use requires operator credentials |
 | Beatmap lookup (`GET /api/v2/beatmaps/lookup`) | primary | **Actual-client verified** | v0.4.0 (`d1d517c`): issued by the actual client during .osz import (`APIBeatmapMetadataSource.TryLookup`); without it no online ID and no score token |
@@ -94,11 +100,12 @@ ppy/osu-server-spectator @ `69129dd`).
 | Chat realtime transport | primary | **Actual-client verified** | v0.3.1: notifications WebSocket at `/api/v2/notifications/ws` (URL advertised via `GET /api/v2/notifications` → `notification_endpoint`); client sends `chat.start`/`chat.end`, receives `chat.message.new` (with mandatory `users` sender array), `chat.channel.join`/`chat.channel.part`; verified bidirectionally with the actual lazer client 2026-12-19 (docs/verification/actual-client-report.md). REST remains the history/catch-up path |
 | Channel show (`GET …/channels/{id}`) | primary | **Actual-client verified** | v0.3.1 fix: response is `GetChannelResponse` `{"channel":…,"users":[…]}`, 404 for non-members (osu-web `ChannelsController@show`); bare-object shape crashed the actual client (NRE) before the fix |
 | Chat ack heartbeat (`POST /api/v2/chat/ack`) | primary | **Actual-client verified** | v0.3.1: `ChatAckRequest`/`ChatAckResponse` (`{silences:[]}`); re-affirms shared presence; multipart params accepted; silences not implemented (client default: none) |
-| Mark-as-read (`PUT …/channels/{id}/mark-as-read/{msg}`) | primary | Known gap | Observed actual-client request 2026-12-19 → 404; osu-web contract is 204 + persisted read state; not implemented (client treats as fire-and-forget) |
+| Mark-as-read (`PUT …/channels/{id}/mark-as-read/{msg}`) | primary | Implemented + live-verified via REST (v0.4.1) | `37df6bc`, migration 0010: persists `channel_members.last_read_message_id`; 204 on success; path user must be the caller; integration-tested incl. unauthorized updates. Actual-client-triggered call not observed this session (client considered the channel read); endpoint verified live via REST (204 + persisted row) |
 | Remaining API v2 surface | primary | Investigated | Not implemented |
 | SignalR metadata hub (`/signalr/metadata`) | primary | **Actual-client verified** (connection) | v0.4.0 (`b351675`/`0ae9b3f`/`38f92fc`): `nagoya-signalr` crate (MessagePack hub protocol, JSON handshake, VarInt framing, WebSocket transport, negotiate tokens) + presence/status contracts; actual client connects (`OnlineMetadataClient connected!`, negotiate 200 + WS tunnel). Displaying a second user's presence in the UI: NOT TESTED |
 | SignalR spectator / multiplayer / referee hubs | primary | Investigated | Client is **MessagePack-protocol-only** (actual-client evidence 2026-12-19); v0.4.0 answers these negotiate paths with an honest 404 (client retries harmlessly — observed); contracts mapped in docs/protocol/lazer.md §4 |
-| Replay upload (SignalR spectator) | primary | Investigated | Not implemented; `has_replay` always false |
+| Replay upload (SignalR spectator) | primary | Investigated | Not implemented; transport evidence mapped (docs/protocol/score-submission.md). v0.4.1 ships the storage service + download endpoint (ADR-0011); `has_replay` remains honestly false for client plays |
+| Replay download (`GET /api/v2/scores/{id}/download`) | primary | Implemented + live-verified (v0.4.1) | `f209219` (ADR-0011): honest 404 when no replay exists (verified live); 200 path integration-tested with MD5 re-verification at serve time; blob existence re-checked so `has_replay` never stays true for an inaccessible replay |
 | Client version checks | primary | Investigated | osu-server-spectator `CLIENT_CHECK_VERSION`; not implemented |
 
 ## Shared / crossplay
@@ -114,7 +121,7 @@ ppy/osu-server-spectator @ `69129dd`).
 | Shared chat delivery (both gateways → one router) | — | Integration-tested | v0.3.0: stable consumes push outboxes; lazer consumes the same SocialEvent stream merged with history; 10-scenario cross-client suite |
 | Shared moderation (reports, silences, kicks, restriction) | — | Integration-tested | v0.3.0: moderator privilege enforced server-side in the service; append-only audit log; admin CLI verified against live PostgreSQL |
 
-## Known limitations (v0.4.0)
+## Known limitations (v0.4.1)
 
 1. **osu!stable is not actual-client verified.** Lazer is (see the
    banner above); stable GUI login remains environmentally blocked
@@ -126,22 +133,34 @@ ppy/osu-server-spectator @ `69129dd`).
 3. **Stable score submission endpoint is not implemented** — blocked on an
    audited Rijndael-256 implementation (docs/protocol/score-submission.md).
    Stable-format submissions are verified at the service level instead.
-4. Lazer osu! scores with slider-tick statistics are recorded with
-   client-reported accuracy and are **not competitive** until lazer
-   judgement-weight accuracy recomputation is implemented (ADR-0007).
+4. ~~Lazer slider-tick accuracy~~ **Resolved in v0.4.1** (`9eac507`):
+   accuracy is recomputed server-side from submitted `statistics` +
+   `maximum_statistics` with pinned ruleset-specific judgement weights.
+   Plays lacking complete maximum statistics still fall back to
+   client-reported accuracy and are **not competitive** (ADR-0007
+   policy preserved).
 5. Relax/Autopilot rankings are score-ordered (no performance model
    exists); they never receive pp. Actual-client finding 2026-12-20: the
    client's Autopilot mode never submits scores at all (ReplayPlayer).
 6. Stable and lazer rankings are separate partitions (ADR-0007).
-7. Pending lazer score tokens are in-memory (single-instance; lost on
-   restart).
-8. Replay upload (lazer SignalR spectator, stable replay storage) is not
-   implemented; `has_replay` is always false.
+7. ~~Pending lazer score tokens are in-memory~~ **Resolved in
+   v0.4.1** (`0b9f1cd`, ADR-0010): PostgreSQL-backed tokens with
+   explicit lifecycle states; restart recovery and idempotent retry
+   verified live. The in-memory adapter remains for deterministic
+   development/tests.
+8. **Replay upload transport not implemented** (lazer SignalR
+   spectator, stable replay storage). v0.4.1 ships the transport-
+   independent replay service, filesystem blob store, metadata and
+   `GET /api/v2/scores/{id}/download` (ADR-0011); `has_replay` is
+   re-verified against actual blob existence at serve time and remains
+   honestly false for client plays until an upload transport lands.
 9. Geolocation is not implemented (presence sends country 0 / 0,0
    coordinates; `/me` omits `country_code`).
-10. Global ranks refresh on the submitting player's own record; a full
-    recalculation pass is future work. Score recalculation after
-    algorithm migrations is supported via `algorithm_version` +
+10. ~~Global ranks refresh only on the submitting player's own record~~
+    **Resolved in v0.4.1** (`19dd85d`): `nagoya recalculate-rankings`
+    performs a reproducible full-ranking recalculation (optionally
+    filtered by ruleset/category/partition). Score recalculation after
+    algorithm migrations remains supported via `algorithm_version` +
     `inputs_digest`.
 11. Channel player counts at login are true member counts when the
     social service is attached (v0.3.0); without it they approximate
@@ -175,9 +194,12 @@ ppy/osu-server-spectator @ `69129dd`).
 21. Reports have no client wire endpoint (filed via the
     service/CLI; osu-web exposes `ChatReportRequest` — a future
     endpoint can map onto the same service method).
-22. **Mark-as-read is not implemented** (`PUT …/mark-as-read/{msg}` →
-    404; observed actual-client request 2026-12-19; the client treats
-    it as fire-and-forget). Read-state sync across sessions unavailable.
+22. ~~Mark-as-read is not implemented~~ **Resolved in v0.4.1**
+    (`37df6bc`, migration 0010): `PUT …/mark-as-read/{msg}` → 204 +
+    persisted per-channel read state; ownership enforced. The
+    actual-client-triggered call was not observed this session (the
+    client considered the channel read); the endpoint is verified via
+    REST against the live server and by integration tests.
 23. **Lazer presence display of other users in the client UI is not
     actual-client verified** — the metadata hub connection is (v0.4.0),
     but no second actual client was driven to observe presence rendering.

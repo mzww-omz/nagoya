@@ -4,11 +4,14 @@
 osu!stable and osu!lazer — the server engine of the **oss!** project.
 Nagoya is an interoperability server, not a replacement for the game client.
 
-- Status: **v0.4.0 — playable lazer**: the full chain (login → beatmap
-  selection → gameplay → score submission → personal best → leaderboard)
-  is **verified with the actual osu!lazer client**, as are bidirectional
-  realtime chat and the SignalR metadata hub connection (see
-  [docs/roadmap.md](docs/roadmap.md) and the
+- Status: **v0.4.1 — gameplay integrity & reliability**: the full chain
+  (login → beatmap selection → gameplay → score submission → personal
+  best → leaderboard) is **verified with the actual osu!lazer client**,
+  now with server-side judgement-weight accuracy recomputation,
+  PostgreSQL-backed score tokens that survive restarts (verified live),
+  replay storage infrastructure with an honest download endpoint,
+  ranking recalculation tooling, and persistent chat mark-as-read
+  (see [docs/roadmap.md](docs/roadmap.md) and the
   [actual-client verification report](docs/verification/actual-client-report.md)).
   osu!stable remains synthetic-client verified only (GUI login
   environmentally blocked).
@@ -60,7 +63,11 @@ cargo test --workspace --all-features
   client** (v0.4.0),
   `POST /api/v2/beatmaps/{id}/solo/scores`,
   `PUT /api/v2/beatmaps/{id}/solo/scores/{token}` (score lifecycle —
-  **verified end-to-end with the actual client**, v0.4.0),
+  **verified end-to-end with the actual client**, v0.4.0; v0.4.1 adds
+  server-side accuracy recomputation and persistent, restart-safe
+  tokens), `GET /api/v2/scores/{id}/download` (replay download,
+  v0.4.1), chat mark-as-read
+  (`PUT /api/v2/chat/channels/{id}/mark-as-read/{message}`, v0.4.1),
   SignalR metadata hub (`POST /signalr/metadata/negotiate` +
   WebSocket transport, presence/status contracts — actual-client
   verified connection, v0.4.0), honest empty `GET /api/v2/news`,
