@@ -32,9 +32,9 @@ observations, open-source reference behavior) are recorded.
 | Label | Meaning |
 |---|---|
 | **[DOCUMENTED]** | Stated in the pinned public osu! wiki clone (`tools/client-lab/work/wiki/`, commit `f7a76278`); cited by page path relative to that clone, e.g. `wiki/Client/Options/en.md`. Community-edited documentation is not primary evidence about the closed stable binary. |
-| **[REFERENCE]** | Behavior of the pinned open-source reference ppy/osu @ `88a1332` (MIT), cited `file:symbol` via `tools/client-lab/work/research-notes/lazer-reference.md`. Lazer behavior is not automatically stable behavior. |
+| **[REFERENCE]** | Behavior of the pinned open-source reference ppy/osu @ `88a1332` (MIT), cited `file:symbol` inline (curated in `skinning.md` §15 and the `skin-resource-catalog.md` §2.2 section map). Lazer behavior is not automatically stable behavior. |
 | **[OBSERVED]** | Actual-client laboratory evidence that **already exists** in `docs/verification/actual-client-report.md` (macOS Stable lab, build `b20261118.1`); cited by report version and row/finding, cross-cited via SBS. **No new stable observations were made on the Linux dev host while writing this document** — stable actual-client observation is BLOCKED there (ADR-0012: Wine `AccessViolation` crashes; the working stable lab is a separate macOS host). |
-| **[INSPECTED]** | Authorized inspection of the nagoya! implementation (`crates/nagoya-client-*/src/*.rs`) per `tools/client-lab/work/research-notes/implementation-audit-context.md`. |
+| **[INSPECTED]** | Authorized inspection of the nagoya! implementation (`crates/nagoya-client-*/src/*.rs`); audited state in `skin-implementation-gap-analysis.md`. |
 | **[DERIVED]** | Arithmetic derived from cited values. |
 | **[INFERRED]** | Plausible conclusion from cited evidence; not verified. |
 | **[UNKNOWN]** | Not documented, not measured, no existing lab evidence. Every UNKNOWN has a concrete reproducible procedure in section 12 (M7–M14). |
@@ -256,15 +256,15 @@ inactive cap and on low-end machines. → procedure **M8**.
 For gameplay-element animation timing (a skin-format contract, not chrome
 motion), the evidence base is:
 
-- **[DOCUMENTED]** `wiki/Skinning/skin.ini/en.md` (via
-  `research-notes/wiki-catalog.md` §2): `AnimationFramerate` — positive
+- **[DOCUMENTED]** wiki `Skinning/skin.ini/en.md` `[General]`:
+  `AnimationFramerate` — positive
   integer or `-1`; default `-1` *"plays all frames of the animation in one
   second"*; exceptions listed (circle overlays, slider ball, pippidon,
   osu!mania notes and lighting). Judgement animations (`hit0`–`hit300k`)
   share *"animation rate fixed at 60 FPS"* (wiki-catalog §3, osu! judgement
   notes).
 - **[REFERENCE]** lazer `osu.Game/Skinning/LegacySkinExtensions.cs`,
-  `getFrameLength` (lazer-reference.md §5): default frame length
+  `LegacySkinExtensions.getFrameLength` (ppy/osu @ `88a1332`): default frame length
   `1000/60` ms; with config `AnimationFramerate > 0` → `1000/rate`;
   missing/zero/negative → `1000/frameCount` (whole animation = 1 s). Mania
   judgements use an explicit `frameLength: 1000/20` (20 fps)
@@ -320,7 +320,7 @@ re-click**; the combined score multiplier is displayed
 
 ### 6.2 Audio feedback for hover/selection
 
-**[DOCUMENTED]** `wiki/Skinning/Sounds/en.md` (via `research-notes/wiki-catalog.md`
+**[DOCUMENTED]** `wiki/Skinning/Sounds/en.md` (pinned wiki clone
 §8.1) defines a large hover/selection sound contract, including:
 `menuclick.wav` (hovering difficulties), `click-short.wav` (hovering
 selectable boxes except beatmaps/main-screen buttons), `heartbeat.wav`
@@ -386,7 +386,7 @@ skin selection in stable.
 ## 9. Audio feedback
 
 The full skin sound contract is specified in
-[skinning.md](skinning.md) and `research-notes/wiki-catalog.md` §8
+[skinning.md](skinning.md) and wiki `Skinning/Sounds/en.md`
 (`wiki/Skinning/Sounds/en.md`); this section covers only the **UX behavior**
 of audio feedback.
 
@@ -418,7 +418,7 @@ of audio feedback.
   sounds come from the player skin only; format preference hierarchy
   `.wav` > `.mp3` > `.ogg` (FAQ §9.4). **[REFERENCE]** lazer probes samples
   in the order wav → mp3 → ogg (`osu.Game/Skinning/Skin.cs`,
-  `RecycleSamples` / `GetSampleFromSkinFiles`, lazer-reference.md) —
+  `RecycleSamples` / `GetSampleFromSkinFiles`, ppy/osu @ `88a1332` `osu.Game/Skinning/Skin.cs`) —
   consistent with the wiki hierarchy.
 - **[DOCUMENTED]** Volume control: `Alt+Up/Down` adjusts master volume,
   `Alt+Left/Right` effect and music volumes, game-wide

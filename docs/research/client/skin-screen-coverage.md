@@ -22,14 +22,14 @@ implementation renders only gameplay hit circles headlessly (section 0.5).
 No proprietary screen designs or artwork are reproduced; only functional resource
 contracts (filenames, formats, anchors, suggested sizes) from public format documentation.
 
-### 0.2 Evidence labels (exact scheme from `implementation-audit-context.md`)
+### 0.2 Evidence labels (scheme aligned with `skin-implementation-gap-analysis.md` §1)
 
 | Label | Meaning |
 | :-- | :-- |
 | **OBSERVED** | Actual-client laboratory observation that already exists in `docs/verification/` (row cited). Used in this document **only** for screen-reachability facts; never for skin-element behavior (see 0.4). |
-| **INSPECTED** | Authorized inspection of the nagoya implementation (`crates/nagoya-client-skin/src/*.rs`, `crates/nagoya-client-render/src/*.rs`) or of `implementation-audit-context.md`. |
-| **DOCUMENTED** | Public osu! wiki, pinned clone commit `f7a76278` (page path cited via `wiki-catalog.md` section). Community-documented, not primary-source-verified for closed-source stable. |
-| **REFERENCE** | Pinned open-source reference ppy/osu @ `88a1332` (MIT), cited `file:symbol` via `lazer-reference.md` section. Establishes **lazer** behavior only, not automatically stable. |
+| **INSPECTED** | Authorized inspection of the nagoya implementation (`crates/nagoya-client-skin/src/*.rs`, `crates/nagoya-client-render/src/*.rs`); audited state in `skin-implementation-gap-analysis.md`. |
+| **DOCUMENTED** | Public osu! wiki, pinned clone commit `f7a76278` (page path cited via the `DOC §n` map in §0.3). Community-documented, not primary-source-verified for closed-source stable. |
+| **REFERENCE** | Pinned open-source reference ppy/osu @ `88a1332` (MIT), cited `file:symbol` via the `REF L§n` map in §0.3. Establishes **lazer** behavior only, not automatically stable. |
 | **INFERRED** | Reasoned from the above; not verified. |
 | **UNKNOWN** | No evidence available; a verification procedure is defined instead. |
 | **CONFLICTING** | Wiki and reference (or two wiki statements) disagree; both described. |
@@ -41,10 +41,10 @@ UNRESOLVED → UNKNOWN/OPEN.
 
 | Shorthand | Resolves to |
 | :-- | :-- |
-| `DOC §n` | DOCUMENTED — `tools/client-lab/work/research-notes/wiki-catalog.md` section `n`, which extracts the pinned wiki page listed in its Appendix A (e.g. §7 = `wiki/Skinning/Interface/en.md`, §3 = `wiki/Skinning/osu!/en.md`, §2 = `wiki/Skinning/skin.ini/en.md`, §8 = `wiki/Skinning/Sounds/en.md`, §9 = `wiki/Skinning/FAQ/en.md`, §10 = `wiki/Skinning/History/en.md`). Clone root: `tools/client-lab/work/wiki/`. |
+| `DOC §n` | DOCUMENTED — section `n` of the pinned wiki Skinning extraction, resolving to these pinned-clone page paths (clone root `tools/client-lab/work/wiki/`, git-ignored): §2 = `wiki/Skinning/skin.ini/en.md`, §3 = `wiki/Skinning/osu!/en.md`, §4 = `wiki/Skinning/osu!taiko/en.md`, §5 = `wiki/Skinning/osu!catch/en.md`, §6 = `wiki/Skinning/osu!mania/en.md`, §7 = `wiki/Skinning/Interface/en.md`, §8 = `wiki/Skinning/Sounds/en.md`, §9 = `wiki/Skinning/FAQ/en.md`, §10 = `wiki/Skinning/History/en.md`. Sub-section numbers (e.g. §7.10) follow the source page's table order; all substantive values are inline in this document's rows. |
 | `DOC CI` | DOCUMENTED — `wiki/Client/Interface/en.md` (client screen descriptions, same pinned clone). |
-| `REF L§n` | REFERENCE — `tools/client-lab/work/research-notes/lazer-reference.md` section `n` (carries the `file:symbol` citations for ppy/osu @ `88a1332`). |
-| `INS <path>` | INSPECTED — nagoya crate file or `implementation-audit-context.md`. |
+| `REF L§n` | REFERENCE — section `n` of the ppy/osu @ `88a1332` reference inspection; resolves through the section map in `skin-resource-catalog.md` §2.2 (§1 parsing, §2 versions, §3 config keys, §4 texture lookup, §5 animation, §6 samples, §7 colours, §8 mania, §9 ruleset element lists, §10 wiki conflicts, App. importer), with `file:symbol` citations also named inline in cells. |
+| `INS <path>` | INSPECTED — nagoya crate file; audited state in `skin-implementation-gap-analysis.md`. |
 | `OBS V:<row>` | OBSERVED — `docs/verification/actual-client-report.md`, cited row/section. |
 | `CONF` | CONFLICTING — both positions stated in the cell or in prose. |
 
@@ -77,7 +77,7 @@ UNRESOLVED → UNKNOWN/OPEN.
 
 ### 0.5 Current nagoya implementation (audited) — summary [INSPECTED]
 
-Full detail: `tools/client-lab/work/research-notes/implementation-audit-context.md`.
+Full detail: `skin-implementation-gap-analysis.md` (committed).
 
 - `nagoya-client-skin`: bounded `skin.ini` parser (`config.rs`; sections
   `[General]`/`[Colours]`/`[Fonts]`/`[CatchTheBeat]`/`[Mania]`), `.osk`/directory package
@@ -268,9 +268,9 @@ not animatable [DOC §7.4]. [cosmetic] (mod state feedback). All **Unsupported**
 osu!), `selection-mod-freemodallowed.png` (**no in-game image**; play indicator only),
 `selection-mod-touchdevice.png` (**no in-game image**; touchscreen play indicator).
 
-(Count note: the §7.4 table enumerates 32 rows; `wiki-catalog.md` Appendix B counts the
-family as 31 of the 158 Interface elements — a source discrepancy, recorded here rather
-than resolved.)
+(Count note: the §7.4 table enumerates 32 rows; an earlier working count listed the
+family as 31 of 158 Interface elements — a source discrepancy, recorded here rather
+than resolved; the pinned wiki page is ground truth, see `skin-resource-catalog.md` §9 C-1.)
 
 Mod checkbox sounds: `check-on.wav` / `check-off.wav` [DOC §8.1] — Unsupported.
 
@@ -718,7 +718,7 @@ Record per `docs/manual-verification.md`.
 ## 11. Replay playback controls
 
 **Screen contract.** The pinned wiki Skinning catalog documents **no dedicated
-replay-playback control elements** [UNKNOWN — absence in `wiki-catalog.md` §7/§8]. What is
+replay-playback control elements** [UNKNOWN — absence in wiki `Skinning/Interface` and `Skinning/Sounds`]. What is
 documented: `pause-replay.png` appears on the ranking screen after finishing a map or
 viewing a score [DOC §7.10]; watching a replay re-uses the gameplay screen, so the
 gameplay element contracts of sections 4–7 apply [INFERRED]. Whether the cursor, input

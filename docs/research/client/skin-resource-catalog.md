@@ -16,14 +16,14 @@ supported formats, configuration dependencies, and fallback contracts — across
 
 ## 1. Evidence scheme, sources, and verified counts
 
-### 1.1 Evidence labels (scheme fixed by `implementation-audit-context.md`)
+### 1.1 Evidence labels (scheme aligned with `skin-implementation-gap-analysis.md` §1)
 
 | Label | Meaning |
 |---|---|
 | **DOCUMENTED** | Stated in the pinned public osu! wiki (community-edited; not primary-source verification of the closed-source stable client). Cited by wiki page path. |
-| **REFERENCE** | Identified in the pinned open-source reference ppy/osu (lazer). Establishes **lazer** behavior only, not automatically stable. Cited by `lazer-reference.md` section, which carries the `file:symbol` citation. |
+| **REFERENCE** | Identified in the pinned open-source reference ppy/osu @ `88a1332` (lazer). Establishes **lazer** behavior only, not automatically stable. Cited by `file:symbol`; the `REF:§n` shorthand used in table cells resolves through the section map in §2.2 below. |
 | **OBSERVED** | Actual-client laboratory observation. **Not used in this document** (stable observation blocked on this host; see status note). |
-| **INSPECTED** | Authorized inspection of the nagoya! implementation (`crates/nagoya-client-skin/src/*.rs`) or the audited state summary in `implementation-audit-context.md`. |
+| **INSPECTED** | Authorized inspection of the nagoya! implementation (`crates/nagoya-client-skin/src/*.rs`); the audited state summary is the committed `skin-implementation-gap-analysis.md`. |
 | **INFERRED** | Reasoned conclusion from labeled evidence; never presented as verified. |
 | **UNKNOWN** | Evidence insufficient; resolution path given in §9. |
 | **CONFLICTING** | Sources disagree; both positions described. |
@@ -32,28 +32,38 @@ Existing repo labels map: OBSERVED-PUB → DOCUMENTED, OBSERVED-REF → REFERENC
 
 ### 1.2 Source citations
 
-- **Wiki (DOCUMENTED):** pinned clone at `/home/coder/oss/tools/client-lab/work/wiki`, commit
-  `f7a76278011d3de649cf1ccf6b2b0b02a0512669`. Page paths cited below are relative to the clone
-  root, e.g. `wiki/Skinning/osu!/en.md`. Structured extraction: `tools/client-lab/work/research-notes/wiki-catalog.md`.
-- **Reference (REFERENCE):** ppy/osu @ `88a1332373e7a2896d0495dd98c402cdc48ddbe5` (MIT),
-  inspected in `tools/client-lab/work/research-notes/lazer-reference.md` with `file:symbol`
-  citations per section (§1–§10 + importer appendix).
+- **Wiki (DOCUMENTED):** pinned clone of ppy/osu-wiki at commit
+  `f7a76278011d3de649cf1ccf6b2b0b02a0512669` (lab clone under the
+  git-ignored `tools/client-lab/work/wiki/`). Page paths cited below are
+  relative to the clone root, e.g. `wiki/Skinning/osu!/en.md`.
+- **Reference (REFERENCE):** ppy/osu @ `88a1332373e7a2896d0495dd98c402cdc48ddbe5`
+  (MIT), pinned clone under the git-ignored `references/osu/`; every
+  REFERENCE claim carries a `file:symbol` citation inline or via the
+  §2.2 section map. The curated reference findings are also committed in
+  `skinning.md` §15 and `skin-implementation-gap-analysis.md`.
 - **Implementation (INSPECTED):** `crates/nagoya-client-skin/src/{config,package,registry,resolver,default_skin,manager,image}.rs`,
-  `crates/nagoya-client-render/src/*.rs`; audited state in `tools/client-lab/work/research-notes/implementation-audit-context.md`.
+  `crates/nagoya-client-render/src/*.rs`; audited state in the committed
+  `skin-implementation-gap-analysis.md`.
+
+Structured extraction working notes (wiki table extraction, reference
+inspection notes, audit context) live in the git-ignored lab directory
+`tools/client-lab/work/research-notes/` and are **not** committed; this
+document is self-contained — every substantive claim carries its primary
+citation inline.
 
 ### 1.3 Verified element counts
 
-Counts below were verified for this document by direct count of the pinned wiki pages **and** of
-the `wiki-catalog.md` tables. Discrepancies with `wiki-catalog.md` Appendix B are real and are
-registered in §9 (items C-1…C-4); they are arithmetic errors in that appendix, not in the page
-extractions themselves.
+Counts below were verified for this document by direct count of the pinned wiki pages (ground
+truth) and cross-checked against the git-ignored structured extraction used during research.
+An earlier working count of the Interface page (158) did not survive verification and is
+registered in §9 (item C-1); the pinned wiki page is ground truth.
 
-| Catalog | Rows in this document | wiki-catalog.md Appendix B | Direct count of pinned wiki page | Status |
+| Catalog | Rows in this document | Direct count of pinned wiki page | Status |
 |---|:-:|:-:|:-:|---|
-| osu! elements (§4.1) | 47 | 47 | 47 (45 element headings + `sliderendmiss`/`slidertickmiss` in an alternate table format) | match |
-| osu!taiko elements (§4.2) | 32 | 32 | 32 (31 headings + `taiko-barline` in a `####` infobox block) | match |
-| osu!catch elements (§4.3) | 18 | 18 | 18 | match |
-| osu!mania elements (§4.4) | 33 | 33 | 33 (32 headings + `mania-noteSH`, whose heading omits `.png`) | match |
+| osu! elements (§4.1) | 47 | 47 (45 element headings + `sliderendmiss`/`slidertickmiss` in an alternate table format) | match |
+| osu!taiko elements (§4.2) | 32 | 32 (31 headings + `taiko-barline` in a `####` infobox block) | match |
+| osu!catch elements (§4.3) | 18 | 18 | match |
+| osu!mania elements (§4.4) | 33 | 33 (32 headings + `mania-noteSH`, whose heading omits `.png`) | match |
 | Interface elements (§5) | **161** | 158 | **161** element headings | **CONFLICTING** — Appendix B states 158; its own breakdown sums to 160 and counts 31 mod icons where the page has 32 (§9 C-1) |
 | Sound files (§6) | 110 rows = **107 concrete** unique filenames + 3 templates | 107 "incl. templated" | 110 unique mentioned names, of which 107 concrete | **CONFLICTING** (wording) — 107 matches the concrete count; the 3 templates are additional (§9 C-2) |
 | skin.ini keys (§7) | 104 = 17 `[General]` + 17 `[Colours]` + 6 `[Fonts]` + 3 `[CatchTheBeat]` + 61 `[Mania]` | 17 + 18 + 6 + 3 + 59 | 17 + 17 + 6 + 3 + 61 | **CONFLICTING** for `[Colours]` (17, not 18) and `[Mania]` (61, not 59) (§9 C-3, C-4) |
@@ -74,7 +84,7 @@ extractions themselves.
 | **Blend** | Documented blend mode (Normal / Multiplicative / Additive). `(Varies)` = depends on use, detailed in the row. |
 | **Origin** | Documented anchor/origin. `(Varies)` = depends on screen/state. |
 | **Suggested SD size** | Documented suggested standard-definition pixel size; `-` = none given; `n/d` = not documented. |
-| **Config dependencies** | `skin.ini` keys (and Options settings) that affect the element, from wiki `skin.ini` page (DOCUMENTED) and `lazer-reference.md` (REFERENCE). |
+| **Config dependencies** | `skin.ini` keys (and Options settings) that affect the element, from the wiki `skin.ini` page (DOCUMENTED) and the pinned ppy/osu reference (REFERENCE, §2.2 map). |
 | **Fallback contract** | What happens when the element is missing or suppressed: default-skin fallback, transparent-image suppression, version-gated absence, Lazer-only no-effect-in-stable, element-specific substitution rules. |
 | **Evidence** | Label(s) for the row's claims, using the abbreviations in §1.2. |
 
@@ -93,13 +103,31 @@ extractions themselves.
 | `DOC:FAQ` | DOCUMENTED | `wiki/Skinning/FAQ/en.md` |
 | `DOC:HIST` | DOCUMENTED | `wiki/Skinning/History/en.md` |
 | `DOC:OV` | DOCUMENTED | `wiki/Skinning/en.md` |
-| `REF:§n` | REFERENCE | `lazer-reference.md` §n (contains the `file:symbol` citation; key files also named inline) |
-| `INS:file` | INSPECTED | nagoya! source file under `crates/nagoya-client-skin/src/` (or `implementation-audit-context.md`) |
+| `REF:§n` | REFERENCE | section `n` of the reference inspection, resolved by the map below (ppy/osu @ `88a1332`; key `file:symbol` citations also named inline in cells) |
+| `INS:file` | INSPECTED | nagoya! source file under `crates/nagoya-client-skin/src/` (audited state: `skin-implementation-gap-analysis.md`) |
 | `INF` / `UNK` / `CON` | INFERRED / UNKNOWN / CONFLICTING | see §9 register |
 
-A parenthesised `(§n)` after a `DOC:` citation refers to a section of `wiki-catalog.md`; after a
-`REF:` citation, to a section of `lazer-reference.md`. References like "registered §9 U-5" point
-to this document's own §9 register.
+A parenthesised `(§n)` after a `DOC:` citation is a navigational reference to
+the section numbering of the source wiki page's table structure (the
+structured extraction lives in git-ignored lab notes); every substantive
+value is inline in this document's rows. References like "registered §9 U-5"
+point to this document's own §9 register.
+
+**`REF:§n` section map** (ppy/osu @ `88a1332373e7a2896d0495dd98c402cdc48ddbe5`):
+
+| § | Area | Primary files/symbols |
+|---|---|---|
+| §1 | skin.ini parsing semantics | `osu.Game/Beatmaps/Formats/LegacyDecoder.cs` (`ParseStreamInto`, `ShouldSkipLine`, `StripComments`, `SplitKeyVal`, `CleanFilename`, `HandleColours`); `osu.Game/Skinning/LegacySkinDecoder.cs` (`ParseLine`); `osu.Game/Skinning/LegacyManiaSkinDecoder.cs` |
+| §2 | Version handling | `osu.Game/Skinning/SkinConfiguration.cs` (`LATEST_VERSION`); `LegacySkinDecoder.cs`; `osu.Game/Skinning/Skin.cs` ctor; `osu.Game/Skinning/LegacyBeatmapSkin.cs` (`GetConfig`) |
+| §3 | Configuration keys/defaults | `SkinConfiguration.cs`; `osu.Game/Skinning/LegacySkin.cs` (`genericLookup`, `legacySettingLookup`); `osu.Game/Skinning/LegacySkinExtensions.cs` (`GetFontPrefix`/`GetFontOverlap`); ruleset `*SkinConfiguration.cs` |
+| §4 | Texture lookup | `LegacySkin.cs` (`GetTexture`); `osu.Game/Skinning/LegacyTextureLoaderStore.cs`; `LegacyBeatmapSkin.cs` (`AllowHighResolutionSprites`); `osu.Game/Skinning/Skin.cs` (`CreateTextureLoaderStore`) |
+| §5 | Animation | `osu.Game/Skinning/LegacySkinExtensions.cs` (`GetTextures`, `GetAnimation`, `getFrameLength`, `SIXTY_FRAME_TIME`); ruleset `Legacy/` pieces (`LegacySliderBall.cs`, `LegacyBodyPiece.cs`, `LegacyColumnBackground.cs`, …) |
+| §6 | Sample lookup | `osu.Game/Audio/HitSampleInfo.cs` (`LookupNames`); `LegacySkin.cs` (`GetSample`, `getLegacyLookupNames`, `getFallbackSampleNames`); `Skin.cs` (`RecycleSamples`); `osu.Game.Rulesets.Taiko/Skinning/Legacy/TaikoLegacySkinTransformer.cs`; `osu.Game.Rulesets.Mania/Skinning/Legacy/ManiaLegacySkinTransformer.cs` |
+| §7 | Colours | `LegacyDecoder.cs` (`HandleColours`, `MAX_COMBO_COLOUR_COUNT`); `LegacySkin.cs` (`GetComboColour`); `SkinConfiguration.cs` (`DEFAULT_COMBO_COLOURS`); `osu.Game/Skinning/LegacyColourCompatibility.cs` |
+| §8 | Mania config | `LegacyManiaSkinDecoder.cs` (`flushPendingLines`, `parseArrayValue`); `osu.Game/Skinning/LegacyManiaSkinConfiguration.cs`; `LegacySkin.cs` (`lookupForMania`); `osu.Game/Skinning/LegacyManiaSkinConfigurationLookup.cs` |
+| §9 | Ruleset element lists | `osu.Game.Rulesets.Osu/Skinning/Legacy/` (`OsuLegacySkinTransformer.cs`, `LegacyMainCirclePiece.cs`, `LegacyCursor.cs`, `LegacyCursorTrail.cs`, `LegacyOldStyleSpinner.cs`, `LegacyNewStyleSpinner.cs`, …); `osu.Game.Rulesets.Taiko/Skinning/Legacy/`; `osu.Game.Rulesets.Catch/Skinning/Legacy/`; `osu.Game.Rulesets.Mania/Skinning/Legacy/` |
+| §10 | Wiki conflicts | divergences noted inline in the ruleset `Legacy/` files (comments referencing stable behavior and ppy/osu issues) |
+| App. | `.osk` importer | `osu.Game/Skinning/SkinImporter.cs` (`HandledExtensions`, `HashableFileTypes`, `checkSkinIniMetadata`); `osu.Game/Skinning/DefaultLegacySkin.cs` |
 
 `n/d` in any cell reproduces the source catalog's "not documented" marker — no value may be
 assumed. Wiki yes/no badges are rendered as Yes/No; the wiki's "unknown" as **unknown**.
@@ -183,7 +211,7 @@ assumed. Wiki yes/no badges are rendered as Yes/No; the wiki's "unknown" as **un
 
 ## 4. Per-ruleset element catalogs
 
-Every element row from `wiki-catalog.md` sections 3–6 appears below (counts verified in §1.3).
+Every element row of the pinned wiki ruleset pages appears below (counts verified in §1.3).
 Columns follow the §2.1 legend; a **Notes** column preserves the source page's functional notes
 (positioning, tinting, orientation contracts — public format data, not artwork reproductions).
 All image elements are `.png` with optional `@2x` variants (§3.2) unless noted.
@@ -1043,7 +1071,7 @@ discrepancies) mapped to the elements it affects, with its type and its default 
 evidence source. **Mismatches between sources are marked explicitly** and registered in §9.
 Parsing-level differences (booleans, comments, duplicates, case) are covered in §3.6 and are not
 repeated per row. "nagoya status" reflects the audited implementation state
-(`implementation-audit-context.md`; INS:config.rs).
+(`skin-implementation-gap-analysis.md`; INS:config.rs).
 
 ### 7.1 `[General]` (17 keys) — source: `wiki/Skinning/skin.ini/en.md#general`
 
@@ -1267,7 +1295,7 @@ lab evidence lives in `docs/verification/actual-client-report.md`.
 
 | ID | Topic | Positions | What would resolve it |
 |---|---|---|---|
-| C-1 | Interface element count | `wiki-catalog.md` Appendix B states **158** (breakdown sums to 160, counts 31 mod icons); the catalog's own §7 tables expand to **161** files and the pinned `wiki/Skinning/Interface/en.md` has **161** element headings (32 mod icons) | Recount convention agreed; pinned wiki page is ground truth → **161** (this document uses 161) |
+| C-1 | Interface element count | An earlier working extraction stated **158** (its breakdown sums to 160 and counts 31 mod icons); direct count of the pinned `wiki/Skinning/Interface/en.md` gives **161** element headings (32 mod icons) | Pinned wiki page is ground truth → **161** (this document uses 161) |
 | C-2 | Sound file count wording | Appendix B: "107 unique sound filenames (incl. templated…)"; direct count: **110** unique mentioned names = **107 concrete** + 3 templates (`key-press-{n}.wav`, `comboburst-{n}.wav`, `applause-{g}.wav`) | Agree counting convention; this document lists all 110 rows and reports 107 concrete + 3 templates |
 | C-3 | `[Colours]` key count | Appendix B: 18; catalog §2.3 table and pinned page: **17** | Recount; pinned page ground truth → 17 |
 | C-4 | `[Mania]` key count | Appendix B: 59; catalog §2.6 table and pinned page: **61** | Recount; pinned page ground truth → 61 |
@@ -1314,14 +1342,13 @@ lab evidence lives in `docs/verification/actual-client-report.md`.
 | U-15 | Pippidon in the lazer reference | No pippidon citations exist in the pinned reference tree; BPM-dependent rate is DOCUMENTED only (DOC:TAI §4.1) | Check current ppy/osu; lab: pippidon frame timing vs BPM |
 | U-16 | Lazer lookup of `SpinnerFadePlayfield`, `SongSelectActiveText`/`InactiveText`, `ColourKeyWarning`, `ColourHold` | Keys are wiki-documented but absent from the pinned reference's lookup enums | Check current ppy/osu; lab per key |
 | U-17 | `mania-noteSH` heading typo | Heading written without `.png`; image link and animation name imply `mania-noteSH.png` (wiki-catalog §12.7) | Treat as `mania-noteSH.png` (this document does); no lab needed |
-| U-18 | Combo colour numbering wording | Wiki question texts label Combo1 "last combo"/Combo2 "first combo" while notes state the opposite order (wiki-catalog §12.5) | Lab: multi-combo map; record colour order (see C-7) |
+| U-18 | Combo colour numbering wording | Wiki question texts label Combo1 "last combo"/Combo2 "first combo" while the same page's notes state the opposite order (wiki `Skinning/skin.ini` `[Colours]`) | Lab: multi-combo map; record colour order (see C-7) |
 | U-19 | Stable verification of all of the above | Stable actual-client observation is **BLOCKED on the Linux dev host** (ADR-0012: Wine AccessViolation crashes); the working stable lab is a separate macOS host | Execute the macOS lab procedures (`stable-behavioral-study.md` §9; `docs/verification/macos-stable-environment.md`) and record results in `docs/verification/actual-client-report.md` |
 
 ---
 
 *Catalog completeness: §4.1 osu! 47 rows, §4.2 osu!taiko 32 rows, §4.3 osu!catch 18 rows, §4.4
 osu!mania 33 rows, §5 Interface 161 rows, §6 Sounds 110 rows (107 concrete filenames + 3
-templates), §7 104 skin.ini keys. Counts verified against the pinned wiki pages and
-`wiki-catalog.md` tables; discrepancies with `wiki-catalog.md` Appendix B are registered as
-C-1…C-4.*
+templates), §7 104 skin.ini keys. Counts verified by direct count of the pinned wiki pages;
+the earlier working-count discrepancies are registered as C-1…C-4 in §9.*
 

@@ -93,6 +93,26 @@ compilation pipeline, legacy `.osr` codec, full skin catalog audit,
 menus/UI styles — roadmap phases 1–2 and 4 (partial)–9 remain future
 work.
 
+### Research branch `research/stable-skinning` (2026-12-20, not merged)
+
+Dedicated legacy-skin compatibility research cycle on top of this
+foundation (deliverables in `docs/research/client/`, toolkit
+`tools/client-lab/scripts/skin-lab.py`): authoritative resource catalog
+(`skin-resource-catalog.md`: 47/32/18/33 ruleset elements, 161 Interface
+elements, 107 sounds, 104 skin.ini keys), reference-confirmed semantics
+(`skinning.md` §15, from pinned ppy/osu @ `88a1332` and wiki @
+`f7a76278`), reproducible test procedures (`skin-behavioral-tests.md`,
+BT-C00…C17 / BT-D01…D15), implementation gap analysis
+(`skin-implementation-gap-analysis.md`: 16 parsing, 20 registry/
+resolution, 7 render/integration gaps incl. `HitCircleOverlap` default
+0 vs documented −2, missing ~55 `[Mania]` keys, absent cursor family,
+no version gates, registry name-mapping defects), full-client screen
+coverage and support matrix, UX behavior research, and an original
+motion system proposal. **No implementation changes**; no stable
+actual-client skin observation (BLOCKED on the dev host per ADR-0012;
+macOS lab procedures defined, NOT TESTED). All compatibility claims
+remain DOCUMENTED/REFERENCE-class until the BT-D procedures run.
+
 ## [0.4.3] — unreleased (`feat/v0.4.3`) — "Gameplay Completion & Operational Hardening"
 
 ### Added

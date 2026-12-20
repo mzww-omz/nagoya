@@ -5,7 +5,7 @@ Research deliverable, branch `research/stable-skinning`. Companion to
 section references `§N` below point there), `skinning.md`, and `skin-compatibility.md`.
 Evidence labels (OBSERVED / INSPECTED / DOCUMENTED / REFERENCE / INFERRED / UNKNOWN /
 CONFLICTING) and citation shorthand are defined in `skin-screen-coverage.md` §0.2–0.3 and
-follow `tools/client-lab/work/research-notes/implementation-audit-context.md` exactly.
+follow the committed `skin-implementation-gap-analysis.md` exactly.
 
 **Honest status (summary):** the current implementation renders only osu! hit circles +
 approach circles headlessly [INSPECTED — `crates/nagoya-client-render`
@@ -117,7 +117,7 @@ screen chrome outside gameplay (menu, song select, ranking, replay, skin selecti
 
 ### 3.2 Element-level registry coverage vs. the documented catalogs [INSPECTED — `crates/nagoya-client-skin/src/registry.rs`]
 
-| Catalog (wiki-catalog.md Appendix B) | Documented elements | Registry / programmatic representation | Mapped by renderer |
+| Catalog (pinned wiki pages; counts per `skin-resource-catalog.md` §1.3) | Documented elements | Registry / programmatic representation | Mapped by renderer |
 | :-- | :-: | :-: | :-: |
 | `Skinning/osu!/en.md` | 47 | 32 (22 registry + 10 programmatic `default-0..9`) | 2 (`hitcircle`, `approachcircle`) |
 | `Skinning/Interface/en.md` | 158 | 20 (4 interface reps + 6 of 7 `hit*` bursts + 10 programmatic `score-0..9`) | 0 |

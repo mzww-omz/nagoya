@@ -712,11 +712,10 @@ conformance cases are maintained in `skin-compatibility.md`.
 This section records what the 2026-12-20 research cycle **established**
 by inspecting the pinned ppy/osu @ `88a1332` legacy skin
 implementation (REFERENCE — lazer behavior, not automatically stable)
-and re-reading the pinned wiki (DOCUMENTED). Full citations with
-file:symbol live in the lab notes
-(`tools/client-lab/work/research-notes/lazer-reference.md`,
-`wiki-catalog.md`, git-ignored); the curated outputs are
-`skin-resource-catalog.md` and `skin-implementation-gap-analysis.md`.
+and re-reading the pinned wiki (DOCUMENTED). Every claim below carries
+its `file:symbol` or wiki-page citation inline; the curated outputs are
+`skin-resource-catalog.md` (which includes a full reference section map
+in its §2.2) and `skin-implementation-gap-analysis.md`.
 Stable actual-client confirmation for every row below is still required
 (procedures BT-D01…BT-D15 in `skin-behavioral-tests.md` §4); rows are
 labeled with what is established and what remains UNKNOWN for stable.
