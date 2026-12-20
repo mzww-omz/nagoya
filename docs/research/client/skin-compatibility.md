@@ -1,8 +1,17 @@
 # Skin compatibility matrix and conformance plan
 
 Companion to `skinning.md`. This document tracks **research and
-verification status**, not implemented support. No nagoya! skin resolver
-exists yet, and no actual-client skin conformance run has been performed.
+verification status**. Updated 2026-12-20 (branch
+`research/stable-skinning`): a nagoya! skin resolver **now exists**
+(`crates/nagoya-client-skin` on `feat/client-foundation`, merged base of
+this branch) with a passing F00–F11 conformance suite (174 tests across
+`nagoya-client-skin` + `nagoya-client-render`), so S1 status below is
+partially achieved; no actual-client skin conformance run has been
+performed (stable BLOCKED on the dev host per ADR-0012; procedures in
+`skin-behavioral-tests.md` §4). See `skinning.md` §15 for the
+reference-confirmed semantics established this cycle,
+`skin-resource-catalog.md` for the full element catalog, and
+`skin-implementation-gap-analysis.md` for the implementation audit.
 
 ## 1. Status model
 
@@ -16,6 +25,12 @@ exists yet, and no actual-client skin conformance run has been performed.
 | **OPEN** | A compatibility question remains unresolved and has a concrete test below |
 | **DEFER** | Deliberately outside the first legacy-gameplay-skin milestone |
 
+Mission evidence labels (2026-12-20 cycle, used across the companion
+documents): **OBSERVED** (actual client), **INSPECTED** (authorized
+implementation inspection), **DOCUMENTED** ≡ PUB above, **REFERENCE** ≡
+REF above, **INFERRED**, **UNKNOWN** ≡ OPEN, **CONFLICTING** (sources
+disagree), **PROPOSED** ≡ SPEC above.
+
 ### 1.2 Conformance levels
 
 Adapted from ADR-0006; a feature occupies only one level at a time.
@@ -23,9 +38,9 @@ Adapted from ADR-0006; a feature occupies only one level at a time.
 | Level | Required evidence | Current status |
 |---|---|---|
 | **S0 — specified** | Public/reference evidence and an original requirement exist | All features in this document |
-| **S1 — fixture-tested** | Independently generated fixtures pass against nagoya! | **None yet** |
-| **S2 — cross-client compared** | Same fixture run against nagoya! and a comparison client; logical outcomes recorded | **None yet** |
-| **S3 — actual-client verified** | Actual stable/lazer client result recorded with version, host, fixture hash, and PASS/FAIL/BLOCKED/NOT TESTED | **None yet** |
+| **S1 — fixture-tested** | Independently generated fixtures pass against nagoya! | **Partial** — F00–F11 core families pass (174 tests, 2026-12-20); catalog-breadth, cursor, mania-breadth, taiko-prefix and profile-divergence fixtures NOT yet implemented (see gap analysis) |
+| **S2 — cross-client compared** | Same fixture run against nagoya! and a comparison client; logical outcomes recorded | **None yet** (procedures BT-D01…D15 defined in `skin-behavioral-tests.md` §4) |
+| **S3 — actual-client verified** | Actual stable/lazer client result recorded with version, host, fixture hash, and PASS/FAIL/BLOCKED/NOT TESTED | **None yet** — stable BLOCKED on dev host (ADR-0012); macOS lab procedures defined but NOT TESTED this cycle |
 
 A public wiki statement alone never promotes a feature to S3. “Supported”
 may be used for a feature only after its required S1 tests pass;
@@ -114,22 +129,44 @@ claim that the feature has been implemented.
 | SK-F74 | Lazer serialized layout JSON | REF | Not legacy INI; separate future profile | DEFER |
 | SK-F75 | Lazer editor/argon/triangles components | REF | Outside legacy gameplay-skin milestone | DEFER |
 | SK-F76 | Original default skin and fixture provenance | SPEC | Synthesized geometry/PCM only | SPEC; all fixtures |
+| SK-F77 | Inline `//` comment stripping | REF (established 2026-12-20: `LegacyDecoder.StripComments` cuts at first `//` index>0) | Reference profile strips; strict keeps full-line only; stable comparison BT-D01 | OPEN-02 (stable UNKNOWN); GAP-P01 |
+| SK-F78 | Unknown-section fallback | REF (established: unknown section resets to `[General]`, `LegacyDecoder.ParseStreamInto`) | Reference profile parses following keys as General; strict isolates; BT-D02 | OPEN (stable UNKNOWN); GAP-P02 |
+| SK-F79 | Boolean integer acceptance | REF (`genericLookup` accepts any int, ppy/osu#18579) vs PUB (0/1 only) — CONFLICTING | Profile-selectable; BT-D03 | CONFLICTING; GAP-P03 |
+| SK-F80 | Combo colour list model | REF (append in file order, duplicates accumulate, 0-based modulo) vs nagoya slot model; PUB internally inconsistent — CONFLICTING | Reference profile append-list; BT-D04 | CONFLICTING/OPEN-03; GAP-P04 |
+| SK-F81 | Version gates on element semantics | REF (8 gates established, skinning.md §15.2) + PUB (Versions changelog) | Data-driven gates against resolved version | NOT IMPLEMENTED; GAP-R04; BT-D15 |
+| SK-F82 | Per-element animation timing classes | REF (judgements 60fps, followpoint config-rate looping, sliderb empty-separator velocity-scaled, mania 20fps/30ms/LightFramePerSecond, catcher config-rate) + PUB (FAQ exceptions) | Registry timing-class metadata | NOT IMPLEMENTED; GAP-R05/R07; BT-D05/D06 |
+| SK-F83 | `AnimationFramerate` ≤ 0 semantics | REF (`1000/frameCount`, one second total) + PUB (default −1 = one second) vs nagoya 60 fps default | Profile decision required | Divergence recorded; GAP-P07; BT-D05 |
+| SK-F84 | Taiko sample `taiko-` prefix | REF (`LegacyTaikoSampleInfo` inserts prefix into every candidate) | Ruleset-aware candidate generation | NOT IMPLEMENTED; GAP-R07 |
+| SK-F85 | Sample basename fallback + `Gameplay/` prefix candidates | REF (`getFallbackSampleNames`, `HitSampleInfo.LookupNames`) | Candidate generation extension | NOT IMPLEMENTED; GAP-R07; stable relevance UNKNOWN |
+| SK-F86 | Beatmap-local skin semantics | REF (`LegacyBeatmapSkin`: config from `.osu`, HD disabled, version suppressed, offset-inclusive combo index, custom banks enabled, mania config disabled, 3 independent switches) + PUB (FAQ) | Beatmap provider wiring in `nagoya-client-beatmap` | NOT IMPLEMENTED; GAP-R14; BT-D08 |
+| SK-F87 | Cursor family resources | PUB (`Skinning/Interface` cursor section) + REF (`LegacyCursor`/`LegacyCursorTrail`, trail mode by `cursormiddle` provider coherence, ripple frames, `star2` rename) | Registry + resolver + render wiring | NOT IMPLEMENTED; GAP-R02; fixture `cursor` ready |
+| SK-F88 | Mania coordinate transforms | REF (×1.6 scale, HitPosition clamp [240,480], ColumnWidth default 48 logical, ColumnLineWidth default 2 unscaled) + PUB (480-baseline) | Transform layer in mania config | NOT IMPLEMENTED; GAP-P11/P12; BT-D12 |
+| SK-F89 | Full `[Mania]` key breadth (~55 keys) | PUB (`Skinning/skin.ini` `[Mania]` + Blank templates) + REF (`LegacyManiaSkinDecoder`) | Typed per-keycount config extension | NOT IMPLEMENTED; GAP-P11 |
+| SK-F90 | Full element catalog coverage | PUB (osu! 47, taiko 32, catch 18, mania 33, Interface 158, Sounds 107) | Registry data tables from `skin-resource-catalog.md` | NOT IMPLEMENTED (~60 representative assets); GAP-R01/R19 |
+| SK-F91 | Case-insensitive lookup policy | UNKNOWN (host-dependent; stable Windows case-insensitive FS) | Deterministic proposed fallback policy | OPEN-04; GAP-R09; BT-D10 |
+| SK-F92 | `.osk` root-folder normalization | UNKNOWN (reference importer behavior not fully determined from pinned tree) | Policy decision after lab evidence | OPEN-10; GAP-R10; BT-D11 |
+| SK-F93 | Interlaced/palette/16-bit PNG handling | INSPECTED (nagoya rejects interlaced; palette transparency undetected) | Decoder capability extension | GAP-R11/R12; BT-D13 |
+| SK-F94 | `.jpg` element formats | PUB (`menu-background.jpg` jpg-only; pause-overlay/fail-background jpg allowed, png preferred) | Per-element format lists in registry | NOT IMPLEMENTED (png-only candidates); GAP-R13 |
 
 ## 3. Unresolved requirements register
 
-These are research blockers for **compatibility claims**, not reasons to
-stop building an independent resolver. Each has a bounded next action.
+Updated 2026-12-20: several questions now have **established reference
+behavior** (REFERENCE, skinning.md §15) — what remains open is the
+**stable** side, with a defined differential procedure (BT-D*) in
+`skin-behavioral-tests.md` §4 for each. No unresolved item may be
+closed by assumption. Close it with a cited public source, a pinned
+reference symbol, or an actual-client result.
 
 | ID | Question | Why it matters | Next evidence action |
 |---|---|---|---|
 | OPEN-01 | How should a version newer than the client supports be handled? | Prevents silent semantic changes after upgrades | Compare one future-version fixture in stable/lazer; record warning and selected semantics |
-| OPEN-02 | Exact inline-comment, duplicate-line, and legacy-encoding rules | Affects real-world INI parsing and metadata | Byte-level fixture matrix on stable and lazer; record accepted text and resulting values |
-| OPEN-03 | Duplicate scalar and combo-color ordering/index offsets | Changes colors and settings throughout gameplay | Ordered color fixture with distinct channel values and combo offsets |
+| OPEN-02 | Exact inline-comment, duplicate-line, and legacy-encoding rules **in stable** | Affects real-world INI parsing and metadata | Reference behavior established (skinning.md §15.1: inline `//` stripped; last-wins duplicates; UTF-8+BOM). Stable side: run BT-D01 (inline comments) and encoding fixtures on the macOS lab |
+| OPEN-03 | Duplicate scalar and combo-color ordering/index offsets **in stable** | Changes colors and settings throughout gameplay | Reference model established (append-in-file-order, 0-based modulo; wiki text CONFLICTING). Stable side: BT-D04 ordered colour fixture with distinct channel values |
 | OPEN-04 | Case sensitivity and case-colliding resource names | Host-dependent lookup would break determinism/security | Same package on Windows, Linux, macOS; record selected entry or error |
-| OPEN-05 | Stable HD threshold and beatmap-local exceptions | Selects different pixels and scale | SD/HD marker fixture at heights around 800 px and in beatmap-local resources |
-| OPEN-06 | Animation gaps, static/frame-zero precedence, separators, BPM/event timing | Changes visible frame sequence and timing | Per-element marker animations; record selected frames at controlled timestamps |
-| OPEN-07 | Custom sample-bank suffix and universal fallback details | Selects wrong hitsound or unintended bank | Distinct PCM marker per bank/suffix; compare captured trigger identity |
-| OPEN-08 | Mania duplicate keycounts, invalid arrays, and missing-keycount fallback | Changes stage layout and note images | Keycount/array fixture matrix with numeric marker assets |
+| OPEN-05 | Stable HD threshold and beatmap-local exceptions | Selects different pixels and scale | Reference behavior established (beatmap skins disable HD lookup entirely). Stable side: BT-D07 (800 px threshold) and BT-D08 (beatmap-local order) |
+| OPEN-06 | Animation gaps, static/frame-zero precedence, separators, BPM/event timing **in stable** | Changes visible frame sequence and timing | Reference behavior established (§15.4: stop at first gap; per-element timing classes). Stable side: BT-D05 (frame durations), BT-D06 (gap), BT-D15 (version gates) |
+| OPEN-07 | Custom sample-bank suffix and universal fallback details **in stable** | Selects wrong hitsound or unintended bank | Reference behavior established (§15.4: LookupNames order, basename fallback, EndsWith filtering, universal last). Stable side: BT-D09 tone-identified capture |
+| OPEN-08 | Mania duplicate keycounts, invalid arrays, and missing-keycount fallback **in stable** | Changes stage layout and note images | Reference behavior established (first-wins duplicates; invalid entries read as 0; empty default config synthesized). Stable side: BT-D12 keycount/array fixture matrix |
 | OPEN-09 | Tint, grayscale, blend, and alpha equations | Affects visual conformance without changing logical lookup | Small known RGBA markers; compare numerical output where capture permits |
 | OPEN-10 | Archive root/subfolder and conflicting-name normalization | Determines whether valid packages import identically | Sorted ZIP fixtures with root folder, nested entries, duplicates, and case collisions |
 | OPEN-11 | Exact fallback order for every element class | A single global chain may be wrong for beatmap colors/samples/layouts | Provider-marker fixture for texture/config/color/sample/drawable lookups |
