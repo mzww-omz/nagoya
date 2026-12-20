@@ -527,7 +527,7 @@ results [OBSERVED-PUB] `Client/Keyboard_shortcuts`.
 **[PROPOSED]** A skin switch increments a generation number. New lookups
 use the new generation; existing gameplay keeps its old immutable resource
 handles until the play session ends. Reload during active gameplay is
-either deferred or performed at a explicitly defined pause boundary—never
+either deferred or performed at an explicitly defined pause boundary—never
 halfway through constructing a frame. All lookups and decoded resources
 are keyed by package hash and generation policy, so stale entries are
 unreachable even before eviction.

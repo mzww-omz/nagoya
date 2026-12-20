@@ -539,7 +539,7 @@ reaction), which is what actually matters for gameplay.
 4. Convert frames to milliseconds using the camera's frame rate.
 
 **Software method**:
-1. Record input event timestamps (hardware) and the frame in which
+1. Record source/receipt input timestamps with provenance and the frame in which
    the corresponding visual change is presented.
 2. The difference is the input-to-photon latency.
 3. Log percentiles over a session.
