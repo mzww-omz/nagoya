@@ -59,14 +59,14 @@ An earlier working count of the Interface page (158) did not survive verificatio
 registered in §9 (item C-1); the pinned wiki page is ground truth.
 
 | Catalog | Rows in this document | Direct count of pinned wiki page | Status |
-|---|:-:|:-:|:-:|---|
+|---|:-:|:-:|---|
 | osu! elements (§4.1) | 47 | 47 (45 element headings + `sliderendmiss`/`slidertickmiss` in an alternate table format) | match |
 | osu!taiko elements (§4.2) | 32 | 32 (31 headings + `taiko-barline` in a `####` infobox block) | match |
 | osu!catch elements (§4.3) | 18 | 18 | match |
 | osu!mania elements (§4.4) | 33 | 33 (32 headings + `mania-noteSH`, whose heading omits `.png`) | match |
-| Interface elements (§5) | **161** | 158 | **161** element headings | **CONFLICTING** — Appendix B states 158; its own breakdown sums to 160 and counts 31 mod icons where the page has 32 (§9 C-1) |
-| Sound files (§6) | 110 rows = **107 concrete** unique filenames + 3 templates | 107 "incl. templated" | 110 unique mentioned names, of which 107 concrete | **CONFLICTING** (wording) — 107 matches the concrete count; the 3 templates are additional (§9 C-2) |
-| skin.ini keys (§7) | 104 = 17 `[General]` + 17 `[Colours]` + 6 `[Fonts]` + 3 `[CatchTheBeat]` + 61 `[Mania]` | 17 + 18 + 6 + 3 + 59 | 17 + 17 + 6 + 3 + 61 | **CONFLICTING** for `[Colours]` (17, not 18) and `[Mania]` (61, not 59) (§9 C-3, C-4) |
+| Interface elements (§5) | **161** | **161** element headings (32 mod icons) | **CONFLICTING** with the earlier working count of 158 (its breakdown sums to 160 and counts 31 mod icons) — §9 C-1; pinned page is ground truth |
+| Sound files (§6) | 110 rows = **107 concrete** unique filenames + 3 templates | 110 unique mentioned names, of which 107 concrete | match on the concrete count (107); the 3 templates are additional — §9 C-2 wording note |
+| skin.ini keys (§7) | 104 = 17 `[General]` + 17 `[Colours]` + 6 `[Fonts]` + 3 `[CatchTheBeat]` + 61 `[Mania]` | 17 + 17 + 6 + 3 + 61 | **CONFLICTING** with the earlier working count for `[Colours]` (17, not 18) and `[Mania]` (61, not 59) — §9 C-3, C-4 |
 
 ---
 

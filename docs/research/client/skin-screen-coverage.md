@@ -376,7 +376,7 @@ fade-out), Centre origin, beatmap-skinnable [DOC §7.8].
 | `hit100k.png` | Judgement burst (100k). | Centre · — | Yes — `hit100k-{n}.png` | All | DOC §7.8 | **U** (absent from registry [INS `registry.rs`]) |
 | `particle50.png`, `particle100.png`, `particle300.png` | Hit particles; require the corresponding `hit*.png` to be skinned; `particle100` serves `hit100`/`hit100k`, `particle300` serves `hit300`/`hit300g`/`hit300k`. | Centre · 7x7 | No | All | DOC §3.6; REF L§9.1 | U |
 | `comboburst.png` (+ `comboburst-{n}.png`) | One image of the set appears at a combo milestone; should face right; can be disabled in Options; v2.2- shared with osu!catch, v2.3+ osu! only. | Centre · — | No (set selection) | 2.2/2.3 boundary | DOC §3.1, §2.1 | P (registry; not rendered) |
-| comboburst config | Random order; milestone sound list. | `ComboBurstRandom` (0), `CustomComboBurstSounds` (comma-split list of positive integers) | — | — | All | DOC §2.2 | P with **type mismatch**: nagoya implements `CustomComboBurstSounds` as BOOL [INS `config.rs`]; `ComboBurstRandom` missing |
+| comboburst config | Random order; milestone sound list (config row, no image). | `ComboBurstRandom` (0), `CustomComboBurstSounds` (comma-split list of positive integers) | — | All | DOC §2.2 | P with **type mismatch**: nagoya implements `CustomComboBurstSounds` as BOOL [INS `config.rs`]; `ComboBurstRandom` missing |
 
 ### 4.5 HUD: scorebar, score numbers, leaderboard numbers, input overlay [gameplay]
 
