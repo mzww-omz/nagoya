@@ -81,6 +81,46 @@ REST-level checks; the actual client ran as `lablazer` (user_id 4).
 - Secrets redacted: lab passwords and tokens appear only in the
   git-ignored `tools/client-lab/work/` directory, never in this report.
 
+### Measured operational results (synthetic load, 2026-12-20)
+
+Reproducible generator: `tools/client-lab/scripts/load_test.py`
+(configuration via environment variables; no hardcoded secrets).
+
+- **Host**: the lab host from the table above (Ubuntu 24.04.4 LTS
+  x86_64, 4 cores / 4 GiB RAM); Nagoya release build + PostgreSQL
+  (Docker) + load generator all on the same host, loopback HTTP
+  (no TLS proxy in the load path).
+- **Workload**: 8 concurrent workers × 25 iterations × 3 rounds
+  (2472 requests total). Per iteration: OAuth password grant →
+  `GET /api/v2/me` → `GET /api/v2/chat/channels` → solo score token
+  creation; every 10th iteration a full score submission (accuracy
+  recomputation + rosu-pp path). One test account.
+- **Throughput / errors**: round 1: 824 requests in 3.36 s
+  (245.5 req/s); round 2: 3.41 s (241.7 req/s); round 3: 3.60 s
+  (229.1 req/s). **0 errors; every response 200.**
+- **Latencies (round 1, ms)**: `oauth_token` p50 42.8 / p95 119.4 /
+  max 183.3 (Argon2id verification dominates); `get_me` p50 14.3 /
+  p95 41.8; `chat_channels` p50 17.5 / p95 53.2; `score_token_create`
+  p50 29.2 / p95 62.6; `score_submit` p50 66.0 / p95 131.0 /
+  max 145.6.
+- **Resources**: server RSS 30 MB (warm idle) → 89.7 MB after round 1
+  → 89.8 MB after round 2 → 90.0 MB after round 3 — stabilized
+  (+0.3 MB over 1648 further requests; no leak observed at this
+  scale). PostgreSQL connections 5 → 9 (pool growth), then stable.
+- **Maintenance task observed live**: 10 pending tokens force-expired
+  via SQL were transitioned to `expired` on the first maintenance tick
+  after deploying the binary containing `32c81b5` (log:
+  `expired score tokens expired=10`; pending 528 → 518).
+- **Client resilience during load**: the actual client (pid 322251)
+  survived all three load rounds and a further server restart,
+  reconnecting automatically (notifications WS tunnel, chat ack 200,
+  metadata hub connected count 8).
+- **Limitations**: single host, loopback, one account, synthetic
+  workload, ~10 minutes total — **not a long-duration soak test**;
+  no multi-instance deployment tested; figures describe this modest
+  lab host, not a general benchmark. A multi-hour soak and a
+  two-instance deployment test remain future work.
+
 ---
 
 ## v0.4.0 verification (2026-12-20, UTC) — Playable Lazer

@@ -125,6 +125,11 @@ treat these hashes as reusable authentication secrets, ADR-0005).
 - **Graceful shutdown**: SIGTERM/Ctrl+C stops acceptance, drains and
   aborts the maintenance task; pending score tokens survive restarts
   in PostgreSQL, so client retries after a restart succeed.
+- **Measured baseline** (v0.4.1 lab, 4 cores / 4 GiB, single host;
+  details in the verification report): ~230–245 req/s mixed lazer REST
+  load with 0 errors; server RSS stabilized at ~90 MB under load;
+  full score submissions (accuracy recomputation + pp) p50 ≈ 66 ms.
+  Treat these as lab figures, not capacity guarantees.
 
 ## Known limitations (v0.4.1)
 
