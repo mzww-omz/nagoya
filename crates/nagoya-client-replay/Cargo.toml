@@ -1,0 +1,20 @@
+[package]
+name = "nagoya-client-replay"
+description = "Native NGRP versioned binary replay format (deterministic encode/decode, playback, verify) for the nagoya! client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-client-gameplay = { path = "../nagoya-client-gameplay" }
+nagoya-client-input = { path = "../nagoya-client-input" }
+nagoya-client-platform = { path = "../nagoya-client-platform" }
+nagoya-domain = { path = "../nagoya-domain" }
+thiserror.workspace = true
+
+[dev-dependencies]
+# Test fixtures build synthetic .osu beatmaps in code and compile them via
+# nagoya-client-gameplay::compile_osu, which takes a nagoya-client-beatmap
+# Beatmap. Used by tests only; the replay format itself never parses beatmaps.
+nagoya-client-beatmap = { path = "../nagoya-client-beatmap" }
