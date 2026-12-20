@@ -24,6 +24,7 @@ ruleset extension, framework evaluation, and an implementation roadmap.
 | [rulesets.md](rulesets.md) | Ruleset extension + interoperability | Ruleset plugin architecture, beatmap/replay format support, Nagoya protocol integration |
 | [framework-evaluation.md](framework-evaluation.md) | Framework evaluation | Rendering, audio, input, UI framework comparison with licensing, maintenance, performance, portability analysis |
 | [implementation-roadmap.md](implementation-roadmap.md) | Client architecture proposal | Two presentation styles (old-skool + modern), shared gameplay infrastructure, SDK integration, theme packages, phased roadmap |
+| [stable-behavioral-study.md](stable-behavioral-study.md) | osu!stable behavioral study | Black-box/public-documentation study of stable input, timing, audio, navigation, state transitions and interop; measurable benchmark tables; original nagoya! engineering requirements (REQ-IN/TI/AU/UX/ST/INT); reproducible lab measurement plan (M1–M6) |
 
 ## Evidence labeling convention
 

@@ -533,7 +533,17 @@ spinners; judge inputs; show results.
 
 ---
 
-## 8. Risk assessment
+## 8. Behavioral benchmarks and engineering requirements
+
+Measurable osu!stable behavioral benchmarks (input, timing, audio,
+navigation, state transitions, interoperability) and the original
+nagoya! engineering requirements derived from them — REQ-IN-01…06,
+REQ-TI-01…05, REQ-AU-01…03, REQ-UX-01…07, REQ-ST-01…04,
+REQ-INT-01…03, with reproducible measurement procedures M1–M6 — are
+specified in [stable-behavioral-study.md](stable-behavioral-study.md).
+Phase milestones above should be verified against those targets.
+
+## 9. Risk assessment
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
@@ -548,7 +558,7 @@ spinners; judge inputs; show results.
 
 ---
 
-## 9. Success criteria
+## 10. Success criteria
 
 The nagoya! client v0.1.0 is successful when:
 
