@@ -1,17 +1,24 @@
 //! Submission validation: identity, ownership, statistics and accuracy.
 
-use nagoya_domain::{BeatmapId, BeatmapMetadata, RankingCategory, Ruleset, UserId};
+use nagoya_domain::{BeatmapId, BeatmapMetadata, ClientKind, RankingCategory, Ruleset, UserId};
 use thiserror::Error;
 
+use crate::lazer::COMBO_INCREASING_RESULTS;
 use crate::mods::validate_mods;
 use crate::submission::{ScoreSubmission, ValidatedScore};
-use nagoya_domain::{AccuracySource, HitCounts, UnrankedReason};
+use nagoya_domain::{AccuracySource, Grade, HitCounts, UnrankedReason};
 
 /// Tolerance for the client-reported vs server-recomputed accuracy
 /// cross-check, in percentage points. Lazer reports full-precision
 /// accuracy, so the tolerance only absorbs floating-point noise while
 /// still catching tampering.
 pub const ACCURACY_TOLERANCE_PP: f64 = 0.01;
+
+/// Tolerance for grade-vs-accuracy consistency bounds, in percentage
+/// points. Absorbs one-ulp differences between the client's double
+/// division and the server's exact rational recomputation at rank
+/// cutoff boundaries.
+const GRADE_TOLERANCE_PP: f64 = 1e-6;
 
 /// A submission rejection. Every variant is an explicit, logged state;
 /// rejected submissions are never persisted.
@@ -67,6 +74,12 @@ pub enum ScoreRejection {
     NegativeScore,
     #[error("client-reported accuracy outside 0-100: {0}")]
     AccuracyOutOfRange(f64),
+    #[error("achieved judgement weight {achieved} exceeds the maximum possible {maximum}")]
+    AchievedExceedsMaximum { achieved: u64, maximum: u64 },
+    #[error("claimed grade {grade:?} is inconsistent with the recomputed accuracy {accuracy}%")]
+    GradeAccuracyMismatch { grade: Grade, accuracy: f64 },
+    #[error("judgement statistics are inconsistent: {0}")]
+    InconsistentStatistics(&'static str),
 }
 
 /// Recompute a play's accuracy (percent) from its judgement counts.
@@ -139,6 +152,92 @@ fn has_score_v2(submission: &ScoreSubmission) -> bool {
     }
 }
 
+/// Grade-vs-accuracy consistency bounds for lazer submissions.
+///
+/// Evidence: ppy/osu @ `88a1332` `ScoreProcessor.RankFromScore`
+/// (cutoffs X = 100% exactly, S ≥ 95%, A ≥ 90%, B ≥ 80%, C ≥ 70%),
+/// `OsuScoreProcessor`/`TaikoScoreProcessor` (S/X downgraded to A when
+/// any `miss` result exists), `CatchScoreProcessor` (pure accuracy
+/// cutoffs), `ManiaScoreProcessor` (S upgraded to X when no
+/// good/ok/meh/miss results exist), and mod `AdjustRank` (Hidden/
+/// Flashlight map X→XH, S→SH — silver grades imply the same base
+/// rank). Every check is a one-directional bound implied by the pinned
+/// rank functions, so an honest client never trips them.
+fn check_grade_consistency(
+    submission: &ScoreSubmission,
+    accuracy_percent: f64,
+) -> Result<(), ScoreRejection> {
+    let grade = submission.grade;
+    let mismatch = || ScoreRejection::GradeAccuracyMismatch {
+        grade,
+        accuracy: accuracy_percent,
+    };
+    let acc = accuracy_percent;
+    match grade {
+        Grade::XH | Grade::X => {
+            // X always implies at least the S cutoff.
+            if acc < 95.0 - GRADE_TOLERANCE_PP {
+                return Err(mismatch());
+            }
+            match submission.ruleset {
+                // osu!/taiko/catch: X requires accuracy == 100%
+                // exactly (base RankFromScore); a miss downgrade makes
+                // S-with-miss an A, never an X.
+                Ruleset::Osu | Ruleset::Taiko | Ruleset::Catch => {
+                    if acc < 100.0 - GRADE_TOLERANCE_PP {
+                        return Err(mismatch());
+                    }
+                }
+                // mania: S is upgraded to X only when no
+                // good/ok/meh/miss results exist.
+                Ruleset::Mania => {
+                    if let Some(stats) = submission.judgement_stats.filter(|s| s.complete) {
+                        let imperfect = stats.statistics.good
+                            + stats.statistics.ok
+                            + stats.statistics.meh
+                            + stats.statistics.miss;
+                        if imperfect > 0 {
+                            return Err(mismatch());
+                        }
+                    }
+                }
+            }
+        }
+        Grade::SH | Grade::S => {
+            if acc < 95.0 - GRADE_TOLERANCE_PP {
+                return Err(mismatch());
+            }
+            // osu!/taiko downgrade S to A when any miss exists, so an
+            // honest S/SH carries no miss results.
+            if matches!(submission.ruleset, Ruleset::Osu | Ruleset::Taiko) {
+                if let Some(stats) = submission.judgement_stats.filter(|s| s.complete) {
+                    if stats.statistics.miss > 0 {
+                        return Err(mismatch());
+                    }
+                }
+            }
+        }
+        Grade::A => {
+            if acc < 90.0 - GRADE_TOLERANCE_PP {
+                return Err(mismatch());
+            }
+        }
+        Grade::B => {
+            if acc < 80.0 - GRADE_TOLERANCE_PP {
+                return Err(mismatch());
+            }
+        }
+        Grade::C => {
+            if acc < 70.0 - GRADE_TOLERANCE_PP {
+                return Err(mismatch());
+            }
+        }
+        // D, F, N carry no positive accuracy bound.
+        Grade::D | Grade::F | Grade::N => {}
+    }
+    Ok(())
+}
+
 /// Validate a submission against the official beatmap metadata and the
 /// authenticated user.
 ///
@@ -196,51 +295,145 @@ pub fn validate_submission(
     if submission.perfect && submission.counts.n_miss > 0 {
         return Err(ScoreRejection::PerfectWithMisses);
     }
-    // Combo cannot exceed the counted judgements (mania combo is not
-    // meaningful and not checked).
-    if submission.ruleset != Ruleset::Mania {
-        let hits = submission.counts.total(submission.ruleset);
-        if submission.max_combo > hits {
-            return Err(ScoreRejection::ComboExceedsHits {
-                combo: submission.max_combo,
-                hits,
-            });
+    // Combo bound. With complete lazer statistics the maximum
+    // statistics count every combo-increasing judgement exactly (each
+    // judgement contributes its maximum result once), giving a hard
+    // upper bound. For stable submissions the counted judgements bound
+    // the combo (mania combo is not meaningful and not checked). Lazer
+    // submissions without complete statistics cannot be combo-verified
+    // — the mapped HitCounts bound does not model tick/repeat combo
+    // increments and would false-reject honest plays — and are already
+    // non-competitive via unverified accuracy.
+    // Complete lazer statistics means: all result names known, counts
+    // in range, AND a non-empty maximum statistics dictionary (an
+    // empty maximum means the client submitted none — no verification
+    // evidence, fall back to the unverified path).
+    let full_stats = submission
+        .judgement_stats
+        .filter(|s| s.complete && !s.maximum_statistics.is_empty());
+    match full_stats {
+        Some(stats) => {
+            let bound = stats.maximum_statistics.total_of(COMBO_INCREASING_RESULTS);
+            if submission.max_combo > bound {
+                return Err(ScoreRejection::ComboExceedsHits {
+                    combo: submission.max_combo,
+                    hits: bound,
+                });
+            }
+        }
+        None => {
+            if submission.ruleset != Ruleset::Mania
+                && matches!(submission.client_kind, ClientKind::Stable { .. })
+            {
+                let hits = submission.counts.total(submission.ruleset);
+                if submission.max_combo > hits {
+                    return Err(ScoreRejection::ComboExceedsHits {
+                        combo: submission.max_combo,
+                        hits,
+                    });
+                }
+            }
         }
     }
 
-    // Accuracy: recompute server-side whenever the counts determine it.
-    let recomputed = recompute_accuracy(
-        submission.ruleset,
-        &submission.counts,
-        has_score_v2(submission),
-    );
-    let (accuracy_percent, accuracy_source) = match (submission.client_accuracy, recomputed) {
-        (None, computed) => {
-            // Stable submissions carry no accuracy: the server value is
-            // authoritative.
-            (computed.unwrap_or(0.0), AccuracySource::ServerComputed)
+    // Accuracy: recompute server-side whenever the submitted evidence
+    // determines it. Complete lazer judgement statistics (achieved +
+    // maximum results) determine the accuracy exactly under the pinned
+    // judgement-weight model (crate::lazer); otherwise fall back to the
+    // mapped-count recomputation, and finally to the client-reported
+    // value (recorded as unverified, never competitive).
+    let (accuracy_percent, accuracy_source, statistics_conserved) = match full_stats {
+        Some(stats) => {
+            let (achieved, maximum) = crate::lazer::accuracy_weight_sums(
+                submission.ruleset,
+                &stats.statistics,
+                &stats.maximum_statistics,
+            );
+            if maximum == 0 {
+                // No accuracy-affecting judgements: accuracy is
+                // undefined; record the client value as unverified.
+                match submission.client_accuracy {
+                    Some(client) => {
+                        if !(0.0..=100.0).contains(&client) {
+                            return Err(ScoreRejection::AccuracyOutOfRange(client));
+                        }
+                        (client, AccuracySource::ClientReported, false)
+                    }
+                    None => (0.0, AccuracySource::ClientReported, false),
+                }
+            } else {
+                if achieved > maximum {
+                    return Err(ScoreRejection::AchievedExceedsMaximum { achieved, maximum });
+                }
+                let recomputed = 100.0 * achieved as f64 / maximum as f64;
+                let client = submission.client_accuracy.unwrap_or(recomputed);
+                if !(0.0..=100.0).contains(&client) {
+                    return Err(ScoreRejection::AccuracyOutOfRange(client));
+                }
+                if (client - recomputed).abs() > ACCURACY_TOLERANCE_PP {
+                    return Err(ScoreRejection::AccuracyMismatch { client, recomputed });
+                }
+                // Judgement conservation: every judgement produces
+                // exactly one achieved result and one maximum result,
+                // so a passed play's totals must match. A violation is
+                // insufficient evidence for competitive verification
+                // (never a silent acceptance; documented as
+                // inconsistent_statistics).
+                let conserved = !submission.passed
+                    || stats.statistics.total() == stats.maximum_statistics.total();
+                (recomputed, AccuracySource::ServerComputed, conserved)
+            }
         }
-        (Some(client), Some(recomputed)) if submission.accuracy_cross_checkable => {
-            if !(0.0..=100.0).contains(&client) {
-                return Err(ScoreRejection::AccuracyOutOfRange(client));
-            }
-            if (client - recomputed).abs() > ACCURACY_TOLERANCE_PP {
-                return Err(ScoreRejection::AccuracyMismatch { client, recomputed });
-            }
-            (recomputed, AccuracySource::ServerComputed)
-        }
-        (Some(client), _) => {
-            // Counts do not fully determine accuracy (lazer slider-tick
-            // scoring): record the client value, unverified.
-            if !(0.0..=100.0).contains(&client) {
-                return Err(ScoreRejection::AccuracyOutOfRange(client));
-            }
-            (client, AccuracySource::ClientReported)
+        None => {
+            let recomputed = recompute_accuracy(
+                submission.ruleset,
+                &submission.counts,
+                has_score_v2(submission),
+            );
+            let (accuracy_percent, accuracy_source) = match (submission.client_accuracy, recomputed)
+            {
+                (None, computed) => {
+                    // Stable submissions carry no accuracy: the server
+                    // value is authoritative.
+                    (computed.unwrap_or(0.0), AccuracySource::ServerComputed)
+                }
+                (Some(client), Some(recomputed)) if submission.accuracy_cross_checkable => {
+                    if !(0.0..=100.0).contains(&client) {
+                        return Err(ScoreRejection::AccuracyOutOfRange(client));
+                    }
+                    if (client - recomputed).abs() > ACCURACY_TOLERANCE_PP {
+                        return Err(ScoreRejection::AccuracyMismatch { client, recomputed });
+                    }
+                    (recomputed, AccuracySource::ServerComputed)
+                }
+                (Some(client), _) => {
+                    // Counts do not fully determine accuracy: record
+                    // the client value, unverified.
+                    if !(0.0..=100.0).contains(&client) {
+                        return Err(ScoreRejection::AccuracyOutOfRange(client));
+                    }
+                    (client, AccuracySource::ClientReported)
+                }
+            };
+            (accuracy_percent, accuracy_source, true)
         }
     };
     // Defensive: the authoritative value must be finite and in range.
     if !accuracy_percent.is_finite() || !(0.0..=100.0).contains(&accuracy_percent) {
         return Err(ScoreRejection::AccuracyOutOfRange(accuracy_percent));
+    }
+
+    // Grade consistency (lazer only): the claimed grade must be
+    // compatible with the server-recomputed accuracy under the pinned
+    // rank cutoffs (ppy/osu @ 88a1332 ScoreProcessor.RankFromScore and
+    // the ruleset overrides). The checks are one-directional bounds
+    // derived from the pinned rank functions, so an honest client can
+    // never trip them; inflated grade claims are rejected.
+    if submission.passed
+        && accuracy_source == AccuracySource::ServerComputed
+        && matches!(submission.client_kind, ClientKind::Lazer { .. })
+    {
+        check_grade_consistency(submission, accuracy_percent)?;
     }
 
     // Competitive eligibility.
@@ -251,6 +444,8 @@ pub fn validate_submission(
         unranked_reason = Some(UnrankedReason::UnrankedBeatmap);
     } else if accuracy_source == AccuracySource::ClientReported {
         unranked_reason = Some(UnrankedReason::AccuracyUnverified);
+    } else if !statistics_conserved {
+        unranked_reason = Some(UnrankedReason::InconsistentStatistics);
     } else if !mod_outcome.known {
         unranked_reason = Some(UnrankedReason::UnsupportedMods);
     }
@@ -319,6 +514,7 @@ mod tests {
                 n_katu: 0,
                 n_miss: 5,
             },
+            judgement_stats: None,
             total_score: 1_000_000,
             max_combo: 500,
             perfect: false,
@@ -554,5 +750,283 @@ mod tests {
         let outcome = validate(&sub).unwrap();
         assert!(outcome.competitive);
         assert_eq!(outcome.ranking_category, RankingCategory::Relax);
+    }
+
+    // --- Lazer full-statistics validation (v0.4.1) ---
+    //
+    // Differential fixtures: expected accuracies are hand-computed from
+    // the pinned judgement-weight tables (ppy/osu @ 88a1332
+    // ScoreProcessor.GetBaseScoreForResult + ruleset overrides), not
+    // from the implementation under test.
+
+    /// `client_accuracy` is in percent (0-100), matching the domain
+    /// convention (the gateway converts the client's 0-1 fraction).
+    fn lazer_submission(
+        statistics: &[(&str, u32)],
+        maximum: &[(&str, u32)],
+        client_accuracy_percent: f64,
+        grade: Grade,
+        max_combo: u32,
+    ) -> ScoreSubmission {
+        use nagoya_domain::{JudgementStatistics, LazerJudgementStats};
+        use std::collections::HashMap;
+        let to_stats = |pairs: &[(&str, u32)]| {
+            let map: HashMap<String, u64> = pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), u64::from(*v)))
+                .collect();
+            let (stats, complete) = JudgementStatistics::from_wire_map(&map);
+            assert!(complete);
+            stats
+        };
+        let stats = to_stats(statistics);
+        let max = to_stats(maximum);
+        let mut sub = submission();
+        sub.client_kind = ClientKind::Lazer {
+            version: "2026.1".to_owned(),
+        };
+        sub.mods = ModConfiguration::Lazer {
+            acronyms: Vec::new(),
+        };
+        sub.counts = HitCounts {
+            n300: stats.great,
+            n100: stats.ok,
+            n50: stats.meh,
+            n_geki: stats.perfect,
+            n_katu: stats.good,
+            n_miss: stats.miss,
+        };
+        sub.judgement_stats = Some(LazerJudgementStats {
+            statistics: stats,
+            maximum_statistics: max,
+            complete: true,
+        });
+        sub.client_accuracy = Some(client_accuracy_percent);
+        sub.grade = grade;
+        sub.max_combo = max_combo;
+        sub
+    }
+
+    #[test]
+    fn lazer_tick_play_is_server_verified_competitive() {
+        // 100 circles + 10 tails + 20 large ticks; achieved 90 great,
+        // 10 ok, 8 tails, 15 ticks. Missed tails record as
+        // large_tick_miss (pinned ValidateHitResultPair: the only valid
+        // minimum for SliderTailHit), so 2 tail misses + 5 tick misses
+        // = 7 large_tick_miss.
+        // weights: max = 100*300 + 10*150 + 20*30 = 32100
+        //          acc = 90*300 + 10*100 + 8*150 + 15*30 = 29650
+        let expected = 100.0 * 29650.0 / 32100.0;
+        let sub = lazer_submission(
+            &[
+                ("great", 90),
+                ("ok", 10),
+                ("slider_tail_hit", 8),
+                ("large_tick_hit", 15),
+                ("large_tick_miss", 7),
+            ],
+            &[
+                ("great", 100),
+                ("slider_tail_hit", 10),
+                ("large_tick_hit", 20),
+            ],
+            expected,
+            Grade::A,
+            90,
+        );
+        let outcome = validate(&sub).unwrap();
+        assert!(outcome.competitive);
+        assert_eq!(outcome.accuracy_source, AccuracySource::ServerComputed);
+        assert!((outcome.accuracy_percent - expected).abs() < 1e-9);
+    }
+
+    #[test]
+    fn lazer_tampered_accuracy_is_rejected() {
+        let sub = lazer_submission(
+            &[("great", 90), ("ok", 10)],
+            &[("great", 100)],
+            100.0, // claims 100% but the statistics say 93.33%
+            Grade::A,
+            90,
+        );
+        assert!(matches!(
+            validate(&sub),
+            Err(ScoreRejection::AccuracyMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn lazer_achieved_weight_beyond_maximum_is_rejected() {
+        // Tick hits the maximum statistics do not contain.
+        let sub = lazer_submission(
+            &[("great", 100), ("large_tick_hit", 50)],
+            &[("great", 100)],
+            100.0,
+            Grade::X,
+            100,
+        );
+        assert!(matches!(
+            validate(&sub),
+            Err(ScoreRejection::AchievedExceedsMaximum { .. })
+        ));
+    }
+
+    #[test]
+    fn lazer_conservation_violation_is_accepted_unranked() {
+        // Passed play whose achieved and maximum judgement totals
+        // differ: insufficient evidence, never competitive.
+        let expected = 100.0 * 90.0 * 300.0 / (100.0 * 300.0);
+        let sub = lazer_submission(&[("great", 90)], &[("great", 100)], expected, Grade::A, 90);
+        let outcome = validate(&sub).unwrap();
+        assert!(!outcome.competitive);
+        assert_eq!(
+            outcome.unranked_reason,
+            Some(UnrankedReason::InconsistentStatistics)
+        );
+        assert_eq!(outcome.accuracy_source, AccuracySource::ServerComputed);
+    }
+
+    #[test]
+    fn lazer_inflated_grade_is_rejected() {
+        // Claiming SS on osu! with 99% accuracy: the pinned
+        // RankFromScore requires exactly 100% for X.
+        let honest = 100.0 * (99.0 * 300.0 + 100.0) / (100.0 * 300.0);
+        let sub = lazer_submission(
+            &[("great", 99), ("ok", 1)],
+            &[("great", 100)],
+            honest,
+            Grade::X,
+            99,
+        );
+        assert!(matches!(
+            validate(&sub),
+            Err(ScoreRejection::GradeAccuracyMismatch { .. })
+        ));
+
+        // Claiming S with a miss on osu! (pinned downgrade S→A).
+        let expected = 100.0 * (99.0 * 300.0) / (100.0 * 300.0);
+        let sub = lazer_submission(
+            &[("great", 99), ("miss", 1)],
+            &[("great", 100)],
+            expected,
+            Grade::S,
+            99,
+        );
+        assert!(matches!(
+            validate(&sub),
+            Err(ScoreRejection::GradeAccuracyMismatch { .. })
+        ));
+
+        // The honest rank for that play (A) is accepted.
+        let sub = lazer_submission(
+            &[("great", 99), ("miss", 1)],
+            &[("great", 100)],
+            expected,
+            Grade::A,
+            99,
+        );
+        assert!(validate(&sub).unwrap().competitive);
+    }
+
+    #[test]
+    fn lazer_mania_grade_semantics() {
+        // Mania X at ~99% with only perfect/great results is honest
+        // (pinned ManiaScoreProcessor upgrades S→X without
+        // good/ok/meh/miss).
+        let mania_metadata = || {
+            let mut m = metadata(BeatmapStatus::Ranked);
+            m.ruleset = Ruleset::Mania;
+            m
+        };
+        let expected = 100.0 * (50.0 * 305.0 + 50.0 * 300.0) / (100.0 * 305.0);
+        let mut sub = lazer_submission(
+            &[("perfect", 50), ("great", 50)],
+            &[("perfect", 100)],
+            expected,
+            Grade::X,
+            100,
+        );
+        sub.ruleset = Ruleset::Mania;
+        sub.counts.n_geki = 50;
+        sub.counts.n300 = 50;
+        let outcome = validate_submission(&sub, &mania_metadata(), UserId::new_trusted(3)).unwrap();
+        assert!(outcome.competitive, "mania X at {expected}% is honest");
+
+        // Mania X with a good result is dishonest (pinned upgrade
+        // requires no good/ok/meh/miss).
+        let expected = 100.0 * (50.0 * 305.0 + 49.0 * 300.0 + 200.0) / (100.0 * 305.0);
+        let mut sub = lazer_submission(
+            &[("perfect", 50), ("great", 49), ("good", 1)],
+            &[("perfect", 100)],
+            expected,
+            Grade::X,
+            100,
+        );
+        sub.ruleset = Ruleset::Mania;
+        assert!(matches!(
+            validate_submission(&sub, &mania_metadata(), UserId::new_trusted(3)),
+            Err(ScoreRejection::GradeAccuracyMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn lazer_combo_bound_uses_maximum_statistics() {
+        // Tick and tail judgements increase the combo in lazer; the
+        // bound comes from the maximum statistics, not the mapped
+        // circle counts.
+        let expected = 100.0 * (100.0 * 300.0 + 20.0 * 30.0 + 10.0 * 150.0)
+            / (100.0 * 300.0 + 20.0 * 30.0 + 10.0 * 150.0);
+        let sub = lazer_submission(
+            &[
+                ("great", 100),
+                ("large_tick_hit", 20),
+                ("slider_tail_hit", 10),
+            ],
+            &[
+                ("great", 100),
+                ("large_tick_hit", 20),
+                ("slider_tail_hit", 10),
+            ],
+            expected,
+            Grade::X,
+            130, // 100 circles + 20 ticks + 10 tails
+        );
+        assert!(validate(&sub).unwrap().competitive);
+
+        // One more than the combo-increasing judgements is impossible.
+        let mut sub = lazer_submission(&[("great", 100)], &[("great", 100)], 100.0, Grade::X, 101);
+        sub.judgement_stats.as_mut().unwrap().statistics.great = 100;
+        assert!(matches!(
+            validate(&sub),
+            Err(ScoreRejection::ComboExceedsHits { .. })
+        ));
+    }
+
+    #[test]
+    fn lazer_unknown_statistic_keys_fall_back_to_unverified() {
+        use nagoya_domain::{JudgementStatistics, LazerJudgementStats};
+        use std::collections::HashMap;
+        let mut map = HashMap::new();
+        map.insert("great".to_owned(), 100u64);
+        map.insert("future_result".to_owned(), 1u64);
+        let (statistics, complete) = JudgementStatistics::from_wire_map(&map);
+        assert!(!complete);
+        let mut max_map = HashMap::new();
+        max_map.insert("great".to_owned(), 100u64);
+        let (maximum_statistics, _) = JudgementStatistics::from_wire_map(&max_map);
+        let mut sub = lazer_submission(&[("great", 100)], &[("great", 100)], 100.0, Grade::X, 100);
+        sub.judgement_stats = Some(LazerJudgementStats {
+            statistics,
+            maximum_statistics,
+            complete: false,
+        });
+        sub.accuracy_cross_checkable = false;
+        let outcome = validate(&sub).unwrap();
+        assert_eq!(outcome.accuracy_source, AccuracySource::ClientReported);
+        assert!(!outcome.competitive);
+        assert_eq!(
+            outcome.unranked_reason,
+            Some(UnrankedReason::AccuracyUnverified)
+        );
     }
 }

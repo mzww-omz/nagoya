@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 use nagoya_core::ports::{ScoreRecord, ScoreRepository, StorageError};
 use nagoya_domain::{
-    AccuracySource, BeatmapId, ClientKind, Grade, HitCounts, ModConfiguration,
+    AccuracySource, BeatmapId, ClientKind, Grade, HitCounts, LazerJudgementStats, ModConfiguration,
     PerformanceAttributes, PlayerStatistics, RankingCategory, RankingPartition, ReplayFormat,
     ReplayReference, Ruleset, Score, ScoreId, Timestamp, UnrankedReason, UserId,
 };
@@ -113,6 +113,15 @@ fn map_score_row(row: &sqlx::postgres::PgRow) -> Result<Score, StorageError> {
     let replay_md5: Option<String> = row
         .try_get("replay_md5")
         .map_err(|e| StorageError::Other(e.to_string()))?;
+    let statistics_json: Option<String> = row
+        .try_get("statistics_json")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let maximum_statistics_json: Option<String> = row
+        .try_get("maximum_statistics_json")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+    let statistics_complete: Option<bool> = row
+        .try_get("statistics_complete")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
 
     let ruleset = Ruleset::from_lazer_short_name(&ruleset_str)
         .ok_or_else(|| invalid(format!("ruleset {ruleset_str}")))?;
@@ -166,6 +175,31 @@ fn map_score_row(row: &sqlx::postgres::PgRow) -> Result<Score, StorageError> {
         _ => return Err(invalid("partial replay columns".to_owned())),
     };
 
+    // Full lazer judgement statistics (migration 0008). All three
+    // columns are set together or all NULL; a statistics payload that
+    // does not parse is treated as absent evidence (never guessed).
+    let judgement_stats = match (
+        statistics_json,
+        maximum_statistics_json,
+        statistics_complete,
+    ) {
+        (Some(stats), Some(max), Some(complete)) => {
+            match (
+                nagoya_domain::JudgementStatistics::from_json(&stats),
+                nagoya_domain::JudgementStatistics::from_json(&max),
+            ) {
+                (Some(statistics), Some(maximum_statistics)) => Some(LazerJudgementStats {
+                    statistics,
+                    maximum_statistics,
+                    complete,
+                }),
+                _ => None,
+            }
+        }
+        (None, None, None) => None,
+        _ => return Err(invalid("partial judgement statistics columns".to_owned())),
+    };
+
     Ok(Score {
         id: ScoreId(id as u64),
         user_id: UserId::new_trusted(user_id),
@@ -183,6 +217,7 @@ fn map_score_row(row: &sqlx::postgres::PgRow) -> Result<Score, StorageError> {
             n_katu: read_u32(row, "n_katu")?,
             n_miss: read_u32(row, "n_miss")?,
         },
+        judgement_stats,
         grade,
         passed: row
             .try_get("passed")
@@ -300,6 +335,15 @@ impl ScoreRepository for PostgresStorage {
             None => (None, None, None),
         };
         let perf = score.performance.as_ref();
+        let (statistics_json, maximum_statistics_json, statistics_complete) =
+            match &score.judgement_stats {
+                Some(stats) => (
+                    Some(stats.statistics.to_json()),
+                    Some(stats.maximum_statistics.to_json()),
+                    Some(stats.complete),
+                ),
+                None => (None, None, None),
+            };
         let insert = sqlx::query(
             "INSERT INTO scores
                  (user_id, beatmap_id, submission_key, ruleset, mods_repr, category,
@@ -307,9 +351,10 @@ impl ScoreRepository for PostgresStorage {
                   grade, passed, perfect, total_score, max_combo, client_accuracy,
                   accuracy_percent, accuracy_source, competitive, unranked_reason,
                   pp, algorithm_version, inputs_digest,
-                  replay_format, replay_key, replay_md5, submitted_at)
+                  replay_format, replay_key, replay_md5, submitted_at,
+                  statistics_json, maximum_statistics_json, statistics_complete)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,
-                     $21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
+                     $21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)
              RETURNING id",
         )
         .bind(score.user_id.get())
@@ -343,6 +388,9 @@ impl ScoreRepository for PostgresStorage {
         .bind(replay_key)
         .bind(replay_md5)
         .bind(score.submitted_at.unix())
+        .bind(statistics_json)
+        .bind(maximum_statistics_json)
+        .bind(statistics_complete)
         .fetch_one(&mut *tx)
         .await;
 

@@ -191,6 +191,7 @@ impl Fixture {
                 version: "b20240101".to_owned(),
             },
             counts,
+            judgement_stats: None,
             total_score,
             max_combo: combo,
             perfect: false,

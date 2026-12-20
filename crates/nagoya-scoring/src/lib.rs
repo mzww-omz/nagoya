@@ -33,10 +33,14 @@
 //! `calculate_accuracy`, `app/constants/mods.py`); the lazer contract is
 //! primary evidence from ppy/osu @ `88a1332` and ppy/osu-web @ `110e9d0`.
 
+mod lazer;
 mod mods;
 mod submission;
 mod validate;
 
+pub use lazer::{
+    accuracy_weight_sums, base_score, recompute_lazer_accuracy, COMBO_INCREASING_RESULTS,
+};
 pub use mods::{validate_mods, KNOWN_LAZER_ACRONYMS};
 pub use nagoya_domain::{AccuracySource, HitCounts, UnrankedReason};
 pub use submission::{ScoreSubmission, ValidatedScore};

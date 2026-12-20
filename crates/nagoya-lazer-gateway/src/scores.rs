@@ -35,7 +35,8 @@ use axum::Json;
 use nagoya_auth::SessionToken;
 use nagoya_core::{ScoreService, SubmitError};
 use nagoya_domain::{
-    BeatmapId, Grade, HitCounts, ModConfiguration, Ruleset, Score, ScoreId, Timestamp, UserId,
+    BeatmapId, Grade, HitCounts, JudgementStatistics, LazerJudgementStats, ModConfiguration,
+    Ruleset, Score, ScoreId, Timestamp, UserId,
 };
 use nagoya_scoring::ScoreSubmission;
 use rand::Rng;
@@ -204,7 +205,6 @@ pub struct SubmitScoreRequest {
     #[serde(default)]
     statistics: HashMap<String, u64>,
     #[serde(default)]
-    #[allow(dead_code)]
     maximum_statistics: HashMap<String, u64>,
 }
 
@@ -426,6 +426,21 @@ pub async fn submit_score_endpoint(
 
     // Map the lazer statistics onto domain judgement counts.
     let (counts, cross_checkable) = map_statistics(token.ruleset, &request.statistics);
+    // Preserve the full submitted judgement statistics (achieved +
+    // maximum results) as the server-side verification evidence
+    // (v0.4.1): together with the ruleset judgement weights they
+    // determine the accuracy exactly. Unknown result names or
+    // overflowing counts mark the evidence incomplete — validation
+    // then falls back to the unverified path instead of trusting
+    // partial data.
+    let (statistics, statistics_complete) = JudgementStatistics::from_wire_map(&request.statistics);
+    let (maximum_statistics, maximum_complete) =
+        JudgementStatistics::from_wire_map(&request.maximum_statistics);
+    let judgement_stats = LazerJudgementStats {
+        statistics,
+        maximum_statistics,
+        complete: statistics_complete && maximum_complete,
+    };
     let mods = ModConfiguration::Lazer {
         acronyms: request.mods.iter().map(|m| m.acronym.clone()).collect(),
     };
@@ -441,6 +456,7 @@ pub async fn submit_score_endpoint(
             version: state.client_version.clone(),
         },
         counts,
+        judgement_stats: Some(judgement_stats),
         total_score,
         max_combo,
         perfect: false,
@@ -589,8 +605,18 @@ fn score_response(score: &Score) -> Value {
     body
 }
 
-/// Reconstruct the statistics object from domain counts.
+/// Reconstruct the statistics object from domain counts, preferring
+/// the persisted full lazer judgement statistics (v0.4.1) when present.
 pub(crate) fn statistics_response(score: &Score) -> Value {
+    if let Some(stats) = &score.judgement_stats {
+        let mut map = serde_json::Map::new();
+        for (result, count) in stats.statistics.iter() {
+            if count > 0 {
+                map.insert(result.as_str().to_owned(), json!(count));
+            }
+        }
+        return Value::Object(map);
+    }
     let c = &score.counts;
     match score.ruleset {
         Ruleset::Osu => json!({

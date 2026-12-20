@@ -13,6 +13,7 @@ mod beatmap;
 mod channel;
 mod client;
 mod ids;
+mod judgement;
 mod mods;
 mod multiplayer;
 mod ranking;
@@ -28,6 +29,7 @@ pub use client::{ClientKind, CredentialKind};
 pub use ids::{
     BeatmapId, BeatmapsetId, RoomId, ScoreId, SessionId, UserId, Username, UsernameError,
 };
+pub use judgement::{JudgementResult, JudgementStatistics, LazerJudgementStats};
 pub use mods::{legacy_bits, ModConfiguration};
 pub use multiplayer::{MultiplayerRoom, RoomState};
 pub use ranking::{PlayerStatistics, RankingCategory, RankingPartition};

@@ -73,6 +73,7 @@ mod tests {
             },
             submission_key: format!("key-{id}"),
             counts: HitCounts::default(),
+            judgement_stats: None,
             grade: Grade::S,
             passed: true,
             perfect: false,

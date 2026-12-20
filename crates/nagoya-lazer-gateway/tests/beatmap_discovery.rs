@@ -462,7 +462,7 @@ async fn leaderboard_reflects_submitted_scores_and_personal_best() {
     let great = server.objects - 2;
     let body = format!(
         "{{\"ruleset_id\":0,\"passed\":true,\"total_score\":1000000,\
-         \"accuracy\":{accuracy},\"max_combo\":{},\"rank\":\"S\",\
+         \"accuracy\":{accuracy},\"max_combo\":{},\"rank\":\"A\",\
          \"mods\":[],\"statistics\":{{\"great\":{great},\"miss\":2}},\
          \"maximum_statistics\":{{\"great\":{}}}}}",
         server.objects, server.objects
@@ -496,7 +496,10 @@ async fn leaderboard_reflects_submitted_scores_and_personal_best() {
     assert_eq!(scores.len(), 1);
     assert_eq!(scores[0]["user_id"].as_i64(), Some(3));
     assert_eq!(scores[0]["total_score"].as_i64(), Some(1_000_000));
-    assert_eq!(scores[0]["rank"].as_str(), Some("S"));
+    // The pinned OsuScoreProcessor downgrades S to A when any miss
+    // exists; the fixture plays N-2 greats + 2 misses, so the honest
+    // rank is A.
+    assert_eq!(scores[0]["rank"].as_str(), Some("A"));
     assert_eq!(scores[0]["user"]["username"].as_str(), Some("alice"));
     assert_eq!(
         scores[0]["statistics"]["great"].as_u64(),

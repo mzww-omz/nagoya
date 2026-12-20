@@ -361,6 +361,20 @@ async fn postgres_score_record_and_leaderboard_round_trip() {
             n_katu: 0,
             n_miss: 5,
         },
+        judgement_stats: Some(nagoya_domain::LazerJudgementStats {
+            statistics: nagoya_domain::JudgementStatistics {
+                great: 900,
+                ok: 80,
+                meh: 15,
+                miss: 5,
+                ..Default::default()
+            },
+            maximum_statistics: nagoya_domain::JudgementStatistics {
+                great: 1000,
+                ..Default::default()
+            },
+            complete: true,
+        }),
         grade: Grade::S,
         passed: true,
         perfect: false,
@@ -409,6 +423,12 @@ async fn postgres_score_record_and_leaderboard_round_trip() {
     let perf = loaded.performance.unwrap();
     assert!((perf.pp - 123.456).abs() < 1e-9);
     assert_eq!(perf.algorithm_version, "rosu-pp/4.0.1");
+    // Full judgement statistics survive the round-trip (migration 0008).
+    let stats = loaded.judgement_stats.unwrap();
+    assert!(stats.complete);
+    assert_eq!(stats.statistics.great, 900);
+    assert_eq!(stats.statistics.miss, 5);
+    assert_eq!(stats.maximum_statistics.great, 1000);
 
     // Idempotency: the unique (user, submission key) index rejects
     // duplicates at the database level.

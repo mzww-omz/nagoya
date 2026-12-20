@@ -7,6 +7,7 @@
 
 use crate::client::ClientKind;
 use crate::ids::{BeatmapId, ScoreId, UserId};
+use crate::judgement::LazerJudgementStats;
 use crate::mods::ModConfiguration;
 use crate::ranking::RankingCategory;
 use crate::ruleset::Ruleset;
@@ -129,6 +130,11 @@ pub enum UnrankedReason {
     /// Performance could not be calculated (file unavailable or
     /// calculation failed); the score is stored without pp.
     PerformanceUnavailable,
+    /// The submitted judgement statistics are internally inconsistent
+    /// (e.g. a passed play whose achieved and maximum judgement totals
+    /// differ); the evidence is insufficient for competitive
+    /// verification.
+    InconsistentStatistics,
 }
 
 impl UnrankedReason {
@@ -140,6 +146,7 @@ impl UnrankedReason {
             Self::AccuracyUnverified => "accuracy_unverified",
             Self::UnsupportedMods => "unsupported_mods",
             Self::PerformanceUnavailable => "performance_unavailable",
+            Self::InconsistentStatistics => "inconsistent_statistics",
         }
     }
 
@@ -150,6 +157,7 @@ impl UnrankedReason {
             "accuracy_unverified" => Some(Self::AccuracyUnverified),
             "unsupported_mods" => Some(Self::UnsupportedMods),
             "performance_unavailable" => Some(Self::PerformanceUnavailable),
+            "inconsistent_statistics" => Some(Self::InconsistentStatistics),
             _ => None,
         }
     }
@@ -179,6 +187,12 @@ pub struct Score {
     pub submission_key: String,
     /// Judgement counts.
     pub counts: HitCounts,
+    /// The full lazer judgement statistics (achieved + maximum
+    /// results), when the submission carried them. The authoritative
+    /// evidence for server-side accuracy recomputation of lazer
+    /// scores; `None` for stable submissions and lazer submissions
+    /// without statistics.
+    pub judgement_stats: Option<LazerJudgementStats>,
     pub grade: Grade,
     pub passed: bool,
     pub perfect: bool,

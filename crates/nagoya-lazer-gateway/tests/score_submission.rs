@@ -238,11 +238,16 @@ impl TestServer {
         .await
     }
 
+    /// A submission fixture honest under the pinned lazer semantics
+    /// (ppy/osu @ 88a1332): N circles, N-2 greats + 2 misses. The
+    /// pinned `OsuScoreProcessor.RankFromScore` downgrades S to A when
+    /// any miss exists, so the honest rank for this play is A, and the
+    /// accuracy is (300*(N-2)) / (300*N).
     fn score_body(&self, accuracy: f64, extra_stats: &str) -> String {
         let great = self.objects - 2;
         format!(
             "{{\"ruleset_id\":0,\"passed\":true,\"total_score\":1000000,\
-             \"accuracy\":{accuracy},\"max_combo\":{},\"rank\":\"S\",\
+             \"accuracy\":{accuracy},\"max_combo\":{},\"rank\":\"A\",\
              \"mods\":[],\"statistics\":{{\"great\":{great},\"miss\":2{extra_stats}}},\
              \"maximum_statistics\":{{\"great\":{}}}}}",
             self.objects, self.objects
@@ -417,26 +422,81 @@ async fn submission_validation_and_unverified_accuracy() {
         .await;
     assert_eq!(tampered.status, 422, "tampered accuracy must be rejected");
 
-    // Slider-tick statistics: accepted, but accuracy is client-reported
-    // and the score is NOT competitive (ranked: false, no pp).
+    // Slider-tick statistics with consistent maximum statistics
+    // (v0.4.1): the full judgement statistics determine the accuracy
+    // exactly under the pinned judgement-weight model, so an honest
+    // tick-carrying play IS server-verified and competitive.
+    // achieved weight = 300*(N-2) + 30*50 + 150*10
+    // maximum weight  = 300*N   + 30*50 + 150*10
     let token2 = server.create_token(&access, &server.map_md5).await.json()["id"]
         .as_u64()
         .unwrap();
     let n = server.objects as f64;
-    let accuracy = (n - 2.0) / n;
-    let with_ticks = server
-        .submit_score(
-            &access,
-            token2,
-            &server.score_body(accuracy, ",\"large_tick_hit\":50"),
-        )
-        .await;
+    let tick_acc =
+        (300.0 * (n - 2.0) + 30.0 * 50.0 + 150.0 * 10.0) / (300.0 * n + 30.0 * 50.0 + 150.0 * 10.0);
+    let honest_ticks = format!(
+        "{{\"ruleset_id\":0,\"passed\":true,\"total_score\":1000000,\
+         \"accuracy\":{tick_acc},\"max_combo\":{},\"rank\":\"A\",\
+         \"mods\":[],\"statistics\":{{\"great\":{},\"miss\":2,\"large_tick_hit\":50,\"slider_tail_hit\":10}},\
+         \"maximum_statistics\":{{\"great\":{},\"large_tick_hit\":50,\"slider_tail_hit\":10}}}}",
+        server.objects,
+        server.objects - 2,
+        server.objects
+    );
+    let with_ticks = server.submit_score(&access, token2, &honest_ticks).await;
     assert_eq!(with_ticks.status, 200, "{:?}", with_ticks.json());
     let score = with_ticks.json();
     assert_eq!(
         score["ranked"].as_bool(),
+        Some(true),
+        "consistent tick statistics are server-verified and competitive"
+    );
+    assert!(
+        (score["accuracy"].as_f64().unwrap() - tick_acc).abs() < 1e-9,
+        "server-recomputed accuracy echoes the judgement weights"
+    );
+
+    // Achieved tick hits that the maximum statistics do not contain
+    // are impossible for an honest client (the achieved weight exceeds
+    // the maximum possible) and are rejected.
+    let token2b = server.create_token(&access, &server.map_md5).await.json()["id"]
+        .as_u64()
+        .unwrap();
+    let impossible_ticks = server
+        .submit_score(
+            &access,
+            token2b,
+            &server.score_body(tick_acc, ",\"large_tick_hit\":50"),
+        )
+        .await;
+    assert_eq!(
+        impossible_ticks.status,
+        422,
+        "achieved weight beyond the maximum must be rejected: {:?}",
+        impossible_ticks.json()
+    );
+
+    // A submission without maximum_statistics (older clients) cannot
+    // be verified server-side: accepted with client-reported accuracy,
+    // NOT competitive.
+    let token2c = server.create_token(&access, &server.map_md5).await.json()["id"]
+        .as_u64()
+        .unwrap();
+    let no_maximum = format!(
+        "{{\"ruleset_id\":0,\"passed\":true,\"total_score\":1000000,\
+         \"accuracy\":{},\"max_combo\":{},\"rank\":\"A\",\
+         \"mods\":[],\"statistics\":{{\"great\":{},\"miss\":2,\"large_tick_hit\":50}}}}",
+        (n - 2.0) / n,
+        server.objects,
+        server.objects - 2
+    );
+    let unverifiable = server.submit_score(&access, token2c, &no_maximum).await;
+    assert_eq!(unverifiable.status, 200, "{:?}", unverifiable.json());
+    let score = unverifiable.json();
+    assert_eq!(
+        score["ranked"].as_bool(),
         Some(false),
-        "unverified accuracy must not be competitive"
+        "unverifiable accuracy must not be competitive"
     );
     assert!(score["pp"].is_null(), "no pp without verified accuracy");
 

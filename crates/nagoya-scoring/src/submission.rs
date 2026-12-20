@@ -1,8 +1,8 @@
 //! The normalized submission request and validation outcome types.
 
 use nagoya_domain::{
-    AccuracySource, BeatmapId, ClientKind, Grade, HitCounts, ModConfiguration, RankingCategory,
-    Ruleset, Timestamp, UnrankedReason, UserId,
+    AccuracySource, BeatmapId, ClientKind, Grade, HitCounts, LazerJudgementStats, ModConfiguration,
+    RankingCategory, Ruleset, Timestamp, UnrankedReason, UserId,
 };
 
 /// A normalized score submission from either gateway.
@@ -28,6 +28,12 @@ pub struct ScoreSubmission {
     pub client_kind: ClientKind,
     /// Judgement counts.
     pub counts: HitCounts,
+    /// The full lazer judgement statistics (achieved + maximum
+    /// results) as submitted by the client, when present. When
+    /// complete, these determine the accuracy exactly (see
+    /// `nagoya_scoring::lazer`) and are the authoritative verification
+    /// evidence for lazer scores. `None` for stable submissions.
+    pub judgement_stats: Option<LazerJudgementStats>,
     /// Client-reported total score.
     pub total_score: i64,
     /// Client-reported maximum combo.

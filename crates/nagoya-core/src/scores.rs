@@ -122,6 +122,7 @@ impl ScoreService {
             client_kind: submission.client_kind.clone(),
             submission_key: submission.submission_key.clone(),
             counts: submission.counts,
+            judgement_stats: submission.judgement_stats,
             grade: submission.grade,
             passed: submission.passed,
             perfect: submission.perfect,
