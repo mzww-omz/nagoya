@@ -25,18 +25,29 @@ ruleset extension, framework evaluation, and an implementation roadmap.
 | [framework-evaluation.md](framework-evaluation.md) | Framework evaluation | Rendering, audio, input, UI framework comparison with licensing, maintenance, performance, portability analysis |
 | [implementation-roadmap.md](implementation-roadmap.md) | Client architecture proposal | Two presentation styles (old-skool + modern), shared gameplay infrastructure, SDK integration, theme packages, phased roadmap |
 | [stable-behavioral-study.md](stable-behavioral-study.md) | osu!stable behavioral study | Black-box/public-documentation study of stable input, timing, audio, navigation, state transitions and interop; measurable benchmark tables; original nagoya! engineering requirements (REQ-IN/TI/AU/UX/ST/INT); reproducible lab measurement plan (M1–M6) |
+| [skinning.md](skinning.md) | Skin format specification | Legacy package and skin.ini semantics, asset lookup, SD/HD, animation, audio, colors/scaling, fallback, rulesets, import/cache/validation, and original fixture recipes |
+| [skin-compatibility.md](skin-compatibility.md) | Skin conformance | Feature/evidence matrix, unresolved stable questions, profiles, independent expected traces, acceptance thresholds, and actual-client comparison method |
 
 ## Evidence labeling convention
 
-Every claim in these documents carries one of three labels:
+Claims carry explicit evidence labels; newer documents refine
+`[OBSERVED]` by source type:
 
-- **[OBSERVED]** — documented in a cited public source (repo, commit,
-  file, symbol, or URL). Follows the Nagoya evidence rules
-  (`docs/references.md`).
-- **[ESTABLISHED]** — widely accepted game-development technique or
-  industry-standard practice, not specific to any one project.
-- **[PROPOSED]** — original Nagoya design decision proposed by this
-  research. Not yet implemented or validated.
+- **[OBSERVED-PUB]** — public documentation (repo, commit, file, symbol,
+  or URL). Community-edited documentation is not primary evidence about a
+  closed binary.
+- **[OBSERVED-REF]** — behavior in the pinned open-source reference,
+  cited by repository, commit, file, and symbol; reference-client behavior
+  is not automatically stable behavior.
+- **[OBSERVED-LAB]** — a recorded actual-client laboratory observation
+  with run/report provenance.
+- **[DERIVED]** — arithmetic derived from cited values.
+- **[ESTABLISHED]** — widely accepted engineering practice.
+- **[PROPOSED]** — original Nagoya design or acceptance target; not yet
+  implemented or validated.
+- **[HYPOTHESIS]**, **[NOT MEASURED]**, **[UNRESOLVED]** — an unverified
+  explanation, missing measurement, or open compatibility question. These
+  never support a compatibility claim by themselves.
 
 ## Guiding constraints (from AGENTS.md)
 
