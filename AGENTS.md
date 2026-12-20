@@ -50,6 +50,21 @@ implementation speed.
 - Do not create release tags or publish releases unless the current task
   explicitly authorizes it.
 
+### Codex commit attribution
+
+If you are OpenAI Codex, every Git commit you create MUST include the
+following trailer at the end of the commit message:
+
+```
+Co-authored-by: Codex <267193182+codex@users.noreply.github.com>
+```
+
+- Separate the trailer from the commit message with a blank line.
+- Do not add duplicate attribution trailers.
+- Preserve any existing co-author trailers.
+- Do not add Codex attribution if you are not Codex.
+- Do not rewrite existing commit history to add attribution.
+
 ## 3. Evidence-driven interoperability
 
 Follow the cycle: **Observe → Collect evidence → Implement → Regression-test
