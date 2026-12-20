@@ -229,10 +229,7 @@ fn encode_request(key: &[u8; KEY_BYTES], iv: &[u8; IV_BYTES], ciphertext: &[u8])
     frame
 }
 
-async fn exchange(
-    process: &mut ProviderProcess,
-    request: &[u8],
-) -> Result<Vec<u8>, ProviderError> {
+async fn exchange(process: &mut ProviderProcess, request: &[u8]) -> Result<Vec<u8>, ProviderError> {
     process
         .stdin
         .write_all(request)
@@ -280,8 +277,7 @@ mod tests {
     /// Published Rijndael-256 block-cipher vector (Gladman vector set,
     /// 256-bit block and key) used by the helper's `--self-test`.
     const GLADMAN_KEY: &str = "2b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfe";
-    const GLADMAN_PLAIN: &str =
-        "3243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c8";
+    const GLADMAN_PLAIN: &str = "3243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c8";
 
     /// Independently derived CBC/PKCS#7 vector (Bouncy Castle Java
     /// 1.87, `bcprov-jdk18on`; cross-checked against the C# helper):
@@ -289,8 +285,7 @@ mod tests {
     /// "nagoya-rijndael-256-cbc-kat".
     const KAT_KEY: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
     const KAT_IV: &str = "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f";
-    const KAT_CIPHERTEXT: &str =
-        "cf04a9229f90de7e7046f41f8d82cab29d630e54b363dfb985c1df5ce231e39e";
+    const KAT_CIPHERTEXT: &str = "cf04a9229f90de7e7046f41f8d82cab29d630e54b363dfb985c1df5ce231e39e";
 
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len())
@@ -301,10 +296,13 @@ mod tests {
 
     fn provider() -> Option<Rijndael256Provider> {
         let candidates = [
-            std::env::var("NAGOYA_RIJNDAEL_PROVIDER").ok().map(PathBuf::from),
-            Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-                "../../tools/legacy-crypto-provider/bin/nagoya-legacy-crypto-provider",
-            )),
+            std::env::var("NAGOYA_RIJNDAEL_PROVIDER")
+                .ok()
+                .map(PathBuf::from),
+            Some(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tools/legacy-crypto-provider/bin/nagoya-legacy-crypto-provider"),
+            ),
         ];
         for candidate in candidates.into_iter().flatten() {
             if candidate.is_file() {
@@ -424,6 +422,52 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, ProviderError::Timeout), "{err:?}");
         assert!(started.elapsed() < Duration::from_secs(2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn helper_recovers_after_timeout_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(real_provider) = provider() else { return };
+        let real = real_provider.program_path().to_path_buf();
+        let dir = std::env::temp_dir().join(format!(
+            "nagoya-legacy-crypto-recovery-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("first-run");
+        let script = dir.join("flaky-provider.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nif [ ! -f '{marker}' ]; then touch '{marker}'; sleep 10; fi\nexec '{real}'\n",
+                marker = marker.display(),
+                real = real.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let provider = Rijndael256Provider::new(ProviderConfig {
+            program: script,
+            request_timeout: Duration::from_millis(600),
+            max_ciphertext_bytes: DEFAULT_MAX_CIPHERTEXT_BYTES,
+        });
+        let key: [u8; 32] = hex(KAT_KEY).try_into().unwrap();
+        let iv: [u8; 32] = hex(KAT_IV).try_into().unwrap();
+        let ciphertext = hex(KAT_CIPHERTEXT);
+        let first = provider
+            .decrypt_cbc_pkcs7(&key, &iv, &ciphertext)
+            .await
+            .unwrap_err();
+        assert!(matches!(first, ProviderError::Timeout), "{first:?}");
+        // The timed-out helper was killed/discarded; the next request
+        // spawns a fresh process which succeeds.
+        let plaintext = provider
+            .decrypt_cbc_pkcs7(&key, &iv, &ciphertext)
+            .await
+            .expect("provider recovers after timeout");
+        assert_eq!(plaintext, b"nagoya-rijndael-256-cbc-kat");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
