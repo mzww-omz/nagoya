@@ -496,18 +496,66 @@ impl InputQueue {
 
 ### Precision requirements
 
-**[ESTABLISHED]** Rhythm game judgement windows are typically:
+**[OBSERVED-PUB]** osu!stable judgement windows (osu! wiki,
+`Beatmap/Overall_difficulty`, "Timing" section — table values are the
+maximum allowed hit error **centred on the hit object's time**, i.e.
+± half-windows):
 
-| Judgement | osu!stable window | osu!lazer window (OD dependent) |
-|---|---|---|
-| 300 (Great) | ±50 ms (OD5: ±49.5ms) | ±54 ms (OD5) |
-| 100 (Ok) | ±100 ms (OD5: ±97.5ms) | ±108 ms (OD5) |
-| 50 (Meh) | ±150 ms (OD5: ±145.5ms) | ±162 ms (OD5) |
-| Miss | > 150 ms late | > 162 ms late |
+| Judgement | osu!stable nominal ± (ms) |
+|---|---|
+| 300 | `80 − 6 × OD` |
+| 100 | `140 − 8 × OD` |
+| 50 | `200 − 10 × OD` |
 
-At OD10 (expert), the 300 window shrinks to ±19.5 ms. To judge
-accurately within a ±19.5 ms window, input timestamps need **at least
-1 ms precision**, ideally **sub-millisecond**.
+Stable rounding (same wiki section): a hit counts as inside a window if
+`hit error < round(hit window)` in osu!/osu!taiko, so effective windows
+can be **up to 0.5 ms shorter on both sides** than the formula (in
+osu!mania the comparison is `<=`, up to 0.5 ms longer). Example given by
+the wiki: taiko Great at OD5 is effectively ±34.5 ms instead of ±35 ms.
+
+**[OBSERVED-REF]** osu!lazer implements the same ranges with explicit
+rounding (ppy/osu @ `88a1332`):
+`osu.Game.Rulesets.Osu/Scoring/OsuHitWindows.cs` —
+`GREAT_WINDOW_RANGE = DifficultyRange(80, 50, 20)`,
+`OK_WINDOW_RANGE = DifficultyRange(140, 100, 60)`,
+`MEH_WINDOW_RANGE = DifficultyRange(200, 150, 100)`,
+`MISS_WINDOW = 400` (fixed, independent of OD);
+`SetDifficulty` computes `Floor(DifficultyRange(...)) − 0.5`;
+`osu.Game/Rulesets/Scoring/HitWindows.cs` `WindowFor` documents the
+returned value as "the number of +/- milliseconds allowed … (so the
+actual hittable range is double this)";
+`osu.Game/Beatmaps/IBeatmapDifficultyInfo.cs` `DifficultyRange` maps OD
+[0,10] onto a two-piece linear range (OD0→Min, OD5→Mid, OD10→Max) and
+`DifficultyRangeInt` notes the flooring "usually to match osu!stable
+spec".
+
+Because both segments of each lazer range have the same slope, the
+ranges equal the stable formulas exactly (`80−6·OD`, `140−8·OD`,
+`200−10·OD`); the `Floor(...) − 0.5` then reproduces stable's effective
+rounded-down windows:
+
+| OD | 300 nominal ± | 300 effective ± (stable & lazer) | 100 effective ± | 50 effective ± |
+|---|---|---|---|---|
+| 0 | 80 ms | 79.5 ms | 139.5 ms | 199.5 ms |
+| 5 | 50 ms | 49.5 ms | 99.5 ms | 149.5 ms |
+| 8 | 32 ms | 31.5 ms | 75.5 ms | 119.5 ms |
+| 10 | 20 ms | 19.5 ms | 59.5 ms | 99.5 ms |
+
+(OD8 100: `140−64 = 76` → effective 75.5; OD8 50: `200−80 = 120` →
+effective 119.5. Lazer miss window is a fixed 400 ms; the wiki defines a
+miss as failing to hit the object at all.)
+
+Rate-changing mods scale windows (wiki, same section): Double Time
+(50% speed increase) makes hit windows 33% shorter; Half Time (25%
+speed decrease) makes them 33% larger. Easy halves OD; Hard Rock
+multiplies OD by 1.4 (max 10).
+
+At OD10 the effective 300 window is ±19.5 ms. To judge accurately
+within a ±19.5 ms window, input timestamps need **at least 1 ms
+precision**, ideally **sub-millisecond**. Stable's integer-ms rounding
+(`round(hit window)`) additionally quantizes judgement boundaries to
+whole milliseconds — a precision floor nagoya! can exceed (see
+`stable-behavioral-study.md`).
 
 ### Timestamp precision by source
 
