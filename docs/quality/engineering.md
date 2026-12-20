@@ -16,7 +16,7 @@ jobs have bounded timeouts and read-only repository permissions.
 |---|---|
 | Rust format and Clippy | All workspace targets and features; warnings fail the build |
 | Rust tests | Workspace, all features, locked dependency graph; continue across test binaries to report failures |
-| Legacy provider | .NET 10.0.302 restore with transitive NuGet advisory checks; build helper, verify published-vector self-test and explicitly enable provider integration tests |
+| Legacy provider | .NET 10.0.302 restore with transitive NuGet advisory and resolved package license checks; build helper, verify published-vector self-test and explicitly enable provider integration tests |
 | PostgreSQL | Dedicated disposable PostgreSQL 18 database and the storage integration suite |
 | Python | Existing macOS laboratory tests plus release archive verification tests |
 | Release build | Workspace with all features, locked dependencies |
@@ -48,8 +48,9 @@ failure since independent compatible major versions can be necessary.
 
 The provider uses pinned BouncyCastle.Cryptography 2.6.2 (MIT), as
 documented in ADR-0013 and security.md. NuGet restore verifies advisory
-availability and gates reported vulnerabilities. Package license and
-redistribution review is required whenever the provider or SDK changes.
+availability and gates reported vulnerabilities. A small standard-library
+checker verifies the resolved NuGet manifest license expressions before and
+after publishing the helper (currently MIT packages only). Redistribution review is required whenever the provider or SDK changes.
 A pinned direct version does not pin every runtime pack or compiler.
 
 Credentials detected by scanning must be reviewed privately; rotate real
@@ -78,6 +79,10 @@ Build natively to exercise the target's linker, platform APIs, TLS stack
 and signal handling. CI for every PR remains Linux-focused; matrix runs
 are deliberate release rehearsals. Future Linux ARM64 and Intel macOS
 targets require validated operator demand and runner availability.
+
+Archive versions come from the server Cargo manifest; at the QA baseline
+this is 0.4.2 despite the v0.4.3 milestone label. Maintainers must align
+the version before publication.
 
 The workflow packages the server, project license, operator documentation,
 tracked corresponding project source at the exact commit, dependency
