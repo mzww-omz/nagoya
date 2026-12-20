@@ -210,7 +210,11 @@ pub fn parse_score_payload(payload: &str) -> Result<StableScore, ()> {
     // The stable client appends a supporter space; strip one trailing
     // space like bancho.py, preserving spaces inside the name.
     let username = raw_username.strip_suffix(' ').unwrap_or(raw_username);
-    if username.is_empty() || username.len() > 32 || username.chars().any(|c| c.is_control()) {
+    if username.is_empty()
+        || username.len() > 32
+        || username.chars().any(|c| c.is_control())
+        || nagoya_domain::Username::new(username).is_err()
+    {
         return Err(());
     }
     let online_checksum = fields[2];

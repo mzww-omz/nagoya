@@ -429,7 +429,9 @@ mod tests {
     #[tokio::test]
     async fn helper_recovers_after_timeout_failure() {
         use std::os::unix::fs::PermissionsExt;
-        let Some(real_provider) = provider() else { return };
+        let Some(real_provider) = provider() else {
+            return;
+        };
         let real = real_provider.program_path().to_path_buf();
         let dir = std::env::temp_dir().join(format!(
             "nagoya-legacy-crypto-recovery-{}",
