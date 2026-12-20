@@ -114,14 +114,16 @@ Two transports exist for osu!stable:
   (`parse_osu_version_string`); old clients may be rejected with login
   failure -2 (OLD_CLIENT) plus a version update packet (19).
 
-## 9. Stable web endpoints (implemented v0.4.2)
+## 9. Stable web endpoints (implemented v0.4.2; replay/read added v0.4.3)
 
 Observed missing during macOS actual-client verification and implemented
 in `nagoya-bancho-gateway` on shared services (`b832fb6`, filename
-resolution `411538c`, ranking `38b8b82`); contracts cross-checked with
+resolution `411538c`, ranking `38b8b82`; v0.4.3 `4ab8f45` adds replay
+download and read acknowledgement); contracts cross-checked with
 bancho.py @ `f10c03a3` `app/api/domains/osu.py` (`banchoConnect`,
 `osuGetFriends`, `osuGetBeatmapInfo`/`BeatmapInfoService.fetch_beatmap_info`,
-`getScores`) and osu-web grade/status conventions:
+`getScores`, `osuGetReplay`, `osuMarkAsRead`) and osu-web grade/status
+conventions:
 
 | Endpoint | Contract |
 |---|---|
@@ -129,11 +131,13 @@ bancho.py @ `f10c03a3` `app/api/domains/osu.py` (`banchoConnect`,
 | `GET /web/osu-getfriends.php` | Authenticates stable player (`u` username, `h` password MD5); `200` friend user IDs joined by `\n` (`4` in the lab), `401` on auth failure. |
 | `POST /web/osu-getbeatmapinfo.php` | JSON `{"Filenames":[…],"Ids":[…]}`, bounded; each resolved filename line is `{index}\|{beatmap_id}\|{set_id}\|{md5}\|{status}\|{grades}` (status 0 pending, 1 ranked, 2 approved, 3 qualified, 4 loved; grades four characters osu/taiko/fruits/mania or `N`). Resolves canonical stable filename `Artist - Title (Creator) [Version].osu` case-insensitively plus `<diff_id>.osu` provider alias. |
 | `GET /web/osu-osz2-getscores.php` | Authenticates (`us`/`ha`), resolves beatmap by MD5 `c`; returns legacy leaderboard for Stable partition with category-separated ordering and personal best/rank; unsupported scopes (mods/friends/country) return an honest empty board; unknown map `-1\|false`, needs-update `1\|false`, unranked `0\|false`. |
+| `GET /web/osu-getreplay.php` | v0.4.3 (`4ab8f45`): authenticates stable player (`u`/`h`), validates `c` score id and `m` mode; serves the stored `.osr` replay bytes for an online Stable score with `Content-Type: application/octet-stream`; missing/offline/unavailable score or missing blob honest `404`; malformed params `400`; provider/storage failure `503`. Actual Stable `Watch Replay` in v0.4.3 fetched score 239 replay (200, 1453 B) and entered replay mode. |
+| `GET /web/osu-markasread.php` | v0.4.3 (`4ab8f45`): authenticates stable player (`u`/`h`), validates `channel` target, updates shared `channel_members.last_read_message_id` via `nagoya-social::mark_conversation_read` (monotonic GREATEST; same read state exposed to Lazer chat JSON). Integration-tested (`web_integration.rs`); actual Stable-triggered request not observed yet (NOT TESTED). |
 | `GET a.localhost/{id}` | Avatar host: optional operator `NAGOYA_AVATARS_DIR` serves bounded numeric IDs / `default.jpg`; otherwise honest `404`. |
 
 Integration coverage lives in
 `crates/nagoya-bancho-gateway/tests/web_integration.rs`; actual-client
 evidence (200s, rendered lab-seeded leaderboard rows, honest avatar
-404) is in `docs/verification/actual-client-report.md`. Stable score
-submission remains intentionally absent/blocked — see
-`docs/protocol/score-submission.md`.
+404, replay download/playback, live submission) is in
+`docs/verification/actual-client-report.md`. Stable score submission is
+specified in `docs/protocol/score-submission.md`.

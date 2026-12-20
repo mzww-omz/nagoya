@@ -9,7 +9,11 @@ comparison procedures for osu!stable and osu!lazer.
 > against nagoya!. All Nagoya cases are **NOT TESTED**. Thresholds are
 > **[PROPOSED]** acceptance targets, not measured results. Existing
 > actual-client observations are cited separately and are not generalized
-> beyond their recorded host/build/procedure.
+> beyond their recorded host/build/procedure. Actual-client skin fixture
+> comparison results (v0.4.3, original fixtures) are in
+> [`docs/verification/client-skin-conformance.md`](../../verification/client-skin-conformance.md);
+> F05 audio is BLOCKED/NOT TESTED and F06 mania actual gameplay is NOT
+> TESTED.
 
 ## 0. Evidence and result model
 
