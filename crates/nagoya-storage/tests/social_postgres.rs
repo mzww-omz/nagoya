@@ -522,3 +522,75 @@ async fn postgres_account_flags_and_session_revocation() {
     assert_eq!(bob_row.get::<String, _>("state"), "active");
     let _ = SessionState::Active;
 }
+
+#[tokio::test]
+async fn postgres_channel_read_state_round_trip() {
+    let _guard = DB_LOCK.lock().await;
+    let storage = require_db!();
+    let repo = &storage as &dyn SocialRepository;
+    let alice = create_user(&storage, "alice").await;
+    let bob = create_user(&storage, "bob").await;
+
+    let channel = repo
+        .create_channel(&NewChannel {
+            name: "#readstate".to_owned(),
+            topic: String::new(),
+            kind: ChannelKind::Public,
+            moderated: false,
+            history_enabled: true,
+            created_at: Timestamp::now(),
+        })
+        .await
+        .unwrap();
+    repo.add_member(channel.id, alice, Timestamp::now())
+        .await
+        .unwrap();
+
+    // No marker initially.
+    let membership = repo
+        .find_membership(channel.id, alice)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(membership.last_read_message_id, None);
+
+    // Mark read: persisted and monotonic.
+    assert!(repo
+        .set_last_read(channel.id, alice, MessageId(10))
+        .await
+        .unwrap());
+    let membership = repo
+        .find_membership(channel.id, alice)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(membership.last_read_message_id, Some(MessageId(10)));
+
+    // Older marker never moves it backwards (GREATEST semantics).
+    repo.set_last_read(channel.id, alice, MessageId(5))
+        .await
+        .unwrap();
+    let membership = repo
+        .find_membership(channel.id, alice)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(membership.last_read_message_id, Some(MessageId(10)));
+
+    // Newer marker advances it.
+    repo.set_last_read(channel.id, alice, MessageId(20))
+        .await
+        .unwrap();
+    let membership = repo
+        .find_membership(channel.id, alice)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(membership.last_read_message_id, Some(MessageId(20)));
+
+    // Non-member: no row updated.
+    assert!(!repo
+        .set_last_read(channel.id, bob, MessageId(1))
+        .await
+        .unwrap());
+}

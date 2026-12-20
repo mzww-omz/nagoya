@@ -421,8 +421,8 @@ impl SocialRepository for PostgresStorage {
         user_id: UserId,
     ) -> Result<Option<ChannelMembership>, StorageError> {
         let row = sqlx::query(
-            "SELECT channel_id, user_id, joined_at, can_write FROM channel_members \
-             WHERE channel_id = $1 AND user_id = $2",
+            "SELECT channel_id, user_id, joined_at, can_write, last_read_message_id \
+             FROM channel_members WHERE channel_id = $1 AND user_id = $2",
         )
         .bind(i64::try_from(channel_id.0).map_err(err)?)
         .bind(user_id.get())
@@ -436,9 +436,35 @@ impl SocialRepository for PostgresStorage {
                     user_id,
                     joined_at: Timestamp::from_unix(row.try_get("joined_at").map_err(err)?),
                     can_write: row.try_get("can_write").map_err(err)?,
+                    last_read_message_id: row
+                        .try_get::<Option<i64>, _>("last_read_message_id")
+                        .map_err(err)?
+                        .map(|id| nagoya_social::MessageId(id as u64)),
                 })
             })
             .transpose()
+    }
+
+    async fn set_last_read(
+        &self,
+        channel_id: ChannelId,
+        user_id: UserId,
+        message_id: nagoya_social::MessageId,
+    ) -> Result<bool, StorageError> {
+        // Monotonic compare-and-set in one statement (osu-web
+        // UserChannel.markAsRead: GREATEST(COALESCE(last_read_id, 0), …)).
+        let result = sqlx::query(
+            "UPDATE channel_members
+             SET last_read_message_id = GREATEST(COALESCE(last_read_message_id, 0), $3)
+             WHERE channel_id = $1 AND user_id = $2",
+        )
+        .bind(i64::try_from(channel_id.0).map_err(err)?)
+        .bind(user_id.get())
+        .bind(i64::try_from(message_id.0).map_err(err)?)
+        .execute(self.pool())
+        .await
+        .map_err(err)?;
+        Ok(result.rows_affected() > 0)
     }
 
     async fn list_members(&self, channel_id: ChannelId) -> Result<Vec<UserId>, StorageError> {

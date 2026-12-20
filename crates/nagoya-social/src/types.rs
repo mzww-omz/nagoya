@@ -149,6 +149,10 @@ pub struct ChannelMembership {
     /// Per-member write permission (moderators can revoke write access
     /// without removing membership).
     pub can_write: bool,
+    /// The newest message the member has marked as read (v0.4.1,
+    /// `PUT …/mark-as-read/{message}`; osu-web `UserChannel.last_read_id`).
+    /// Monotonic: the marker never moves backwards.
+    pub last_read_message_id: Option<MessageId>,
 }
 
 /// A persisted chat message.

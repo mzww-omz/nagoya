@@ -578,6 +578,40 @@ impl SocialService {
         Ok(removed)
     }
 
+    /// Mark a channel as read up to `message_id` (v0.4.1).
+    ///
+    /// Contract evidence: ppy/osu-web @ `110e9d0`
+    /// `ChannelsController@markAsRead` (PUT
+    /// `/api/v2/chat/channels/{channel}/mark-as-read/{message}` → 204;
+    /// `UserChannel::firstOrFail` → 404 for non-members) and
+    /// `UserChannel.markAsRead` (the marker is monotonic:
+    /// `GREATEST(COALESCE(last_read_id, 0), messageId)` — it never moves
+    /// backwards). The pinned client (ppy/osu @ `88a1332`
+    /// `MarkChannelAsReadRequest`) treats the request as
+    /// fire-and-forget.
+    ///
+    /// Authorization: the caller must be able to read the channel
+    /// (restricted accounts and non-members of private channels are
+    /// rejected) AND hold membership (osu-web's `firstOrFail`).
+    pub async fn mark_channel_read(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        message_id: MessageId,
+    ) -> Result<(), SocialError> {
+        let channel = self.load_channel(channel_id).await?;
+        self.check_read(user_id, &channel).await?;
+        let updated = self
+            .repo
+            .set_last_read(channel_id, user_id, message_id)
+            .await?;
+        if !updated {
+            // osu-web `firstOrFail` on the membership row.
+            return Err(SocialError::NotFound);
+        }
+        Ok(())
+    }
+
     /// Emit a `ChannelInfoUpdated` event to all members except `actor`
     /// (the actor receives the updated info in their direct response).
     async fn broadcast_channel_info(

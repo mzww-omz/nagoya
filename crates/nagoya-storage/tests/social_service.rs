@@ -14,7 +14,8 @@ use std::sync::Arc;
 use nagoya_core::{AccountService, AuthRateLimit, UserRepository};
 use nagoya_domain::{CredentialKind, SessionId, UserId};
 use nagoya_social::{
-    ChannelKind, MessageRouter, ReportStatus, SocialConfig, SocialError, SocialService,
+    ChannelKind, MessageRouter, ReportStatus, SocialConfig, SocialError, SocialRepository,
+    SocialService,
 };
 use nagoya_storage::MemoryStorage;
 
@@ -878,4 +879,122 @@ async fn history_filters_blocked_and_muted_senders() {
         .await
         .unwrap();
     assert_eq!(history.len(), 2);
+}
+
+#[tokio::test]
+async fn mark_channel_read_is_monotonic_and_membership_gated() {
+    let f = Fixture::new().await;
+    let channel = f.public_channel("#readonly").await;
+    f.social.join_channel(f.alice, channel).await.unwrap();
+
+    let msg1 = f
+        .social
+        .send_channel_message(f.alice, channel, "one", false, None)
+        .await
+        .unwrap()
+        .message
+        .id;
+    let msg2 = f
+        .social
+        .send_channel_message(f.alice, channel, "two", false, None)
+        .await
+        .unwrap()
+        .message
+        .id;
+
+    // Member marks read: persisted on the membership.
+    f.social
+        .mark_channel_read(f.alice, channel, msg2)
+        .await
+        .unwrap();
+    let membership = f
+        .storage
+        .find_membership(channel, f.alice)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(membership.last_read_message_id, Some(msg2));
+
+    // Monotonic: an older marker never moves the state backwards
+    // (osu-web UserChannel.markAsRead GREATEST semantics).
+    f.social
+        .mark_channel_read(f.alice, channel, msg1)
+        .await
+        .unwrap();
+    let membership = f
+        .storage
+        .find_membership(channel, f.alice)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(membership.last_read_message_id, Some(msg2));
+
+    // A newer marker advances it.
+    let msg3 = f
+        .social
+        .send_channel_message(f.alice, channel, "three", false, None)
+        .await
+        .unwrap()
+        .message
+        .id;
+    f.social
+        .mark_channel_read(f.alice, channel, msg3)
+        .await
+        .unwrap();
+    let membership = f
+        .storage
+        .find_membership(channel, f.alice)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(membership.last_read_message_id, Some(msg3));
+
+    // Non-member: osu-web firstOrFail → NotFound.
+    let err = f
+        .social
+        .mark_channel_read(f.bob, channel, msg3)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SocialError::NotFound));
+
+    // Unknown channel.
+    let err = f
+        .social
+        .mark_channel_read(f.alice, nagoya_social::ChannelId(999_999), msg3)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SocialError::NotFound));
+}
+
+#[tokio::test]
+async fn mark_channel_read_rejects_restricted_users() {
+    let f = Fixture::new().await;
+    let channel = f.public_channel("#restricted-read").await;
+    f.social.join_channel(f.alice, channel).await.unwrap();
+    let msg = f
+        .social
+        .send_channel_message(f.alice, channel, "hi", false, None)
+        .await
+        .unwrap()
+        .message
+        .id;
+
+    // Restrict bob via the moderator path (alice is granted the
+    // privilege through the fixture's bootstrap helper).
+    f.make_moderator(f.alice).await;
+    f.social
+        .set_restricted(f.alice, f.bob, true, "test")
+        .await
+        .unwrap();
+    f.social.join_channel(f.bob, channel).await.unwrap_err();
+
+    let err = f
+        .social
+        .mark_channel_read(f.bob, channel, msg)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, SocialError::Forbidden(_)),
+        "restricted users cannot update read state: {err:?}"
+    );
 }

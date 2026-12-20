@@ -138,6 +138,10 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/chat/channels/{channel_id}/messages",
             get(chat::get_messages).post(chat::post_message),
         )
+        .route(
+            "/api/v2/chat/channels/{channel_id}/mark-as-read/{message_id}",
+            axum::routing::put(chat::mark_channel_as_read),
+        )
         .route("/api/v2/chat/new", post(chat::new_conversation))
         .route("/api/v2/chat/updates", get(chat::get_updates))
         .route(

@@ -455,6 +455,37 @@ pub async fn leave_channel(
     }
 }
 
+/// `PUT /api/v2/chat/channels/{id}/mark-as-read/{message}` — persist
+/// the caller's read marker (v0.4.1; `MarkChannelAsReadRequest`).
+///
+/// Contract: osu-web `ChannelsController@markAsRead` → 204 No Content;
+/// membership required (`UserChannel::firstOrFail` → 404); the marker
+/// is monotonic (never moves backwards). The pinned client treats the
+/// request as fire-and-forget (ppy/osu @ 88a1332 `ChannelManager.
+/// MarkChannelAsRead`).
+pub async fn mark_channel_as_read(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path((channel_id, message_id)): Path<(u64, u64)>,
+    headers: HeaderMap,
+) -> Response {
+    let social = social_or_404!(state);
+    let session = match authenticate(&state, &headers).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    match social
+        .mark_channel_read(
+            session.user_id,
+            ChannelId(channel_id),
+            nagoya_social::MessageId(message_id),
+        )
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => social_error_response(&err),
+    }
+}
+
 /// Query parameters for message history (`GetMessagesRequest`).
 #[derive(Debug, Deserialize)]
 pub struct MessagesQuery {

@@ -7,8 +7,8 @@ use nagoya_core::StorageError;
 use nagoya_domain::{ClientPrivileges, Timestamp, UserId};
 
 use crate::types::{
-    ChannelId, ChannelKind, ChannelMembership, ChatMessage, ModerationAction, ModerationActionKind,
-    Report, ReportId, ReportStatus, Silence, SocialChannel,
+    ChannelId, ChannelKind, ChannelMembership, ChatMessage, MessageId, ModerationAction,
+    ModerationActionKind, Report, ReportId, ReportStatus, Silence, SocialChannel,
 };
 
 /// The data required to create a channel. The ID is assigned by the
@@ -183,6 +183,19 @@ pub trait SocialRepository: Send + Sync {
         channel_id: ChannelId,
         user_id: UserId,
     ) -> Result<Option<ChannelMembership>, StorageError>;
+
+    /// Advance a member's read marker to `message_id` (v0.4.1).
+    ///
+    /// Monotonic compare-and-set: the stored marker becomes
+    /// `max(stored, message_id)` and never moves backwards (osu-web
+    /// `UserChannel.markAsRead` uses `GREATEST(COALESCE(last_read_id, 0),
+    /// …)`). Returns `Ok(false)` when the user is not a member.
+    async fn set_last_read(
+        &self,
+        channel_id: ChannelId,
+        user_id: UserId,
+        message_id: MessageId,
+    ) -> Result<bool, StorageError>;
 
     /// The member IDs of a channel.
     async fn list_members(&self, channel_id: ChannelId) -> Result<Vec<UserId>, StorageError>;

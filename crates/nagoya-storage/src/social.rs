@@ -242,6 +242,7 @@ impl SocialRepository for MemoryStorage {
                 user_id,
                 joined_at: at,
                 can_write: true,
+                last_read_message_id: None,
             },
         );
         Ok(true)
@@ -283,6 +284,25 @@ impl SocialRepository for MemoryStorage {
             .members
             .get(&(channel_id.0, user_id.get()))
             .cloned())
+    }
+
+    async fn set_last_read(
+        &self,
+        channel_id: ChannelId,
+        user_id: UserId,
+        message_id: nagoya_social::MessageId,
+    ) -> Result<bool, StorageError> {
+        let mut inner = lock(self);
+        let Some(member) = inner.social.members.get_mut(&(channel_id.0, user_id.get())) else {
+            return Ok(false);
+        };
+        // Monotonic: the marker never moves backwards (osu-web
+        // UserChannel.markAsRead GREATEST semantics).
+        let current = member.last_read_message_id.map(|id| id.0).unwrap_or(0);
+        if message_id.0 > current {
+            member.last_read_message_id = Some(message_id);
+        }
+        Ok(true)
     }
 
     async fn list_members(&self, channel_id: ChannelId) -> Result<Vec<UserId>, StorageError> {

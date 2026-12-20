@@ -34,7 +34,9 @@ use nagoya_bancho_protocol::{DecodeLimits, EncodeLimits};
 use nagoya_core::{AccountService, AuthRateLimit, PresenceService, SessionService, UserRepository};
 use nagoya_domain::{CredentialKind, User, UserId};
 use nagoya_lazer_gateway::{router as lazer_router, LazerGatewayState};
-use nagoya_social::{ChannelKind, MessageRouter, SocialConfig, SocialService, MAX_QUEUED_EVENTS};
+use nagoya_social::{
+    ChannelKind, MessageRouter, SocialConfig, SocialRepository, SocialService, MAX_QUEUED_EVENTS,
+};
 use nagoya_storage::MemoryStorage;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -953,4 +955,110 @@ async fn scenario_10_queue_boundaries_are_enforced() {
     }
     assert_eq!(total, flood, "history retains the full flood");
     let _ = UserId::new(1);
+}
+
+// --- mark-as-read endpoint (v0.4.1) ---
+
+#[tokio::test]
+async fn mark_as_read_endpoint_persists_monotonic_read_state() {
+    let server = TestServer::start(SocialConfig::default()).await;
+    let bob = server.register_lazer("lazer_bob").await;
+    let carol = server.register_lazer("lazer_carol").await;
+
+    let mut lazer = LazerClient::new(server.addr);
+    lazer.login("lazer_bob").await;
+    let channels = lazer.api("GET", "/api/v2/chat/channels", None).await;
+    let channel_id = channels.json()[0]["channel_id"].as_u64().unwrap();
+    lazer
+        .api(
+            "PUT",
+            &format!("/api/v2/chat/channels/{channel_id}/users/{}", bob.id.get()),
+            None,
+        )
+        .await;
+
+    // Post a message so there is something to mark read.
+    let posted = lazer
+        .api(
+            "POST",
+            &format!("/api/v2/chat/channels/{channel_id}/messages"),
+            Some(serde_json::json!({
+                "message": "hello",
+                "is_action": false,
+                "uuid": "mark-read-test-uuid",
+            })),
+        )
+        .await;
+    assert_eq!(posted.status, 200, "{:?}", posted.json());
+    let message_id = posted.json()["message_id"].as_u64().unwrap();
+
+    // Unauthenticated: 401.
+    let anon = LazerClient::new(server.addr);
+    let response = anon
+        .api(
+            "PUT",
+            &format!("/api/v2/chat/channels/{channel_id}/mark-as-read/{message_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(response.status, 401);
+
+    // Member: 204 No Content (osu-web ChannelsController@markAsRead).
+    let response = lazer
+        .api(
+            "PUT",
+            &format!("/api/v2/chat/channels/{channel_id}/mark-as-read/{message_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(response.status, 204, "{:?}", response.json());
+
+    // Persisted on the membership, monotonic.
+    let membership = server
+        .storage
+        .find_membership(nagoya_social::ChannelId(channel_id), bob.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        membership.last_read_message_id,
+        Some(nagoya_social::MessageId(message_id))
+    );
+    let older = lazer
+        .api(
+            "PUT",
+            &format!("/api/v2/chat/channels/{channel_id}/mark-as-read/1"),
+            None,
+        )
+        .await;
+    assert_eq!(older.status, 204);
+    let membership = server
+        .storage
+        .find_membership(nagoya_social::ChannelId(channel_id), bob.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        membership.last_read_message_id,
+        Some(nagoya_social::MessageId(message_id)),
+        "the marker never moves backwards"
+    );
+
+    // Non-member: 404 (osu-web UserChannel firstOrFail).
+    let mut other = LazerClient::new(server.addr);
+    other.login("lazer_carol").await;
+    let response = other
+        .api(
+            "PUT",
+            &format!("/api/v2/chat/channels/{channel_id}/mark-as-read/{message_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        response.status,
+        404,
+        "carol is not a member: {:?}",
+        response.json()
+    );
+    let _ = carol;
 }
