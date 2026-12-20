@@ -1396,7 +1396,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "nagoya-auth"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "argon2",
  "rand 0.8.8",
@@ -1407,7 +1407,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-bancho-gateway"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "axum",
  "bytes",
@@ -1428,7 +1428,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-bancho-protocol"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "proptest",
  "thiserror",
@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-beatmaps"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "crc",
@@ -1453,7 +1453,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-core"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "nagoya-auth",
@@ -1469,11 +1469,11 @@ dependencies = [
 
 [[package]]
 name = "nagoya-domain"
-version = "0.4.1"
+version = "0.4.2"
 
 [[package]]
 name = "nagoya-lazer-gateway"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -1504,7 +1504,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-performance"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "nagoya-domain",
  "nagoya-scoring",
@@ -1515,7 +1515,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-ranking"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "nagoya-domain",
  "thiserror",
@@ -1523,7 +1523,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-scoring"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "nagoya-domain",
  "thiserror",
@@ -1531,7 +1531,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-server"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-signalr"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "rand 0.8.8",
@@ -1567,7 +1567,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-social"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "nagoya-core",
@@ -1579,7 +1579,7 @@ dependencies = [
 
 [[package]]
 name = "nagoya-storage"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "md-5 0.11.0",
@@ -1678,7 +1678,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "osu-stable-opener"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "clap",
  "serde",
@@ -1688,7 +1688,7 @@ dependencies = [
 
 [[package]]
 name = "osu-stable-opener-macos"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "clap",
  "serde",
