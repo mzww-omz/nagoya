@@ -6,8 +6,18 @@ input, coordinate transformation, focus handling, high-polling-rate
 devices, OS differences, and timestamp precision. Identifies
 opportunities for reusable Rust libraries within the Nagoya ecosystem.
 
-Evidence labels: **[OBSERVED]** cited source, **[ESTABLISHED]** standard
-practice, **[PROPOSED]** original Nagoya design.
+Evidence labels: **[OBSERVED-PUB]** public documentation, **[OBSERVED-REF]**
+pinned reference behavior, **[ESTABLISHED]** standard practice,
+**[PROPOSED]** original Nagoya design, **[UNVERIFIED]** a platform claim
+still requiring primary OS documentation or hardware measurement.
+
+> **Evidence correction:** platform timestamp precision, clock-domain, and
+> latency statements in sections 1–2 and 6–8 are not validated measurements.
+> Treat the affected tables as research hypotheses until each row is tied to
+> primary OS documentation and a reproducible host test. Input events must
+> record both source and receipt timestamps; audio remains a separate clock
+> domain requiring correlation (see `audio-timing.md` and
+> `gameplay-engine.md`).
 
 ---
 
@@ -27,7 +37,8 @@ processing introduces three problems:
 3. **Event coalescing** — OS may merge multiple hardware reports into
    one event, losing intermediate positions.
 
-**[OBSERVED]** Raw input bypasses all OS processing:
+**[UNVERIFIED]** Raw input can bypass some legacy OS pointer processing;
+the exact path and timestamp behavior are platform-dependent:
 
 - **Windows**: Raw Input API (`RegisterRawInputDevices`, `WM_INPUT`)
   delivers unprocessed HID data. The `RIDEV_NOLEGACY` flag suppresses
@@ -53,8 +64,10 @@ processing introduces three problems:
 
 ```rust
 pub struct RawMouseEvent {
-    /// Hardware timestamp in nanoseconds (monotonic clock).
+    /// Source timestamp converted to nanoseconds, or receipt time if unavailable.
     pub timestamp_ns: u64,
+    /// Origin and estimated quality of `timestamp_ns`.
+    pub timestamp_source: TimestampSource,
     /// Relative movement in raw device counts (not pixels).
     pub delta_x: i32,
     pub delta_y: i32,
@@ -87,9 +100,10 @@ pub struct MacOSCGEventTap { /* CGEventTap, mach_absolute_time */ }
   queued events at once rather than processing one `WM_INPUT` per
   message. On Linux, read all available `input_event` structs per
   `read()` call. This minimizes context switches at 8000 Hz polling.
-- **Hardware timestamps**: every event carries the OS-provided hardware
-  timestamp, not the time the game read it. Judgement uses these
-  timestamps.
+- **Timestamp provenance**: where the OS provides a trustworthy source
+  timestamp, preserve and convert it; otherwise use event-loop receipt time
+  and flag its lower quality. Judgement consumes the explicitly correlated
+  event time, not an assumed hardware timestamp.
 - **Relative counts, not pixels**: raw deltas are in device counts.
   The coordinate transformation layer (section 4) converts to screen
   pixels using the player's sensitivity setting.
@@ -98,16 +112,17 @@ pub struct MacOSCGEventTap { /* CGEventTap, mach_absolute_time */ }
 
 ## 2. Keyboard event latency
 
-### Event path analysis
+### Event path model — planning ranges, not measurements
 
-**[ESTABLISHED]** Keyboard input travels through this path:
+**[PROPOSED]** Keyboard input can travel through this path; the numeric
+ranges below are budgeting hypotheses, not measured host results:
 
 ```text
 Key press → USB HID report → OS keyboard driver → OS event queue
     → application event loop → game input queue → update step → judgement
 ```
 
-Each stage adds latency:
+Each stage can add latency:
 
 | Stage | Typical latency | Notes |
 |---|---|---|
@@ -115,7 +130,7 @@ Each stage adds latency:
 | OS driver processing | < 1 ms | Usually negligible |
 | OS event queue | 0–16 ms | Depends on system load |
 | Application event loop | 0–8 ms | Depends on frame rate |
-| Game input queue | 0–1 ms | Fixed 1000 Hz update |
+| Game input queue | 0–1 ms | Event-driven budgeting hypothesis; measure actual wait |
 | **Total** | **1–25 ms** | Varies by system |
 
 ### Proposed keyboard handling
@@ -124,7 +139,8 @@ Each stage adds latency:
 
 ```rust
 pub struct KeyEvent {
-    pub timestamp_ns: u64,       // OS-provided hardware timestamp
+    pub timestamp_ns: u64,       // source timestamp or flagged receipt time
+    pub timestamp_source: TimestampSource,
     pub key: KeyCode,            // Physical key (USB HID usage ID)
     pub state: KeyState,         // Pressed / Released / Repeat
     pub modifiers: Modifiers,
@@ -147,10 +163,9 @@ pub enum KeyState {
 - **Repeat suppression**: OS key repeat events are filtered out for
   gameplay input. A held key produces exactly one `Pressed` and one
   `Released` event.
-- **Timestamp at dispatch**: the OS event timestamp is preserved through
-  the queue. If the OS does not provide a timestamp (some winit
-  backends), the time at event-loop receipt is used and flagged as
-  lower precision.
+- **Timestamp at dispatch**: an available OS event timestamp is preserved
+  through the queue with its clock source. If the OS does not provide one,
+  event-loop receipt time is used and flagged as lower precision.
 - **Simultaneous key handling**: rhythm games often require near-
   simultaneous key presses (e.g. `Z`+`X` for jumps). The input queue
   preserves the relative ordering and timing of all events in a batch.
@@ -366,7 +381,7 @@ impl FocusHandler {
 
 ### The 8000 Hz problem
 
-**[OBSERVED]** Gaming mice now ship at 4000–8000 Hz polling rates. At
+**[UNVERIFIED]** Gaming mice are available at 4000–8000 Hz polling rates. At
 8000 Hz, a mouse sends an event every **125 microseconds**. This creates
 several challenges:
 
@@ -374,9 +389,8 @@ several challenges:
   without `RIDEV_NOLEGACY`) = 16,000 messages/second overwhelming the
   Windows message queue (PH3 Blog; Godot Engine article, "Fixing high
   polling rate mice on Windows").
-- **Queue overflow**: if the game processes input at 1000 Hz (1 ms
-  update rate), 8 mouse events arrive per update step. The queue must
-  buffer these without dropping.
+- **Queue overflow**: if the consumer drains every 1 ms, 8 mouse events
+  arrive per drain at 8000 Hz. The queue must buffer these without dropping;
 - **Timestamp precision**: at 125 µs intervals, millisecond timestamps
   are insufficient — microsecond or nanosecond precision is required.
 
@@ -390,15 +404,23 @@ pub struct InputQueue {
     buffer: RingBuffer<InputEvent, 4096>,
     /// Counter of dropped events (never silent).
     dropped_count: AtomicU64,
+    /// Set on any gameplay overflow; invalidates a ranked session.
+    gameplay_overflow: AtomicBool,
 }
 
 impl InputQueue {
     /// Called from the OS event callback (producer thread).
-    pub fn push(&self, event: InputEvent) {
+    pub fn push(&self, event: InputEvent, context: InputContext) {
         if self.buffer.is_full() {
             self.dropped_count.fetch_add(1, Ordering::Relaxed);
-            // Drop-oldest policy: overwrite the oldest event.
-            self.buffer.force_push(event);
+            if context == InputContext::Gameplay {
+                // Do not overwrite or reorder gameplay events. The session
+                // becomes invalid_overflow and is not ranked-submittable.
+                self.gameplay_overflow.store(true, Ordering::Release);
+            } else {
+                // Menus may drop oldest cursor samples with a visible counter.
+                self.buffer.force_push(event);
+            }
         } else {
             self.buffer.push(event);
         }
@@ -412,16 +434,19 @@ impl InputQueue {
 
 **Strategies:**
 
-1. **Batch processing**: drain all pending events at each update step,
-   not one at a time. At 1000 Hz update with 8000 Hz mouse, each update
-   processes ~8 mouse events.
-2. **Sub-update judgement**: mouse movement events are accumulated
-   within an update step. The final position at the end of the step is
-   used for hit detection, but **button press events** are judged at
-   their exact hardware timestamp (sub-millisecond precision).
-3. **Drop-oldest with counter**: if the queue overflows (extreme system
-   stall), the oldest events are dropped and a counter is incremented.
-   The counter is visible in the debug overlay — never silent.
+1. **Batch processing**: drain all pending events at each consumer step,
+   not one at a time. For example, a 1 ms drain interval with an 8000 Hz
+   mouse averages ~8 mouse events per drain; judgement still uses each
+   event's logical timestamp.
+2. **Sub-update judgement**: cursor and button events are processed in
+   timestamp order at their correlated source/receipt timestamps. Hit
+   detection uses the cursor position and playfield transform at each
+   event's logical time, not the final position at the end of a
+   render/update step.
+3. **Explicit overflow policy**: menus may drop oldest cursor samples with a
+   visible counter. Any gameplay-queue overflow marks the session
+   `invalid_overflow`; ranked submission is disabled rather than silently
+   dropping or reordering input.
 4. **RIDEV_NOLEGACY on Windows**: suppress legacy mouse messages to
    halve the message queue pressure.
 5. **Dedicated input thread** (optional, advanced): on Windows, raw
@@ -434,7 +459,10 @@ impl InputQueue {
 
 ## 7. macOS, Linux, and Windows differences
 
-### Comprehensive platform comparison
+### Unverified platform comparison — primary-source validation required
+
+**[UNVERIFIED]** The following rows are research hypotheses, not validated
+host capabilities or precision measurements:
 
 | Aspect | Windows | Linux | macOS |
 |---|---|---|---|
@@ -454,7 +482,7 @@ impl InputQueue {
 
 ### Notable platform quirks
 
-**[OBSERVED]** Windows:
+**[UNVERIFIED]** Windows:
 
 - `WM_INPUT` timestamps have **millisecond precision** — insufficient
   for 8000 Hz mice. The `GetRawInputBuffer` API may provide better
@@ -464,7 +492,7 @@ impl InputQueue {
 - Raw input requires the window to be focused (or `RIDEV_INPUTSINK`
   for background capture).
 
-**[OBSERVED]** Linux:
+**[UNVERIFIED]** Linux:
 
 - evdev timestamps use `CLOCK_MONOTONIC` by default with **microsecond
   precision**. The `EVIOCSCLOCKID` ioctl can switch to
@@ -477,7 +505,7 @@ impl InputQueue {
   direct device access. X11 or running under XWayland may be required
   for raw input.
 
-**[OBSERVED]** macOS:
+**[UNVERIFIED]** macOS:
 
 - `CGEventTimestamp` on Apple Silicon uses `mach_absolute_time` ticks
   for hardware events, not nanoseconds. The timebase ratio (e.g. 125/3
@@ -496,35 +524,95 @@ impl InputQueue {
 
 ### Precision requirements
 
-**[ESTABLISHED]** Rhythm game judgement windows are typically:
+**[OBSERVED-PUB]** osu!stable judgement windows (osu! wiki,
+`Beatmap/Overall_difficulty`, "Timing" section — table values are the
+maximum allowed hit error **centred on the hit object's time**, i.e.
+± half-windows):
 
-| Judgement | osu!stable window | osu!lazer window (OD dependent) |
+| Judgement | osu!stable nominal ± (ms) |
+|---|---|
+| 300 | `80 − 6 × OD` |
+| 100 | `140 − 8 × OD` |
+| 50 | `200 − 10 × OD` |
+
+**Stable rounding is [UNRESOLVED] because the public pages conflict at
+the same wiki snapshot.** `Beatmap/Overall_difficulty` says a hit counts
+as inside a window if `hit error < round(hit window)` in osu!/osu!taiko,
+making effective windows up to **0.5 ms shorter on both sides** (mania
+uses `<=`, up to 0.5 ms longer). `Gameplay/Judgement/osu!` instead says
+the hit error is rounded and maximum windows are truncated, making
+windows up to **1.5 ms shorter on both sides**. Both pages were present
+at ppy/osu-wiki commit `f7a76278011d3de649cf1ccf6b2b0b02a0512669`.
+No stable effective-window value is asserted here until an actual-client
+boundary test resolves the contradiction.
+
+**[OBSERVED-REF]** osu!lazer implements the same ranges with explicit
+rounding (ppy/osu @ `88a1332`):
+`osu.Game.Rulesets.Osu/Scoring/OsuHitWindows.cs` —
+`GREAT_WINDOW_RANGE = DifficultyRange(80, 50, 20)`,
+`OK_WINDOW_RANGE = DifficultyRange(140, 100, 60)`,
+`MEH_WINDOW_RANGE = DifficultyRange(200, 150, 100)`,
+`MISS_WINDOW = 400` (fixed, independent of OD);
+`SetDifficulty` computes `Floor(DifficultyRange(...)) − 0.5`;
+`osu.Game/Rulesets/Scoring/HitWindows.cs` `WindowFor` documents the
+returned value as "the number of +/- milliseconds allowed … (so the
+actual hittable range is double this)";
+`osu.Game/Beatmaps/IBeatmapDifficultyInfo.cs` `DifficultyRange` maps OD
+[0,10] onto a two-piece linear range (OD0→Min, OD5→Mid, OD10→Max) and
+`DifficultyRangeInt` notes the flooring "usually to match osu!stable
+spec".
+
+Because both segments of each lazer range have the same slope, the
+ranges equal the public nominal formulas exactly (`80−6·OD`,
+`140−8·OD`, `200−10·OD`). The following values are **lazer-reference
+values only**, computed from `Floor(...) − 0.5`; they are not asserted as
+stable's effective values while the public rounding descriptions
+conflict:
+
+| OD | 300 nominal ± | 300 lazer ± | 100 lazer ± | 50 lazer ± |
+|---|---|---|---|---|
+| 0 | 80 ms | 79.5 ms | 139.5 ms | 199.5 ms |
+| 5 | 50 ms | 49.5 ms | 99.5 ms | 149.5 ms |
+| 8 | 32 ms | 31.5 ms | 75.5 ms | 119.5 ms |
+| 10 | 20 ms | 19.5 ms | 59.5 ms | 99.5 ms |
+
+(Lazer's fixed 400 ms `MISS_WINDOW` has lifetime/clamping and Classic
+note-lock roles; pinned ordinary circle auto-miss follows the MEH
+window through `CanBeHit`, not 400 ms.)
+
+Rate-changing mods scale windows (wiki, same section): Double Time
+(50% speed increase) makes hit windows 33% shorter; Half Time (25%
+speed decrease) makes them 33% larger. Easy halves OD; Hard Rock
+multiplies OD by 1.4 (max 10).
+
+At OD10 the nominal 300 window is ±20 ms and the lazer-reference value
+is ±19.5 ms. To judge accurately within that scale of window, input
+timestamps need **at least 1 ms precision**, ideally **sub-millisecond**.
+The exact stable boundary quantization remains an actual-client measurement
+item (see `gameplay-verification.md`); nagoya!'s native mode should not
+inherit an unverified rounding bias.
+
+### Timestamp precision claims requiring validation
+
+**[UNVERIFIED]** No row below is an accepted measurement until primary OS
+documentation and a reproducible host test establish its clock domain,
+resolution, and actual timestamp quality.
+
+| Source | Claimed precision (unverified) | Required validation |
 |---|---|---|
-| 300 (Great) | ±50 ms (OD5: ±49.5ms) | ±54 ms (OD5) |
-| 100 (Ok) | ±100 ms (OD5: ±97.5ms) | ±108 ms (OD5) |
-| 50 (Meh) | ±150 ms (OD5: ±145.5ms) | ±162 ms (OD5) |
-| Miss | > 150 ms late | > 162 ms late |
+| Windows `WM_INPUT` header | 1 ms | Primary API documentation + timestamp comparison on supported Windows versions |
+| Windows `QueryPerformanceCounter` at receipt | ~100 ns | Measure resolution and receipt-to-device delay; receipt is not a hardware timestamp |
+| Linux evdev `input_event.time` | 1 µs | Verify configured clock ID, actual resolution, and device/backend behavior |
+| macOS `CGEventTimestamp` | mach ticks; conversion ratio host-dependent | Verify hardware versus synthetic event domains and timebase on each host |
+| `Instant::now()` at event-loop receipt | Host-dependent | Measure resolution and queue delay; never label it a device timestamp |
 
-At OD10 (expert), the 300 window shrinks to ±19.5 ms. To judge
-accurately within a ±19.5 ms window, input timestamps need **at least
-1 ms precision**, ideally **sub-millisecond**.
+### Proposal: source timestamps plus explicit clock correlation
 
-### Timestamp precision by source
-
-| Source | Precision | Sufficient for OD10? |
-|---|---|---|
-| Windows `WM_INPUT` header | 1 ms | Marginal |
-| Windows `QueryPerformanceCounter` at receipt | ~100 ns | Yes |
-| Linux evdev `input_event.time` | 1 µs | Yes |
-| macOS `CGEventTimestamp` (mach ticks) | ~41.7 ns (M1: 125/3 GHz) | Yes |
-| `Instant::now()` at event-loop receipt | ~100 ns | Yes, but includes queue delay |
-
-### Proposal: unified timestamp model
-
-**[PROPOSED]** All input events carry a `timestamp_ns: u64` in the
-**same monotonic clock domain** as the audio clock and game loop. The
-platform layer is responsible for converting OS-specific timestamps to
-this domain:
+**[PROPOSED]** Every input event carries its original source timestamp (when
+available), source clock identity, local receipt timestamp, and estimated
+uncertainty. The platform layer converts source timestamps to the **system
+monotonic** domain; the gameplay layer then correlates that domain to the
+separate audio clock:
 
 ```rust
 pub trait MonotonicClock: Send + Sync {
@@ -546,10 +634,11 @@ pub struct LinuxClock; // clock_gettime(CLOCK_MONOTONIC)
 pub struct MachClock { timebase: mach_timebase_info_data_t }
 ```
 
-**Critical rule**: the audio clock, input timestamps, and game loop all
-use the **same monotonic clock domain**. This eliminates clock
-correlation errors. See [audio-timing.md](audio-timing.md) for the full
-timing architecture.
+**Critical rule**: the game loop and converted input timestamps use the
+system monotonic domain. The audio hardware/stream clock is a separate
+domain and requires a versioned correlation mapping; assuming one shared
+clock would hide drift and backend-specific offsets. See
+[audio-timing.md](audio-timing.md) and `gameplay-engine.md` §3.
 
 ---
 
@@ -572,7 +661,7 @@ crates.io for the broader Rust game development community):
 
 | Crate | Role | License | Notes |
 |---|---|---|---|
-| `winit` | Windowing + basic input | Apache-2.0 | Good baseline; lacks raw input and hardware timestamps |
+| `winit` | Windowing + basic input | Apache-2.0 | Good baseline; timestamp provenance varies by backend |
 | `gilrs` | Gamepad input | Apache-2.0 | Standard Rust gamepad library |
 | `evdev` | Linux evdev bindings | Apache-2.0/MIT | For Linux raw input backend |
 | `windows-sys` | Windows API bindings | MIT/Apache-2.0 | For Raw Input API backend |
@@ -586,9 +675,10 @@ crates.io for the broader Rust game development community):
 - **Reuse**: `winit` for windowing and basic event loop; `gilrs` for
   gamepad support.
 - **Build**: raw input backends (Windows Raw Input, Linux evdev, macOS
-  CGEventTap) — no existing Rust crate provides unified raw input with
-  hardware timestamps across all three platforms.
-- **Build**: the input queue with hardware timestamp preservation and
+  CGEventTap) with explicit source/receipt timestamp provenance — no
+  existing Rust crate is assumed to provide a unified validated timestamp
+  model across all three desktop platforms.
+- **Build**: the input queue with timestamp preservation and
   sub-update judgement support — this is rhythm-game-specific.
 - **Build**: the coordinate transformation pipeline — game-specific.
 - **Contribute back**: if `nagoya-input-raw` matures, consider

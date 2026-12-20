@@ -5,8 +5,9 @@ support, and integration with Nagoya's existing protocol interfaces.
 Covers the design of an extensible ruleset system for the nagoya!
 client and the interoperability contracts with the Nagoya server.
 
-Evidence labels: **[OBSERVED]** cited source, **[ESTABLISHED]** standard
-practice, **[PROPOSED]** original Nagoya design.
+Evidence labels: **[OBSERVED-PUB]** public documentation, **[OBSERVED-REF]**
+pinned open-source reference behavior, **[ESTABLISHED]** standard practice,
+**[PROPOSED]** original Nagoya design.
 
 ---
 
@@ -227,14 +228,14 @@ pub struct GameplaySession {
 }
 
 impl GameplaySession {
-    /// Advance the game state to the given song position.
-    /// Called at the fixed update rate (1000 Hz).
-    pub fn update(&mut self, song_position_ms: f64) {
-        // 1. Process pending input events against nearby hit objects.
-        // 2. Auto-miss objects whose windows have expired.
-        // 3. Update score and health.
-        // 4. Record replay frames.
-        // 5. Emit judgement events for visual/audio feedback.
+    /// Advance through ordered input and object-deadline events to the
+    /// given logical song position. Call frequency does not affect results.
+    pub fn advance_to(&mut self, song_position: LogicalTime) {
+        // 1. Emit due object deadlines in canonical dependency order.
+        // 2. Process timestamped input at its exact logical time.
+        // 3. Auto-miss objects whose successful windows have expired.
+        // 4. Update score and health in canonical judgement order.
+        // 5. Record native replay events and emit logical hitsound events.
     }
 }
 ```
@@ -286,8 +287,8 @@ This is safer than lazer's runtime API version check.
 | osu! file format | `.osu` | Text-based beatmap data (metadata, timing points, hit objects) | [osu! wiki](https://osu.ppy.sh/wiki/en/Client/File_formats/osu_(file_format)) |
 | osu! archive | `.osz` | ZIP archive containing `.osu` files, audio, images | Community standard |
 | osu! skin | `.osk` | ZIP archive containing skin elements | Community standard |
-| osu! replay | `.osr` | Binary replay data (stable format) | [osu! wiki](https://osu.ppy.sh/wiki/en/Client/File_formats/osr_(file_format)) |
-| Lazer replay | JSON | JSON-encoded replay frames (lazer format) | ppy/osu source |
+| osu! replay | `.osr` | Binary container with LZMA-compressed ASCII CSV input frames | [osu! wiki](https://osu.ppy.sh/wiki/en/Client/File_formats/osr_(file_format)) |
+| Lazer legacy score | `.osr` | Same legacy container; versions ≥30000001 append LZMA-compressed JSON score metadata, not JSON replay frames | ppy/osu `LegacyScoreEncoder` / `LegacyReplaySoloScoreInfo` |
 
 ### .osu file format structure
 
@@ -415,38 +416,63 @@ impl Beatmap {
 
 ### Observed formats
 
-**[OBSERVED]** Two replay formats exist in the osu! ecosystem:
+**[OBSERVED-PUB] [OBSERVED-REF]** Stable and lazer use a versioned legacy
+`.osr` container; lazer does not have a separate generic JSON replay-frame
+file format in the pinned reference. Public format documentation:
+ppy/osu-wiki @ `f7a76278011d3de649cf1ccf6b2b0b02a0512669`,
+`wiki/Client/File_formats/osr_(file_format)/en.md`. Reference codec:
+ppy/osu @ `88a1332373e7a2896d0495dd98c402cdc48ddbe5`,
+`osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs` and
+`LegacyScoreDecoder.cs`.
 
-**Stable (.osr)** — binary format (osu! wiki):
-```
+**Legacy container (field widths cross-checked against the pinned codec):**
+
+```text
 Byte: game mode (0=osu, 1=taiko, 2=catch, 3=mania)
-Int32: version (e.g. 20130319)
+Int32: version (stable YYYYMMDD or lazer >=30000000)
 String: beatmap MD5 hash
 String: player name
 String: replay MD5 hash
-Short: n300, n100, n50, ngeki, nkatu, nmiss
-Int32: score, max combo, perfect combo flag
-Int32: mods bitmask
+UInt16: n300, n100, n50, ngeki, nkatu, nmiss (six separate fields)
+Int32: total score
+UInt16: max combo
+Boolean: perfect/full-combo flag
+Int32: legacy mods bitmask
 String: HP bar graph
-Long: timestamp (Windows ticks)
-Int32: replay data length (LZMA compressed)
-Byte[]: LZMA-compressed replay frames
-  Each frame: Long (time delta, 4 bytes compressed) + Float X + Float Y + Byte keys
-Long: RNG seed (for versions >= 20130319)
+Long: timestamp (Windows ticks in the public format documentation)
+Int32: compressed replay payload length
+Byte[]: LZMA-compressed replay payload
+Long/Int32: online score ID; width depends on version
+Int32: compressed solo-score metadata length (version >=30000001 only)
+Byte[]: LZMA-compressed JSON solo-score metadata (version >=30000001 only)
 ```
 
-**Lazer (JSON)** — JSON-encoded replay frames (ppy/osu
-`osu.Game/Screens/Play/`):
-```json
-{
-  "ruleset": "osu",
-  "version": "2026.818.0",
-  "beatmap_hash": "...",
-  "frames": [
-    { "time": 1000, "position": {"x": 256, "y": 192}, "buttons": 1 }
-  ]
-}
-```
+**Replay payload:** after LZMA decompression, frames are invariant-culture
+ASCII CSV records `delta|x|y|buttons,`, not binary float structures. `delta`
+is integer milliseconds from the previous frame; `x`/`y` are textual
+coordinates; `buttons` is an integer bitfield. The pinned encoder rounds each
+absolute frame time to integer ms before calculating deltas, so export is
+lossy for sub-ms input. Versions `20130319` and later document a
+`-12345|0|0|seed` CSV sentinel; the pinned encoder currently appends
+`-12345|0|0|0`, and the pinned decoder's seed use remains a TODO.
+
+`LegacyScoreDecoder.readLegacyReplay` also contains version/edge-case repairs:
+historical fractional-delta parsing, early-frame corrections, removal of
+specific `(256,-500)` frames, and skipping backwards-moving frames. Its own
+comment states that backwards-time handling does not match stable 100%.
+These are reference behaviors requiring separate stable comparison.
+
+**Lazer extension:** for version `>=30000001`,
+`LegacyReplaySoloScoreInfo` appends compressed JSON containing full
+`APIMod[]` (acronym plus non-default snake_case settings), statistics,
+maximum statistics, client version, rank, user ID, score without mods, and
+pauses. The pinned `LegacyScoreEncoder.LATEST_VERSION` is `30000019`.
+A legacy bitmask alone cannot reconstruct custom rate, extra-life, pitch, or
+other configured mod settings.
+
+**[OBSERVED-REF]** The in-memory `Replay`/`ReplayFrame` model stores frame
+times as `double`; that is not evidence for a JSON file format. Native
+Nagoya replay design is specified in `gameplay-engine.md` §8.
 
 ### Proposed replay system
 
@@ -456,12 +482,14 @@ Long: RNG seed (for versions >= 20130319)
 /// A replay frame — a single input sample.
 #[derive(Debug, Clone)]
 pub struct ReplayFrame {
-    /// Time in milliseconds from replay start.
-    pub time_ms: i64,
-    /// Mouse position in beatmap coordinates.
-    pub position: Option<Vec2>,
+    /// Logical timestamp in integer nanoseconds from replay start.
+    pub time_ns: i64,
+    /// Mouse position in fixed-point beatmap coordinates.
+    pub position: Option<FixedVec2>,
     /// Pressed buttons (bitfield).
     pub buttons: u32,
+    /// Per-device ordering for equal timestamps.
+    pub source_sequence: u64,
 }
 
 /// A complete replay.
@@ -474,6 +502,10 @@ pub struct Replay {
     pub beatmap_md5: String,
     /// Mods used.
     pub mods: ModConfiguration,
+    /// Judgement/compatibility profile and engine/ruleset versions.
+    pub profile: GameplayProfile,
+    /// Hash of the fully compiled, modded beatmap.
+    pub playable_beatmap_hash: String,
     /// Replay frames.
     pub frames: Vec<ReplayFrame>,
     /// RNG seed (for stable compatibility).
@@ -481,25 +513,23 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// Parse a stable .osr replay file.
-    pub fn from_osr(data: &[u8]) -> Result<Self, ReplayParseError>;
-    /// Parse a lazer JSON replay.
-    pub fn from_lazer_json(data: &str) -> Result<Self, ReplayParseError>;
-    /// Serialize to stable .osr format.
-    pub fn to_osr(&self) -> Result<Vec<u8>, ReplayEncodeError>;
-    /// Serialize to lazer JSON format.
-    pub fn to_lazer_json(&self) -> String;
-    /// Serialize to nagoya-native format (compact binary).
+    /// Parse a stable/lazer legacy .osr replay file.
+    pub fn from_legacy_osr(data: &[u8]) -> Result<Self, ReplayParseError>;
+    /// Serialize to the explicitly lossy legacy .osr representation.
+    pub fn to_legacy_osr(&self) -> Result<Vec<u8>, ReplayEncodeError>;
+    /// Serialize to the versioned nagoya-native event format.
     pub fn to_nagoya_native(&self) -> Vec<u8>;
 }
 ```
 
-**Nagoya-native replay format** (proposed): a compact binary format
-designed for the nagoya! client. It preserves all information needed
-for deterministic replay playback while being more efficient than
-both .osr (LZMA-compressed but stable-specific) and lazer JSON
-(verbose). The native format is used for local storage; .osr and
-lazer JSON are supported for import/export interoperability.
+**Nagoya-native replay format** (proposed): a versioned, event-based format
+designed for deterministic playback. It records integer-ns logical timestamps,
+fixed-point positions, full configured mods, judgement profile, offset policy,
+engine/ruleset versions, RNG seed, and canonical result hashes. Legacy `.osr`
+import/export is an interoperability boundary; integer-ms export must report
+when quantization changes playback and must not be labeled verified in that
+case. Lazer's appended JSON metadata is parsed as score metadata, not as a
+substitute for the CSV input frames.
 
 ---
 

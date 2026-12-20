@@ -6,8 +6,9 @@ timing, latency compensation, audio buffering, synchronization between
 rendering/input/audio, high-refresh-rate rendering, frame pacing, and
 reproducible measurement methods.
 
-Evidence labels: **[OBSERVED]** cited source, **[ESTABLISHED]** standard
-practice, **[PROPOSED]** original Nagoya design.
+Evidence labels: **[OBSERVED-PUB]** public documentation, **[OBSERVED-REF]**
+pinned reference behavior, **[ESTABLISHED]** standard practice,
+**[PROPOSED]** original Nagoya design, **[NOT MEASURED]** missing evidence.
 
 ---
 
@@ -30,8 +31,9 @@ domains:
 
 These clocks **drift** relative to each other. A typical drift rate is
 10–100 parts per million (PPM), meaning up to 100 microseconds of
-drift per second. Over a 5-minute song, this accumulates to 30–300 ms
-of drift — far exceeding rhythm game judgement windows.
+drift per second. Over a 5-minute song, this accumulates to **3–30 ms**
+of drift (`300 s × 10–100 / 1_000_000`), which can exceed tight rhythm
+game judgement windows.
 
 ### Why the audio clock must be the master during gameplay
 
@@ -135,7 +137,7 @@ pub struct ClockCorrelation {
 impl ClockCorrelation {
     /// Convert a monotonic timestamp to the audio clock domain.
     pub fn monotonic_to_audio(&self, monotonic_ns: u64) -> u64 {
-        ((monotonic_ns as f64 - self.offset_ns as f64) * self.scale) as u64
+        ((monotonic_ns as f64 - self.offset_ns as f64) / self.scale) as u64
     }
 
     /// Update the correlation from a new audio clock reading.
@@ -177,11 +179,19 @@ Visual latency:
 | **Fixed offset** | Constant delay (audio buffer, display lag) | User-calibrated **offset** setting (global + per-beatmap) |
 | **Drift** | Clock rate mismatch (audio vs. system) | Real-time **drift correction** (rate adjustment or resync) |
 
-**[OBSERVED]** osu! uses a global offset (user-calibrated via a
+**[OBSERVED-PUB]** osu! uses a global offset (user-calibrated via a
 metronome-like wizard or manual adjustment) plus per-beatmap local
-offsets. Drift exceeding ~32–50 ms triggers catch-up logic
-(community documentation; ppy/osu discussion #31128 "Allow User to
-Prefer Decoupled Clock Timing").
+offsets. **[OBSERVED-REF]** The pinned lazer reference uses an 80 ms
+interpolation drift-recovery half-life (`FramedBeatmapClock`), marks
+catch-up when more than 200 ms behind (`FrameStabilityContainer`), and
+conditionally rejects suspicious source jumps over 500 ms.
+`MasterGameplayClockContainer.checkPlaybackValidity` separately tests
+accumulated discrepancy over 300 ms and invalidates on the seventh
+qualifying discrepancy from zero (the post-increment comparison is
+`count++ > 5`). These are lazer-reference constants,
+not stable measurements. Stable drift/catch-up thresholds are
+**[NOT MEASURED]**. Nagoya's 10 ms gentle / 50 ms hard thresholds below
+are **[PROPOSED]** targets only.
 
 ### Proposed latency compensation model
 
@@ -400,9 +410,10 @@ common in competitive gaming. Key findings:
   DC Prosens latency guide).
 - **The 3 FPS rule**: cap FPS 3 below the max refresh rate (e.g. 237
   FPS for 240 Hz, 537 FPS for 540 Hz) to stay within the VRR window.
-- **osu!lazer** supports "Basically Unlimited" frame rates capped at
-  1000 Hz for both draw and update (ppy/osu wiki, "Latency and
-  unlimited frame rates").
+- **osu!lazer** documentation describes a "Basically Unlimited" frame-rate
+  option capped at 1000 Hz. This is a presentation cap, not evidence of a
+  fixed 1000 Hz judgement simulation; the pinned reference uses
+  `FrameStabilityContainer` and frame-time judgement instead.
 
 ### Proposed frame rate strategy
 
@@ -528,7 +539,7 @@ reaction), which is what actually matters for gameplay.
 4. Convert frames to milliseconds using the camera's frame rate.
 
 **Software method**:
-1. Record input event timestamps (hardware) and the frame in which
+1. Record source/receipt input timestamps with provenance and the frame in which
    the corresponding visual change is presented.
 2. The difference is the input-to-photon latency.
 3. Log percentiles over a session.

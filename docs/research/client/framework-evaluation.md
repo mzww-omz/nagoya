@@ -8,7 +8,8 @@ principles: AGPL-3.0-only project license, safe Rust, small composable
 crates, and long-term maintainability.
 
 Evidence labels: **[OBSERVED]** cited source, **[ESTABLISHED]** standard
-practice, **[PROPOSED]** original Nagoya design.
+practice, **[PROPOSED]** original Nagoya design, **[UNVERIFIED]** capability
+claim requiring pinned-version documentation or a host benchmark.
 
 ---
 
@@ -83,18 +84,18 @@ periodic upgrades.
    format-specific decoding.
 2. **I/O**: `cpal` for cross-platform audio stream access. Provides
    WASAPI (Windows), CoreAudio (macOS), ALSA/JACK (Linux).
-   **Limitation**: cpal does not expose WASAPI exclusive mode or
-   hardware timestamps directly — these need custom platform code
-   (see [audio-timing.md](audio-timing.md) §1).
+   **Limitation to verify**: cpal's pinned-version API may not expose WASAPI
+   exclusive mode or hardware timestamps directly — these may need custom
+   platform code (see [audio-timing.md](audio-timing.md) §1).
 3. **Engine**: custom `nagoya-client-audio` crate implementing the
    audio clock, drift correction, latency compensation, and adaptive
    buffering described in [audio-timing.md](audio-timing.md).
 
-**Why not rodio or kira?** Both are designed for general-purpose audio
-playback, not rhythm-game timing. They don't expose the audio hardware
-clock position with the precision needed for judgement, and their
-buffering models don't support the drift correction strategy. Building
-on cpal directly gives full control over the timing-critical path.
+**Why not rodio or kira?** **[UNVERIFIED]** Evaluate their pinned-version
+clock-position and buffering APIs before rejecting them; general-purpose
+playback alone is not evidence that rhythm-game timing is impossible.
+Building on cpal directly is a **[PROPOSED]** way to control the
+timing-critical path, subject to backend benchmarks.
 
 **Platform-specific enhancements**:
 - Windows: custom WASAPI exclusive mode backend (bypassing cpal) for
@@ -132,10 +133,10 @@ on cpal directly gives full control over the timing-critical path.
   - macOS: `core-graphics` → `CGEventTap` with `mach_absolute_time`
     timestamps.
 
-**Gap analysis**: no existing Rust crate provides unified raw input
-with hardware timestamps across all three desktop platforms. This is
-the primary input-related gap that Nagoya would fill — and a candidate
-for publishing as an independent crate (see
+**Gap analysis**: no existing Rust crate is assumed to provide unified raw
+input with validated source/receipt timestamp provenance across all three
+desktop platforms. Verify current crate APIs and host behavior before
+claiming the gap; it is a candidate for an independent crate (see
 [input.md](input.md) §9).
 
 ---
@@ -318,10 +319,9 @@ composable crates.
 2. **Custom UI vs. iced for modern**: The custom UI proposal is a
    significant undertaking. Should a prototype be built to validate
    the effort estimate before committing?
-3. **cpal limitations**: At what point does cpal's lack of exclusive
-   mode / hardware timestamp support justify maintaining fully custom
-   platform audio backends? (Proposed: from day one for Windows
-   WASAPI exclusive.)
+3. **cpal limitations**: Do pinned cpal APIs lack exclusive mode /
+   hardware timestamp support on each target backend, and at what point does
+   that justify maintaining fully custom platform audio backends?
 4. **WASM port**: Could the client target browsers via wgpu's WebGPU
    backend and winit's WASM support? What would be lost (raw input,
    file system access)?

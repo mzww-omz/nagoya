@@ -38,8 +38,8 @@ reproducing any proprietary client's UI, assets, or code.
 │                       ▼                                │
 │  ┌──────────────────────────────────────────────────┐  │
 │  │        Shared gameplay infrastructure             │  │
-│  │  Game loop · Input · Audio clock · Rendering      │  │
-│  │  Rulesets · Scoring · Replays · Server SDK        │  │
+│  │  Event scheduler · Input · Audio · Skin resolver  │  │
+│  │  Rulesets · Scoring · Replays · Verification      │  │
 │  │  Resources · Config · Platform abstraction         │  │
 │  └──────────────────────────────────────────────────┘  │
 └───────────────────────────────────────────────────────┘
@@ -161,16 +161,17 @@ code is written **once**.
 
 ```text
 nagoya-client                  executable: wiring, CLI, lifecycle
-├── nagoya-client-loop         game loop, scene stack, fixed timestep
+├── nagoya-client-loop         game loop, scene stack, event scheduler
 ├── nagoya-client-render       wgpu-based 2D batch renderer
 ├── nagoya-client-audio        audio clock, streaming, drift correction
 ├── nagoya-client-input        raw input, event queue, coordinate transform
 ├── nagoya-client-resources    handle-based registry, job system
 ├── nagoya-client-config       typed configuration persistence
 ├── nagoya-client-platform     OS abstraction layer
-├── nagoya-client-gameplay     shared gameplay session, scoring, replay
+├── nagoya-client-gameplay     deterministic session + scoring
+├── nagoya-client-skin         legacy/original skin resolver and caches
 ├── nagoya-client-beatmap      .osu/.osz parsing, beatmap management
-├── nagoya-client-replay       .osr/JSON/native replay formats
+├── nagoya-client-replay       legacy .osr + native event replays
 ├── nagoya-client-server       Nagoya server SDK (Bancho + Lazer API)
 ├── nagoya-client-ui           UI abstraction (style-agnostic interface)
 │   ├── nagoya-client-ui-oldskool   egui implementation
@@ -185,6 +186,12 @@ nagoya-client                  executable: wiring, CLI, lifecycle
 
 - `nagoya-client-gameplay` depends only on domain types and traits —
   **no UI types, no rendering types, no platform types**.
+- `nagoya-client-skin` resolves immutable content-hashed packages through an
+  explicit provider chain; it never mutates judgement state.
+- `nagoya-client-replay` codecs consume canonical gameplay events; gameplay
+  does not depend on a replay codec crate.
+- Render/audio crates consume gameplay and skin outputs; those outputs do not
+  depend on render/audio implementations.
 - `nagoya-client-ui` defines the interface; style crates implement it.
   Gameplay never knows which UI style is active.
 - Ruleset crates depend on `nagoya-client-gameplay` traits only.
@@ -203,7 +210,7 @@ pub trait Screen {
     fn on_enter(&mut self, ctx: &ScreenContext);
     /// Called when the screen is deactivated.
     fn on_exit(&mut self);
-    /// Update the screen state (called at fixed update rate).
+    /// Update menu screen state at the UI rate; never gameplay judgement.
     fn update(&mut self, dt: Duration, ctx: &ScreenContext);
     /// Handle an input event. Returns true if consumed.
     fn handle_input(&mut self, event: &InputEvent, ctx: &ScreenContext) -> bool;
@@ -308,21 +315,8 @@ my-theme.nagoya-theme (ZIP)
 │   ├── main-menu.toml      — modern style layout overrides
 │   ├── song-select.toml
 │   └── results.toml
-├── gameplay/               — gameplay skin elements
-│   ├── hitcircle.png
-│   ├── approachcircle.png
-│   ├── slider.png
-│   ├── hit-300.png
-│   ├── hit-100.png
-│   ├── hit-50.png
-│   ├── hit-miss.png
-│   └── ...
-├── sounds/
-│   ├── hit-normal.wav
-│   ├── hit-soft.wav
-│   └── ...
 └── animations/
-    └── transitions.toml    — custom transition definitions
+    └── transitions.toml    — original UI transition definitions
 ```
 
 ### Theme metadata (theme.toml)
@@ -344,12 +338,6 @@ text_secondary = "#AAAAAA"
 [fonts]
 primary = "fonts/primary.ttf"
 mono = "fonts/mono.ttf"
-
-[gameplay]
-# Gameplay skin elements (shared between styles)
-hitcircle = "gameplay/hitcircle.png"
-approachcircle = "gameplay/approachcircle.png"
-# ...
 ```
 
 ### Skin vs. theme distinction
@@ -363,20 +351,33 @@ approachcircle = "gameplay/approachcircle.png"
 
 A user might use the default modern theme with a community gameplay
 skin, or an old-skool theme with the default skin. The two systems are
-independent. Both use the same package format (ZIP + TOML manifest).
+independent and use different manifests. Themes use the original
+`.nagoya-theme` ZIP + `theme.toml` format above. Gameplay skins use the
+legacy `.osk` import profile or an original Nagoya skin package with the
+versioned, content-hashed manifest and provider rules in `skinning.md`.
+Neither package type may silently redefine the other.
 
 ### Resource rules (from AGENTS.md §12)
 
-- **No proprietary assets**: themes and skins must be original works.
-  The client must not ship with or download copyrighted game assets.
-- **Community packages**: a future community repository may distribute
-  user-created themes/skins, subject to the same originality rules.
+- **Original Nagoya distribution**: default themes, skins, and fixtures are
+  original works. The client must not ship with or download unauthorized
+  proprietary assets.
+- **User-provided imports**: lawfully obtained `.osk` files and appropriately
+  licensed community packages remain local user content and are not
+  redistributed by Nagoya.
+- **Community packages**: a future community repository may distribute only
+  original or appropriately licensed themes/skins.
 - **Format compatibility**: the client can import `.osk` (osu! skin)
   files for interoperability, but does not redistribute them.
 
 ---
 
 ## 7. Implementation roadmap
+
+**Priority rule:** secure skin compatibility, deterministic gameplay, and
+verification come before extensive menu or interface development. All
+implementation phases below are **[PROPOSED]** and not started; only the
+research documents in Phase 0 are complete.
 
 ### Phase 0 — Foundation (research complete)
 
@@ -387,80 +388,140 @@ independent. Both use the same package format (ZIP + TOML manifest).
 - [x] Rendering research (`rendering.md`)
 - [x] Ruleset architecture + interoperability (`rulesets.md`)
 - [x] Framework evaluation (`framework-evaluation.md`)
+- [x] Stable behavioral study (`stable-behavioral-study.md`)
+- [x] Legacy/original skin specification (`skinning.md`)
+- [x] Skin compatibility matrix and fixtures (`skin-compatibility.md`)
+- [x] Deterministic gameplay engine specification (`gameplay-engine.md`)
+- [x] Gameplay/skin verification plan (`gameplay-verification.md`)
 - [x] This architecture proposal (`implementation-roadmap.md`)
 
 ### Phase 1 — Core infrastructure
 
-**Goal**: a window opens, the game loop runs, and a triangle renders.
+**Goal**: a window opens, the event loop runs, and an original test sprite
+renders without any menu-framework dependency.
 
 | Task | Crate | Depends on |
 |---|---|---|
 | Workspace setup, CI, licensing | `nagoya-client` | — |
 | Monotonic clock abstraction | `nagoya-client-platform` | — |
 | Window + event loop (winit) | `nagoya-client-platform` | — |
-| Game loop with fixed timestep | `nagoya-client-loop` | platform |
+| Event scheduler + render projection | `nagoya-client-loop` | platform |
 | wgpu device + surface setup | `nagoya-client-render` | platform |
 | Basic sprite rendering | `nagoya-client-render` | — |
-| Configuration persistence | `nagoya-client-config` | — |
-| **Milestone**: rendered spinning cube at stable frame rate | | |
+| Atomic configuration persistence | `nagoya-client-config` | — |
+| **Milestone**: original test sprite renders; host stalls do not alter logical event order | | |
 
-### Phase 2 — Input and audio
+### Phase 2 — Input and audio timing
 
-**Goal**: raw mouse input moves a cursor; audio plays with a visible
-clock display.
+**Goal**: timestamped input moves a cursor; audio plays with a visible,
+measured clock-correlation display.
 
 | Task | Crate | Depends on |
 |---|---|---|
-| Input event queue + timestamps | `nagoya-client-input` | platform |
+| Bounded input queue + source/receipt provenance | `nagoya-client-input` | platform |
 | Windows Raw Input backend | `nagoya-client-input` | — |
 | Linux evdev backend | `nagoya-client-input` | — |
-| macOS CGEventTap backend | `nagoya-client-input` | — |
-| Coordinate transformation | `nagoya-client-input` | — |
-| cpal audio stream + playback | `nagoya-client-audio` | — |
-| Audio clock + correlation | `nagoya-client-audio` | platform |
+| macOS CGEventTap backend, best-effort | `nagoya-client-input` | — |
+| Event-time coordinate transformation | `nagoya-client-input` | — |
+| Overflow flag + dropped counter | `nagoya-client-input` | platform |
+| Audio stream + playback | `nagoya-client-audio` | — |
+| Audio clock + piecewise correlation | `nagoya-client-audio` | platform |
+| Output-latency and drift telemetry | `nagoya-client-audio` | — |
 | Symphonia decoder integration | `nagoya-client-audio` | — |
-| **Milestone**: mouse cursor tracks raw input; metronome plays with
-  drift display | | |
+| **Milestone**: cursor tracks timestamped input; metronome plays with drift/offset display; overflow is never silent | | |
 
-### Phase 3 — Beatmap loading and gameplay (osu! ruleset)
+### Phase 3 — Skin format compatibility and original default skin
 
-**Goal**: load a .osu file, play it with circles, sliders, and
-spinners; judge inputs; show results.
+**Goal**: securely import legacy skins and resolve an entirely original
+default skin through exact, testable provider traces. This phase does not
+build application menus.
 
 | Task | Crate | Depends on |
 |---|---|---|
-| .osu file parser | `nagoya-client-beatmap` | — |
-| .osz archive extraction | `nagoya-client-beatmap` | — |
-| Ruleset trait system | `nagoya-client-gameplay` | — |
-| osu! hit object parser | `nagoya-ruleset-osu` | gameplay |
-| osu! score processor | `nagoya-ruleset-osu` | gameplay |
-| osu! health processor | `nagoya-ruleset-osu` | gameplay |
-| osu! gameplay renderer | `nagoya-ruleset-osu` | render |
-| osu! input handler | `nagoya-ruleset-osu` | input |
-| Gameplay session (shared) | `nagoya-client-gameplay` | — |
-| Replay recording | `nagoya-client-replay` | gameplay |
-| Basic HUD (score, combo, acc) | `nagoya-client-gameplay` | render |
-| Pause / retry / results flow | `nagoya-client-loop` | gameplay |
-| **Milestone**: playable osu!standard gameplay loop with scoring | | |
+| Original synthesized default skin and fixture generator | `nagoya-client-skin` | resources |
+| Atomic `.osk` import + traversal/collision/bomb limits | `nagoya-client-skin` | resources |
+| Versioned `skin.ini` parser + diagnostics | `nagoya-client-skin` | — |
+| Content-hashed immutable package manifest | `nagoya-client-skin` | resources |
+| Explicit beatmap/ruleset/user/default provider chain | `nagoya-client-skin` | — |
+| SD/HD, animation, color, anchor, and scaling resolver | `nagoya-client-skin` | resources |
+| Banked hitsounds and looping-sample metadata | `nagoya-client-skin` | resources |
+| Four-ruleset catalog audits + mania keycount configs | tests | skin + public catalogs |
+| Missing/malformed fallback + bounded generation caches | `nagoya-client-skin` | resources |
+| F00–F11 fixtures + F12 ruleset recipe at S1 | tests | skin |
+| **Milestone**: `skin-compatibility.md` §9 exit criteria for the selected profile; no stable claim without same-hash actual-client evidence | | |
 
-### Phase 4 — Server integration
+### Phase 4 — Deterministic gameplay engine (osu! ruleset)
 
-**Goal**: log in to a Nagoya server, download beatmaps, submit scores.
+**Goal**: load an original/.osu beatmap and play circles, sliders, and
+spinners through the native event-time profile with deterministic scoring and
+replay. Gameplay rendering uses the Phase 3 skin resolver, not a menu UI.
+
+| Task | Crate | Depends on |
+|---|---|---|
+| `.osu` parser + bounded `.osz` extraction | `nagoya-client-beatmap` | resources |
+| Immutable mod compilation pipeline | `nagoya-client-gameplay` | beatmap |
+| Ruleset trait system + stable object IDs | `nagoya-client-gameplay` | — |
+| Canonical input/deadline scheduler | `nagoya-client-gameplay` | loop/input/clock API |
+| osu! object parser + nested dependency graph | `nagoya-ruleset-osu` | gameplay |
+| Circle/slider/spinner hit detection + hit policies | `nagoya-ruleset-osu` | gameplay/input |
+| Score, combo, health, pass/fail/quit/invalid outcomes | `nagoya-ruleset-osu` | gameplay |
+| Native event replay + legacy `.osr` codec | `nagoya-client-replay` | gameplay events |
+| Logical hitsound events + generation cleanup | `nagoya-client-gameplay` | skin metadata |
+| Sample-frame scheduling + voice cleanup | `nagoya-client-audio` | gameplay events/skin |
+| Overflow → `invalid_overflow` + ranked-submission block | `nagoya-client-gameplay` | input |
+| Pause/resume/retry/focus/results state machine | `nagoya-client-gameplay` | — |
+| Original skin-driven gameplay renderer | `nagoya-client-render` | skin/ruleset |
+| **Milestone**: playable native osu!standard loop; identical input produces identical canonical hashes at every render schedule | | |
+
+### Phase 5 — Gameplay and skin verification
+
+**Goal**: prove the Phase 3/4 contracts before investing in extensive UI.
+
+| Task | Crate / tooling | Depends on |
+|---|---|---|
+| G00–G21 independent deterministic tests | gameplay/ruleset tests | Phases 3–4 |
+| V-TIME/V-FPS/V-IN/V-AUD telemetry + CSV export | `nagoya-client` diagnostics | Phases 2–4 |
+| Partition-invariance + native replay corpus | `nagoya-client-replay` tests | gameplay |
+| Legacy codec/malformed/quantization fixtures | `nagoya-client-replay` tests | replay |
+| Frame-pacing/input/audio reference-host benchmarks | `tools/client-lab/` | telemetry |
+| Stable/lazer boundary, input, replay, and skin comparisons | `tools/client-lab/` + authorized clients | fixture hashes |
+| V-SKIN gameplay-isolation tests under asset load | gameplay/skin tests | Phases 3–4 |
+| **Milestone**: `gameplay-verification.md` §7 and `skin-compatibility.md` §9 exit criteria; unresolved items remain explicit limitations | | |
+
+### Phase 6 — Server integration
+
+**Goal**: log in to a Nagoya server, download beatmaps, and submit only valid,
+reproducible scores with explicit profile/ranking identity.
 
 | Task | Crate | Depends on |
 |---|---|---|
 | HTTP client + OAuth2 | `nagoya-client-server` | — |
 | Lazer API v2 client | `nagoya-client-server` | — |
 | Bancho protocol client | `nagoya-client-server` | — |
-| Beatmap download + import | `nagoya-client-beatmap` | server |
-| Score submission (lazer flow) | `nagoya-client-server` | gameplay |
-| Leaderboard display | `nagoya-client-server` | — |
-| **Milestone**: online play against a Nagoya server with score
-  submission | | |
+| Beatmap download + verified import | `nagoya-client-beatmap` | server |
+| Score submission with profile/mod/replay hashes | `nagoya-client-server` | verified gameplay |
+| Leaderboard display with separate ranking partitions | `nagoya-client-server` | — |
+| **Milestone**: online play against Nagoya; invalid/overflow sessions are never submitted as ranked plays | | |
 
-### Phase 5 — old-skool UI
+### Phase 7 — Additional rulesets
 
-**Goal**: complete old-skool presentation style.
+**Goal**: taiko, catch, and mania rulesets playable with their own timing,
+input, scoring, replay, and skin profiles.
+
+| Task | Crate | Depends on |
+|---|---|---|
+| taiko ruleset + skin/sample catalog | `nagoya-ruleset-taiko` | verified gameplay/skin |
+| catch ruleset + skin/catalog | `nagoya-ruleset-catch` | verified gameplay/skin |
+| mania ruleset + keycount/rate-window profiles | `nagoya-ruleset-mania` | verified gameplay/skin |
+| Ruleset-specific mods | each ruleset crate | gameplay |
+| Conversion system (cross-ruleset) | `nagoya-client-gameplay` | rulesets |
+| Per-ruleset G/V verification matrices | ruleset tests | Phase 5 harness |
+| **Milestone**: all four rulesets meet their declared native/profile acceptance criteria | | |
+
+### Phase 8 — old-skool UI
+
+**Goal**: complete the original old-skool presentation only after skin,
+gameplay, and verification gates pass.
 
 | Task | Crate | Depends on |
 |---|---|---|
@@ -468,52 +529,40 @@ spinners; judge inputs; show results.
 | Main menu screen | `nagoya-client-ui-oldskool` | — |
 | Song select (dense list) | `nagoya-client-ui-oldskool` | beatmap |
 | Settings screens | `nagoya-client-ui-oldskool` | config |
-| Results screen | `nagoya-client-ui-oldskool` | gameplay |
-| Beatmap manager | `nagoya-client-ui-oldskool` | beatmap |
-| Command palette | `nagoya-client-ui-oldskool` | — |
-| **Milestone**: full old-skool client, online + offline playable | | |
+| Results screen | `nagoya-client-ui-oldskool` | verified gameplay |
+| Beatmap/skin manager | `nagoya-client-ui-oldskool` | beatmap/skin |
+| Command palette + keyboard coverage tests | `nagoya-client-ui-oldskool` | — |
+| **Milestone**: full original old-skool client, online + offline playable | | |
 
-### Phase 6 — Additional rulesets
+### Phase 9 — modern UI
 
-**Goal**: taiko, catch, and mania rulesets playable.
-
-| Task | Crate | Depends on |
-|---|---|---|
-| taiko ruleset | `nagoya-ruleset-taiko` | gameplay |
-| catch ruleset | `nagoya-ruleset-catch` | gameplay |
-| mania ruleset | `nagoya-ruleset-mania` | gameplay |
-| Ruleset-specific mods | each ruleset crate | — |
-| Convert system (cross-ruleset) | `nagoya-client-gameplay` | rulesets |
-| **Milestone**: all four rulesets playable | | |
-
-### Phase 7 — modern UI
-
-**Goal**: complete modern presentation style with theme system.
+**Goal**: complete the original modern presentation and independent theme
+system without changing verified gameplay hashes.
 
 | Task | Crate | Depends on |
 |---|---|---|
 | Retained-mode UI toolkit | `nagoya-client-ui-modern` | render |
 | Widget library (button, list, slider, etc.) | `nagoya-client-ui-modern` | — |
-| Theme package loader | `nagoya-client-resources` | — |
-| Main menu (hero layout) | `nagoya-client-ui-modern` | — |
-| Song select (card carousel) | `nagoya-client-ui-modern` | beatmap |
+| Original `.nagoya-theme` loader | `nagoya-client-resources` | — |
+| Main menu (original hero layout) | `nagoya-client-ui-modern` | — |
+| Song select (original card layout) | `nagoya-client-ui-modern` | beatmap |
 | Settings (searchable) | `nagoya-client-ui-modern` | config |
-| Results (animated) | `nagoya-client-ui-modern` | gameplay |
-| Transition system | `nagoya-client-ui-modern` | — |
-| **Milestone**: full modern client with theme support | | |
+| Results (original transitions) | `nagoya-client-ui-modern` | verified gameplay |
+| Reduced-motion/transition system | `nagoya-client-ui-modern` | — |
+| **Milestone**: full original modern client with independent theme support and unchanged gameplay hashes | | |
 
-### Phase 8 — Polish and accessibility
+### Phase 10 — Polish and accessibility
 
 **Goal**: production-ready client.
 
 | Task | Crate | Depends on |
 |---|---|---|
-| Accessibility settings (colorblind, reduced motion, etc.) | all UI crates | — |
-| Offset calibration wizard | `nagoya-client-audio` | — |
-| Frame time graph + debug overlays | `nagoya-client-render` | — |
-| Replay viewer with seek | `nagoya-client-replay` | gameplay |
-| Hit error visualization | `nagoya-client-gameplay` | — |
-| Performance optimization pass | all | — |
+| Accessibility settings (colorblind, reduced motion, etc.) | all UI crates | Phases 8–9 |
+| Offset calibration wizard | `nagoya-client-audio` | verified timing |
+| Frame time graph + debug overlays | `nagoya-client-render` | telemetry |
+| Replay viewer with deterministic seek | `nagoya-client-replay` | verified replay |
+| Hit error visualization | `nagoya-client-gameplay` | verified judgement |
+| Performance optimization with before/after V-metrics | all | Phase 5 baselines |
 | Documentation + self-hosting guide | docs | — |
 | **Milestone**: v0.1.0 release candidate | | |
 
@@ -533,37 +582,62 @@ spinners; judge inputs; show results.
 
 ---
 
-## 8. Risk assessment
+## 8. Behavioral benchmarks and engineering requirements
+
+The primary acceptance contracts are:
+
+- [skin-compatibility.md](skin-compatibility.md) §7–§9 — exact skin traces,
+  security/cache requirements, actual-client method, and milestone exit;
+- [gameplay-engine.md](gameplay-engine.md) §12–§13 — proposed engineering
+  targets and independent G00–G21 deterministic cases;
+- [gameplay-verification.md](gameplay-verification.md) §1, §4, and §7 —
+  V-metric thresholds, reproducible procedures, evidence levels, and exit
+  criteria.
+
+[stable-behavioral-study.md](stable-behavioral-study.md) supplies supplementary
+REQ-IN/TI/AU/UX/ST/INT requirements and M1–M6 laboratory procedures. Phases
+3–5 must satisfy their declared gates before the extensive UI work in Phases
+8–9; unmet items remain explicit limitations rather than invisible debt.
+
+## 9. Risk assessment
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
 | **wgpu breaking changes** | Medium | High | Pin versions; abstract behind `nagoya-client-render` |
-| **Raw input platform gaps** | High (macOS) | Medium | Best-effort macOS; full support Win/Linux; document limitations |
-| **Audio latency on some systems** | Medium | High | Adaptive buffer sizing; calibration wizard; WASAPI exclusive option |
-| **Custom UI effort underestimate** | Medium | Medium | Prototype early (Phase 7); fall back to egui for modern if needed |
-| **Ruleset API design flaws** | Medium | High | Design traits carefully in Phase 3; compile-time versioning catches issues early |
+| **Raw input platform gaps** | High (macOS) | High | Best-effort macOS; validate Win/Linux/macOS timestamp provenance; document limitations |
+| **Audio latency on some systems** | Medium | High | Measured backend selection; adaptive buffering; calibration wizard; wired loopback benchmarks |
+| **Skin parser/security ambiguity** | Medium | High | Bounded atomic import; independent F-fixtures; explicit profiles; no host-dependent lookup |
+| **Timing/replay nondeterminism** | Medium | High | Canonical event ordering; partition-invariance and replay-hash gates before UI |
+| **Actual-client measurement limits** | High | Medium | Record uncertainty; classify BLOCKED/NOT TESTED honestly; never infer stable behavior from lazer |
+| **Custom UI effort underestimate** | Medium | Medium | Prototype only after Phase 5 gates (Phase 9); fall back to egui for modern if needed |
+| **Ruleset API design flaws** | Medium | High | Design traits carefully in Phases 4/7; compile-time versioning and per-ruleset verification |
 | **Server protocol changes** | Low | Medium | SDK abstraction layer; versioned API client |
-| **Scope creep** | High | High | Strict phase gates; no feature work before milestone acceptance |
-| **Community asset licensing** | Medium | High | Clear originality rules; no proprietary asset support in official channels |
+| **Scope creep** | High | High | Strict phase gates; no menu feature work before skin/gameplay/verification acceptance |
+| **Community asset licensing** | Medium | High | Original default/distribution; appropriately licensed community packages; no unauthorized redistribution |
 
 ---
 
-## 9. Success criteria
+## 10. Success criteria
 
 The nagoya! client v0.1.0 is successful when:
 
 1. **Playable**: a user can download the client, import a .osz
-   beatmap, and play osu!standard with accurate judgement and scoring.
-2. **Responsive**: input-to-photon latency is competitive with
-   existing clients on equivalent hardware (measured via the
-   benchmark method in [audio-timing.md](audio-timing.md) §8.5).
-3. **Interoperable**: scores submit successfully to a Nagoya server
-   via the lazer API v2 flow; beatmaps download and import correctly.
-4. **Extensible**: a community member can create a theme package and
-   a ruleset plugin without modifying client source code.
-5. **Original**: no proprietary UI layouts, assets, or code are
-   reproduced. All visual design is original.
-6. **Maintainable**: the crate structure follows Nagoya's modular
+   beatmap, and play osu!standard with accurate profile-declared judgement
+   and scoring.
+2. **Responsive**: input-to-photon latency meets the V-IN non-inferiority
+   target against a valid same-host baseline, with uncertainty reported.
+3. **Deterministic**: native input/replay produces identical canonical hashes
+   across supported render schedules and hosts.
+4. **Skin-compatible**: selected skin fixtures pass exact S1 traces; every
+   stable/lazer compatibility claim has the required actual-client evidence.
+5. **Interoperable**: valid scores submit successfully to a Nagoya server
+   via the lazer API v2 flow with explicit profile/mod/replay identity;
+   beatmaps download and import correctly; invalid sessions are not ranked.
+6. **Extensible**: a community member can create an independent theme package
+   and a ruleset plugin without modifying client source code.
+7. **Original**: no proprietary UI layouts, assets, or code are reproduced.
+   Default visual identity, skins, and fixtures are original.
+8. **Maintainable**: the crate structure follows Nagoya's modular
    philosophy; new contributors can understand and modify individual
    crates independently.
 
@@ -580,8 +654,12 @@ The nagoya! client v0.1.0 is successful when:
    style-specific.)
 3. **Theme marketplace**: Should Nagoya operate a curated theme/skin
    repository, or defer to community-run indexes?
-4. **Performance target**: What is the minimum hardware specification
-   for 60 FPS gameplay? (Proposed target: any x86_64 CPU from 2015+
-   with integrated graphics.)
+4. **Performance target**: What minimum host meets the V-FPS/V-IN/V-AUD
+   thresholds? No hardware generation is assumed until reference-host
+   benchmarks are recorded.
 5. **Auto-updater**: Should the client include a self-update
    mechanism, or defer to platform package managers?
+6. **Compatibility evidence**: Which stable boundary, spinner, hit-policy,
+   and skin OPEN items can be closed with authorized actual-client fixtures?
+   Track them in `gameplay-verification.md` §8 and
+   `skin-compatibility.md` §3 rather than assuming an answer.
