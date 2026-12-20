@@ -294,16 +294,23 @@ non-core observed web endpoints (`osu-markasread.php`, `lastfm.php`,
 - [x] Release v0.4.2 tagged/pushed with limitations documented
       (2026-12-20).
 
-## Milestone 11 — Gameplay Completion & Operational Hardening (v0.4.3 branch, 2026-12-20)
+## Milestone 11 — Gameplay Completion & Operational Hardening (v0.4.3, 2026-12-20/21)
 
-Status: **implementation complete on `feat/v0.4.3`; live actual-client GUI
-re-verification partially BLOCKED** by the macOS host display session
-becoming locked (loginwindow shield) and intermittent Wine startup
-crashes after the first gameplay run. Integration/unit/soak tests and
-captured actual-client request acceptance are green; actual Lazer replay
-upload/two-actual-client coexistence on this host are NOT TESTED/BLOCKED.
-Evidence: `docs/verification/actual-client-report.md` v0.4.3 section,
-`docs/compatibility.md`.
+Status: **implementation complete on merged `feat/v0.4.3`; final
+verification complete on `verify/v0.4.3`**. Live actual Stable
+gameplay→submission→PostgreSQL/PB/leaderboard (scores 235/236/239), Stable
+replay retrieval (`osu-getreplay.php` → replay mode), actual Lazer
+gameplay→SignalR replay upload→storage (scores 237/238) and fresh-home
+download/playback (score 238 in `ReplayPlayer`), simultaneous actual
+Stable+Lazer presence/chat/read state (`labstable Online`, message 15
+read marker), server restart recovery, and legacy-provider
+failure/recovery (503 → 200) are verified; see
+`docs/verification/actual-client-report.md` final v0.4.3 section and
+`docs/verification/client-skin-conformance.md` for original skin
+fixtures (F05 audio BLOCKED/NOT TESTED; F06 mania actual gameplay NOT
+TESTED). Honest limits: audible audio NOT TESTED, Stable-triggered
+mark-as-read not observed, live spectating out of scope, multi-hour/VPS
+soak follow-up.
 
 - [x] Engineering policy updated: Rust-first, not Rust-only
       (AGENTS.md §5, ADR-0005) with non-Rust dependency requirements.
@@ -318,29 +325,31 @@ Evidence: `docs/verification/actual-client-report.md` v0.4.3 section,
       server accuracy/pp, idempotency, transactional persistence,
       personal best/ranking updates, `.osr` replay association,
       reference charts/error responses (docs/protocol/score-submission.md).
-      Actual captured Stable client request accepted (200 charts, DB row,
-      replay stored); live actual-client rerun BLOCKED by locked display.
+      Actual Stable client request accepted (200 charts, DB row, replay
+      stored); live actual gameplay submissions 235/236/239 and provider
+      failure/recovery verified with actual client.
 - [x] Lazer replay transport: `/signalr/spectator` upload methods,
       positional MessagePack decoding with timestamp extension, bounded
       frame accumulation, `.osr` + Lazer JSON + LZMA serialization
       (`lzma-rs = 0.3.0`), token→score association, atomic
       `ReplayService` storage, download retrieval (ADR-0014); live
       spectating intentionally not implemented.
-- [~] Two-client interoperability: synthetic cross-client integration
-      tests remain green; simultaneous unsupervised actual Stable +
-      actual Lazer on the macOS host BLOCKED (no lab-patched lazer
-      endpoint; host display locked).
+- [x] Two-client interoperability: synthetic cross-client integration
+      tests green; simultaneous actual Stable + Lazer verified with
+      shared presence (`labstable Online`), bilateral chat/read state,
+      Stable replay download, Lazer replay download/playback, and
+      server restart recovery (`verify/v0.4.3`).
 - [x] Operational hardening: portable `tools/client-lab/scripts/soak_test.py`
       covering concurrency, duplicate races, replay storage growth,
       reconnect, token expiry, RSS/FD/DB connections; provider
       failure/recovery tests; graceful shutdown observed; measurements
       recorded in the verification report. Long-duration multi-hour soak
       and Ubuntu VPS execution remain follow-up runs.
-- [ ] Research branch integration: inspected published
-      `origin/research/client` (merged to main separately); no verified
-      finding required adoption for this milestone. Requested
-      `research/stable-protocol` branch was not published at the last
-      check; re-check before final merge/release.
+- [x] Research branch integration: `origin/research/client` is already
+      merged to `main` (`5c74893`); v0.4.3 verification followed
+      `docs/research/client/skinning.md`, `skin-compatibility.md`,
+      `gameplay-verification.md` and produced the original skin fixture
+      conformance report (`docs/verification/client-skin-conformance.md`).
 - [x] Documentation updates: compatibility matrix, protocol specs,
       ADRs 0005/0013/0014, roadmap, CHANGELOG, README, security,
       development, verification report; quality gates green.
