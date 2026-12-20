@@ -112,6 +112,17 @@ motion system proposal. **No implementation changes**; no stable
 actual-client skin observation (BLOCKED on the dev host per ADR-0012;
 macOS lab procedures defined, NOT TESTED). All compatibility claims
 remain DOCUMENTED/REFERENCE-class until the BT-D procedures run.
+Follow-up cycle (2026-12-20): static metadata inspection of the actual
+stable assemblies was attempted and partially succeeded
+(`stable-assembly-inspection.md`, tool
+`tools/client-lab/scripts/inspect-managed-metadata.py`): skin class
+hierarchy, exact config field names, and enum numeric values read
+directly from the stable binary (INSPECTED-STABLE), convergent with
+the lazer reference on mania/style enum values. Behavioral semantics
+remain behind string encryption + identifier obfuscation; deobfuscation
+was NOT attempted (AGENTS.md §3 prohibition on circumventing
+protection mechanisms) — those questions stay with the BT-D black-box
+procedures on the macOS lab.
 
 ## [0.4.3] — unreleased (`feat/v0.4.3`) — "Gameplay Completion & Operational Hardening"
 
