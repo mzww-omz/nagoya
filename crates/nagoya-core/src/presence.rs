@@ -9,6 +9,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
+use tokio::sync::broadcast;
+
 use nagoya_domain::{
     BeatmapId, ClientKind, ModConfiguration, Presence, RankingCategory, Ruleset, SessionId, User,
     UserAction, UserId, UserStats,
@@ -73,15 +75,39 @@ struct Inner {
 }
 
 /// The presence service. All state is in-memory and ephemeral.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct PresenceService {
     inner: Mutex<Inner>,
+    /// Broadcast channel for transport-independent presence observers
+    /// (v0.4.3: the Lazer metadata hub bridges stable presence through
+    /// this channel). Bounded; slow observers observe `Lagged` and
+    /// resynchronize from `online_users` (the stable session outboxes
+    /// remain authoritative for Bancho poll delivery).
+    events: broadcast::Sender<PresenceEvent>,
+}
+
+impl Default for PresenceService {
+    fn default() -> Self {
+        let (events, _receiver) = broadcast::channel(MAXQUEUED_EVENTS);
+        Self {
+            inner: Mutex::default(),
+            events,
+        }
+    }
 }
 
 impl PresenceService {
     /// Create an empty presence service.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Subscribe to presence transitions for cross-gateway presence
+    /// bridges (e.g., the Lazer metadata hub). Events are broadcast
+    /// beyond the per-session Bancho outboxes; subscribers that lag
+    /// resynchronize from [`PresenceService::online_users`].
+    pub fn subscribe(&self) -> broadcast::Receiver<PresenceEvent> {
+        self.events.subscribe()
     }
 
     /// Mark a session as online. Returns the user's presence snapshot.
@@ -99,7 +125,9 @@ impl PresenceService {
         let presence = entry.presence.clone();
 
         if first_session {
-            broadcast(&mut inner, user.id, PresenceEvent::UserJoined(user.id));
+            let event = PresenceEvent::UserJoined(user.id);
+            broadcast(&mut inner, user.id, event.clone());
+            let _ = self.events.send(event);
         }
         presence
     }
@@ -115,7 +143,9 @@ impl PresenceService {
         }
         if last_session {
             inner.online.remove(&user_id);
-            broadcast(&mut inner, user_id, PresenceEvent::UserLeft(user_id));
+            let event = PresenceEvent::UserLeft(user_id);
+            broadcast(&mut inner, user_id, event.clone());
+            let _ = self.events.send(event);
         }
     }
 
@@ -131,7 +161,9 @@ impl PresenceService {
         entry.presence.ruleset = command.ruleset;
         entry.presence.map_id = command.map_id;
         let snapshot = entry.presence.clone();
-        broadcast(&mut inner, user_id, PresenceEvent::PresenceUpdated(user_id));
+        let event = PresenceEvent::PresenceUpdated(user_id);
+        broadcast(&mut inner, user_id, event.clone());
+        let _ = self.events.send(event);
         Some(snapshot)
     }
 
@@ -142,7 +174,9 @@ impl PresenceService {
             return false;
         };
         entry.presence.stats = stats;
-        broadcast(&mut inner, user_id, PresenceEvent::StatsUpdated(user_id));
+        let event = PresenceEvent::StatsUpdated(user_id);
+        broadcast(&mut inner, user_id, event.clone());
+        let _ = self.events.send(event);
         true
     }
 

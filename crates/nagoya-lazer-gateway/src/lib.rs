@@ -34,6 +34,7 @@ mod oauth;
 mod params;
 pub mod scores;
 pub mod signalr;
+mod users;
 
 pub use clients::{ClientAuthError, ClientConfigError, ClientRegistry, OAuthClient, OAuthGrant};
 pub use oauth::LazerGatewayState;
@@ -64,6 +65,14 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // GET /api/v2/me/ -> 404 before this route existed).
         .route("/api/v2/me/", get(me::me_endpoint))
         .route("/api/v2/me/{*ruleset}", get(me::me_endpoint))
+        // User lookup for presence-based UI (v0.4.3, actual Lazer
+        // dashboard "Currently online"): LookupUsersRequest target
+        // `users/lookup/?ids[]=…` and UsersController@index
+        // `users?ids[]=…`.
+        .route("/api/v2/users/lookup", get(users::lookup_users))
+        .route("/api/v2/users/lookup/", get(users::lookup_users))
+        .route("/api/v2/users", get(users::lookup_users))
+        .route("/api/v2/users/", get(users::lookup_users))
         // Requested by the actual lazer client before login; contract per
         // ppy/osu @ 88a1332 GetSeasonalBackgroundsRequest/APISeasonalBackgrounds.
         .route(

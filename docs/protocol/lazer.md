@@ -104,6 +104,14 @@ Nagoya notes:
 - Known gaps: `country_code` (geolocation not implemented),
   `statistics_rulesets` (no ranking data yet), achievements, ranks,
   kudosu, profile customization.
+- v0.4.3 (`1a4b44b`): `GET /api/v2/users/lookup/?ids[]=…` and
+  `GET /api/v2/users/?ids[]=…` (contract: ppy/osu @ `88a1332`
+  `LookupUsersRequest`/`GetUsersRequest`, osu-web `UsersController@index`)
+  authenticated Bearer; at most 50 unique positive IDs per request,
+  malformed/excess `400`, unknown skipped, restricted omitted; returns
+  the honest `APIUser` subset including `is_online` from shared presence.
+  Actual Lazer dashboard “Currently online” resolved `labstable Online`
+  in v0.4.3; integration test in `notifications_ws.rs`.
 
 ## 4. Realtime (SignalR) — metadata hub (v0.4.0) + spectator upload subset (v0.4.3)
 
@@ -163,10 +171,17 @@ cancellation, and typed errors for unsupported operations. Wire
 protocol covered by integration tests (`0ae9b3f`, `38f92fc`).
 **Actual-client verified 2026-12-20**: the client connects
 (`OnlineMetadataClient connected!`; proxy log negotiate 200 +
-`websocket tunnel open /signalr/metadata?id=…`). Displaying a second
-user's presence in the client UI is NOT TESTED (no second actual
-client driven). Unimplemented hubs answer 404 so clients retry
-harmlessly instead of speaking to a half-implemented hub.
+`websocket tunnel open /signalr/metadata?id=…`).
+**v0.4.3 cross-client presence verified**: shared `PresenceService`
+broadcasts are bridged into the metadata hub with bounded lag
+resynchronization (`1a4b44b`, `MetadataRegistry::with_presence` /
+`on_presence_event`); simultaneous actual Stable and Lazer clients saw
+each other (Lazer dashboard `labstable Online`; Stable polling received
+Lazer `USER_PRESENCE`/`USER_STATS` and chat), and both reconnected after
+a server restart. Actual user lookup display uses
+`GET /api/v2/users/lookup/?ids[]=…` (above). Unimplemented hubs answer
+404 so clients retry harmlessly instead of speaking to a
+half-implemented hub.
 
 ## 5. Score submission
 
@@ -192,6 +207,14 @@ token. `GET /api/v2/scores/{id}/download` serves the stored replay and
 (`StartWatchingUser` frame broadcast) is intentionally not implemented
 in v0.4.3. Client-provided pp values are never trusted — pp is recomputed
 server-side (`nagoya-performance` with rosu-pp).
+
+**v0.4.3 actual-client replay evidence**: the lab Lazer client uploaded
+scores 237 (91011) and 238 (92011) with bounded frames (`bytes=13317
+frames=1208`, `bytes=9928 frames=1112`), persisted as `stable_osr`;
+a fresh client home downloaded score 238 via
+`GET /api/v2/scores/238/download` (F1 `DownloadReplayRequest` → 200)
+and played it in `ReplayPlayer` (`Watching lablazer play …`). See
+[verification/actual-client-report.md](../verification/actual-client-report.md).
 
 **v0.4.1 additions** (`9eac507`, `0b9f1cd`): accuracy is recomputed
 server-side from the submitted `statistics` + `maximum_statistics`
@@ -260,5 +283,10 @@ stream; REST joins push `chat.channel.join` (commit `bd19fb7`).
 **v0.4.1**: `PUT /api/v2/chat/channels/{id}/mark-as-read/{message}`
 is implemented (`37df6bc`, migration 0010) — 204 + persisted
 per-channel read state (`channel_members.last_read_message_id`),
-path user must be the caller. Verified live via REST; the
-actual-client-triggered call was not observed this session.
+path user must be the caller. Verified live via REST.
+**v0.4.3** (`4ab8f45`): shared channel read state is exposed in chat
+JSON as top-level `last_read_id`/`last_message_id` and
+`current_user_attributes.last_read_id`; sending a message marks the
+sender read. Actual Lazer-authored message 15 persisted sender
+`last_read_message_id=15`; Stable `/web/osu-markasread.php` writes the
+same shared state (integration-tested).

@@ -40,10 +40,11 @@
 //! Nagoya has no multiplayer rooms, and an empty array is the honest
 //! answer (no fabricated statistics).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use nagoya_core::{PresenceEvent, PresenceService};
 use nagoya_domain::UserId;
 use nagoya_signalr::hub::{ConnectionContext, Hub, HubError, Invocation};
 use nagoya_signalr::protocol::CompletionResult;
@@ -126,16 +127,57 @@ struct RegistryInner {
 }
 
 /// Cross-connection metadata hub state: every live connection, its
-/// presence and its watcher groups.
+/// presence and its watcher groups. When a shared [`PresenceService`]
+/// is attached (v0.4.3), non-Lazer (osu!stable) sessions are also
+/// bridged into Lazer presence updates and watches so both clients see
+/// each other online.
 #[derive(Debug, Default)]
 pub struct MetadataRegistry {
     inner: Mutex<RegistryInner>,
+    presence: Option<Arc<PresenceService>>,
 }
 
 impl MetadataRegistry {
     /// Create an empty registry.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Attach the shared presence service so stable sessions are
+    /// visible to Lazer presence watchers and friends.
+    pub fn with_presence(mut self, presence: Arc<PresenceService>) -> Self {
+        self.presence = Some(presence);
+        self
+    }
+
+    fn has_connection_for(&self, user_id: UserId) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner
+            .connections
+            .values()
+            .any(|state| state.user_id == user_id)
+    }
+
+    /// Bridge one presence transition from the shared presence service.
+    /// Users with a live Lazer metadata connection are driven by their
+    /// own metadata hub state; stable-only sessions are represented as
+    /// an online Lazer presence (or nil on logout) and broadcast to
+    /// watchers and friends.
+    pub fn on_presence_event(&self, event: &PresenceEvent, presence: &PresenceService) {
+        let (user_id, value) = match event {
+            PresenceEvent::UserJoined(id) | PresenceEvent::PresenceUpdated(id) => {
+                let Some(snapshot) = presence.get(*id) else {
+                    return;
+                };
+                (*id, external_presence_value(&snapshot))
+            }
+            PresenceEvent::UserLeft(id) => (*id, Value::Nil),
+            PresenceEvent::StatsUpdated(_) => return,
+        };
+        if self.has_connection_for(user_id) {
+            return;
+        }
+        self.broadcast_presence(user_id, value);
     }
 
     /// Number of live connections (diagnostics/tests).
@@ -189,6 +231,14 @@ impl MetadataRegistry {
     }
 }
 
+/// Map a non-Lazer (stable) presence snapshot onto the Lazer metadata
+/// `UserPresence` wire shape `[activity?, status]` (OSU-5). Activity is
+/// left nil (stable's activity model does not map losslessly); status is
+/// Online (2).
+fn external_presence_value(_presence: &nagoya_domain::Presence) -> Value {
+    Value::Array(vec![Value::Nil, Value::Int(UserStatus::Online.as_i64())])
+}
+
 /// The per-connection metadata hub implementation.
 pub struct MetadataHub {
     registry: Arc<MetadataRegistry>,
@@ -234,7 +284,7 @@ impl MetadataHub {
     /// the presence of newly added online friends to the caller.
     async fn refresh_friends(&self, ctx: &ConnectionContext) {
         let new_ids = self.load_friend_ids().await;
-        let (old_ids, presences) = {
+        let (old_ids, mut presences) = {
             let mut inner = self
                 .registry
                 .inner
@@ -258,6 +308,17 @@ impl MetadataHub {
             (old_ids, presences)
         };
         let _ = old_ids;
+        if let Some(presence_service) = &self.registry.presence {
+            let already: HashSet<UserId> = presences.iter().map(|(id, _)| *id).collect();
+            for friend_id in &new_ids {
+                if already.contains(friend_id) {
+                    continue;
+                }
+                if let Some(snapshot) = presence_service.get(*friend_id) {
+                    presences.push((*friend_id, external_presence_value(&snapshot)));
+                }
+            }
+        }
         for (friend_id, presence) in presences {
             let _ = ctx.send_invocation(
                 "FriendPresenceUpdated",
@@ -409,7 +470,7 @@ impl Hub for MetadataHub {
                 CompletionResult::Void
             }
             "BeginWatchingUserPresence" => {
-                let replays: Vec<(UserId, Value)> = {
+                let mut replays: Vec<(UserId, Value)> = {
                     let mut inner = self
                         .registry
                         .inner
@@ -426,6 +487,15 @@ impl Hub for MetadataHub {
                         .map(|other| (other.user_id, other.to_presence()))
                         .collect()
                 };
+                if let Some(presence_service) = &self.registry.presence {
+                    let registered: HashSet<UserId> = replays.iter().map(|(id, _)| *id).collect();
+                    for snapshot in presence_service.online_users() {
+                        if registered.contains(&snapshot.user_id) {
+                            continue;
+                        }
+                        replays.push((snapshot.user_id, external_presence_value(&snapshot)));
+                    }
+                }
                 for (user_id, presence) in replays {
                     let _ = ctx.send_invocation(
                         "UserPresenceUpdated",
@@ -685,6 +755,61 @@ mod tests {
                 .any(|args| args[0].as_i64() == Some(1) && !args[1].is_nil()),
             "expected a replayed presence for user 1, got {updates:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn stable_presence_is_bridged_to_lazer_watchers() {
+        let presence = Arc::new(PresenceService::new());
+        let stable_user = nagoya_domain::User {
+            id: user(3),
+            username: nagoya_domain::Username::new("labstable").unwrap(),
+            credential_kind: nagoya_domain::CredentialKind::StableMd5Hex,
+            privileges: nagoya_domain::ClientPrivileges::player(),
+            restricted: false,
+            created_at: nagoya_domain::Timestamp::from_unix(1_700_000_000),
+        };
+        let stable_session = nagoya_domain::SessionId(99);
+        presence.sign_in(
+            stable_session,
+            &stable_user,
+            &nagoya_domain::ClientKind::Stable {
+                version: "b20261118.1".to_owned(),
+            },
+        );
+
+        let registry = Arc::new(MetadataRegistry::new().with_presence(presence.clone()));
+        let (ctx, out) = context("conn-lazer");
+        let hub = MetadataHub::new(registry.clone(), user(5), None);
+        hub.on_connected(&ctx).await.unwrap();
+        hub.invoke(
+            &ctx,
+            &Invocation {
+                invocation_id: None,
+                target: "BeginWatchingUserPresence".to_owned(),
+                arguments: vec![],
+            },
+        )
+        .await;
+
+        // Replay includes the stable-only user as an online Lazer presence.
+        let msgs = messages(&out);
+        let updates = invocations_named(&msgs, "UserPresenceUpdated");
+        assert!(
+            updates.iter().any(|args| {
+                args[0].as_i64() == Some(3)
+                    && args[1] == Value::Array(vec![Value::Nil, Value::Int(2)])
+            }),
+            "expected replayed stable presence for user 3, got {updates:?}"
+        );
+
+        // Live stable logout transition produces a nil presence event.
+        presence.sign_out(stable_session, stable_user.id);
+        registry.on_presence_event(&PresenceEvent::UserLeft(stable_user.id), &presence);
+        let msgs = messages(&out);
+        let updates = invocations_named(&msgs, "UserPresenceUpdated");
+        let last = updates.last().expect("logout presence update");
+        assert_eq!(last[0].as_i64(), Some(3));
+        assert!(last[1].is_nil(), "stable logout must clear presence");
     }
 
     #[tokio::test]

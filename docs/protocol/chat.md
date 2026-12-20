@@ -3,10 +3,11 @@
 Evidence tiers: **primary** = ppy/osu @ `88a1332` (lazer client request
 classes and response models) and ppy/osu-web @ `110e9d0` (routes,
 controllers, transformers); **community** = bancho.py @ `f10c03a3`
-(stable wire behavior). All behaviors below are integration-tested with
-synthetic clients (`crates/nagoya-lazer-gateway/tests/social_cross_client.rs`,
-`crates/nagoya-storage/tests/social_service.rs`); no real client was
-executed (docs/manual-verification.md).
+(stable wire behavior). Behaviors are integration-tested with synthetic
+clients (`crates/nagoya-lazer-gateway/tests/social_cross_client.rs`,
+`crates/nagoya-storage/tests/social_service.rs`); v0.4.2/v0.4.3 added
+actual Stable/Lazer cross-client and realtime verification recorded in
+`docs/verification/actual-client-report.md`.
 
 ## Shared domain semantics (Nagoya policy, ADR-0008)
 
@@ -43,6 +44,7 @@ executed (docs/manual-verification.md).
 | Offline target | server 24 | Notification "… is currently offline, but will receive your message on their next login" (bancho.py); the message persists in PM history |
 | Silenced sender | — | Message dropped silently (bancho.py) |
 | Over-long / rate-limited | server 24 | Notification (Nagoya rejects instead of bancho.py's 2000-char truncation — documented difference) |
+| Read acknowledgement (HTTP `/web/osu-markasread.php`) | HTTP GET `u`/`h`/`channel` | v0.4.3 (`4ab8f45`): validates stable credentials and channel target, updates shared `channel_members.last_read_message_id` monotonically via `mark_conversation_read`; integration-tested; actual Stable-triggered call not observed (NOT TESTED) |
 
 Channel names: public/private channels use the `#` convention; PM
 conversations are addressed by the partner's username and are not
@@ -62,7 +64,7 @@ pinned client's request classes). Implemented endpoints:
 | `GET /api/v2/chat/channels/{id}/messages?limit&since&until` | `GetMessagesRequest` | Limit clamped 1..=50 (osu-web); since/until pagination; block/mute sender filter |
 | `POST /api/v2/chat/channels/{id}/messages` | `PostMessageRequest` | Params `message`, `is_action`, `uuid` (query, form or JSON body); client-UUID idempotency; 429 on rate limit |
 | `POST /api/v2/chat/new` | `CreateNewPrivateMessageRequest` | Params `target_id`, `message`, `is_action`, `uuid`; response `{channel, message, new_channel_id}` (`CreateNewPrivateMessageResponse`); 422 unknown target (osu-web) |
-| `PUT /api/v2/chat/channels/{id}/mark-as-read/{message}` | `MarkChannelAsReadRequest` | v0.4.1 (`37df6bc`, migration 0010): 204 on success; persists `channel_members.last_read_message_id`; path user must be the caller (ownership enforced; unauthorized updates rejected) |
+| `PUT /api/v2/chat/channels/{id}/mark-as-read/{message}` | `MarkChannelAsReadRequest` | v0.4.1 (`37df6bc`, migration 0010): 204 on success; persists `channel_members.last_read_message_id`; path user must be the caller (ownership enforced; unauthorized updates rejected). v0.4.3 (`4ab8f45`): shared read state exposed in channel JSON top-level `last_read_id`/`last_message_id` and `current_user_attributes.last_read_id`; sending a message marks the sender read (actual Lazer message 15 DB marker verified) |
 | `GET /api/v2/chat/updates?since` | `GetUpdatesRequest` | `{presence, messages}` (`GetUpdatesResponse`); **returns immediately — no long-poll hold** (documented deviation); messages = history after `since` merged with the session's realtime outbox events, deduplicated by message ID |
 | `GET /api/v2/friends` | `GetFriendsRequest` | `List<APIRelation>`: `{target_id, relation_type, mutual}` |
 | `POST /api/v2/friends?target={id}` | `AddFriendRequest` | `target` is a **query parameter** (client evidence); response `{user_relation: APIRelation}` (`AddFriendResponse`); 404 unknown target, 422 self |

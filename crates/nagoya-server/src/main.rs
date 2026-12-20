@@ -1044,10 +1044,48 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // SignalR hubs (v0.4.0): the metadata hub presence contracts.
     // The shutdown watch is flipped when the server stops so live
     // hub connections deliver their shutdown event and close.
-    let signalr_state = nagoya_lazer_gateway::SignalrState::new(Arc::new(
-        nagoya_lazer_gateway::signalr::MetadataRegistry::new(),
-    ));
+    let metadata_registry = Arc::new(
+        nagoya_lazer_gateway::signalr::MetadataRegistry::new().with_presence(presence.clone()),
+    );
+    let signalr_state = nagoya_lazer_gateway::SignalrState::new(metadata_registry.clone());
     let signalr_shutdown = signalr_state.shutdown.clone();
+
+    // Bridge shared presence transitions into the Lazer metadata hub
+    // (v0.4.3): stable sessions are represented to Lazer presence
+    // watchers/friends, while Lazer sessions continue to be driven by
+    // metadata hub UpdateStatus/UpdateActivity calls. Bounded task,
+    // stopped by the same shutdown signal as the live hub connections.
+    let presence_bridge = presence.clone();
+    let metadata_presence = metadata_registry;
+    let mut presence_events = presence.subscribe();
+    let mut bridge_shutdown = signalr_shutdown.subscribe();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                changed = bridge_shutdown.changed() => {
+                    if changed.is_err() || *bridge_shutdown.borrow() {
+                        break;
+                    }
+                }
+                received = presence_events.recv() => match received {
+                    Ok(event) => {
+                        metadata_presence.on_presence_event(&event, &presence_bridge);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        // Resynchronize watchers from the authoritative
+                        // online snapshot after a lagged receiver.
+                        for snapshot in presence_bridge.online_users() {
+                            metadata_presence.on_presence_event(
+                                &nagoya_core::PresenceEvent::PresenceUpdated(snapshot.user_id),
+                                &presence_bridge,
+                            );
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }
+    });
 
     // Periodic maintenance (v0.4.1): purge expired sessions and score
     // tokens. A single bounded task; correctness never depends on it

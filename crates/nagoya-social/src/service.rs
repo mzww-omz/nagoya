@@ -957,6 +957,12 @@ impl SocialService {
                 sent_at: Timestamp::now(),
             })
             .await?;
+        // osu-web contract (MessagesController@store): sending a message
+        // marks the sender's channel read up to that message.
+        let _ = self
+            .repo
+            .set_last_read(channel.id, sender_id, message.id)
+            .await?;
         if channel.history_enabled {
             self.repo
                 .prune_channel_messages(channel.id, self.config.history_limit)
@@ -1314,5 +1320,58 @@ impl SocialService {
         user_id: UserId,
     ) -> Result<Option<ChannelMembership>, SocialError> {
         Ok(self.repo.find_membership(channel_id, user_id).await?)
+    }
+
+    /// The newest message ID in a channel, if the channel has any
+    /// message (used to expose `last_message_id` to API clients).
+    pub async fn latest_message_id(
+        &self,
+        channel_id: ChannelId,
+    ) -> Result<Option<MessageId>, SocialError> {
+        let messages = self
+            .repo
+            .channel_messages(channel_id, 1, None, None)
+            .await?;
+        Ok(messages.last().map(|message| message.id))
+    }
+
+    /// Mark a private conversation as read through its newest message.
+    ///
+    /// Contract evidence: bancho.py @ `f10c03a3`
+    /// `MailReadService.mark_channel_as_read` (`app/services/mail.py`)
+    /// and `osuMarkAsRead` (`app/api/domains/osu.py`): the stable
+    /// `channel` query parameter names the conversation partner; unknown
+    /// users, empty names and absent conversations are silent no-ops.
+    /// Public channel names such as `#osu` are not player usernames and
+    /// therefore no-ops as in the reference.
+    pub async fn mark_conversation_read(
+        &self,
+        user_id: UserId,
+        target_name: &str,
+    ) -> Result<(), SocialError> {
+        if target_name.is_empty() {
+            return Ok(());
+        }
+        let Some(target) = self
+            .users
+            .find_user_by_name(target_name)
+            .await?
+            .map(|stored| stored.user)
+        else {
+            return Ok(());
+        };
+        if target.id == user_id {
+            return Ok(());
+        }
+        let Some(channel) = self.repo.find_pm_channel(user_id, target.id).await? else {
+            return Ok(());
+        };
+        let Some(latest) = self.latest_message_id(channel.id).await? else {
+            return Ok(());
+        };
+        match self.mark_channel_read(user_id, channel.id, latest).await {
+            Ok(()) | Err(SocialError::NotFound) => Ok(()),
+            Err(err) => Err(err),
+        }
     }
 }

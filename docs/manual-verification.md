@@ -186,19 +186,24 @@ environment investigation is in
      parses score/counts, checks `osu-submit-modular-selector.php`
      observation. Leaderboard rows are **lab-seeded synthetic
      PostgreSQL rows, explicitly not online submissions**. Expected
-     result: core PASS, audio NOT TESTED, score submission BLOCKED
-     (`20261220-082659-gameplay-suite4`).
+     result: core PASS, audio NOT TESTED; with `NAGOYA_RIJNDAEL_PROVIDER`
+     configured, live score submission is classified from HTTP status,
+     persisted non-seeded DB rows and replay blob existence (verified
+     in v0.4.3 final run; the earlier `20261220-082659-gameplay-suite4`
+     run predates the provider and recorded BLOCKED).
    - Run each per-suite step and record PASS/FAIL/BLOCKED/NOT TESTED in
      the verification report; inspect saved screenshots/OCR, sanitized
      fixtures/trace and `logs/nagoya.log`.
 7. **Known limits / manual checks**: audible audio playback requires
    manual listening (output device is detected, automated audible check
-   is NOT TESTED). Stable score submission remains **BLOCKED** on the
-   documented Rijndael-256 limitation (docs/protocol/score-submission.md,
-   ADR-0005; re-evaluated 2026-12-20) — do not bypass validation/
-   encryption or implement unaudited crypto. Non-core observed endpoints
-   (`osu-markasread.php`, `lastfm.php`, `osu-rate.php`) answer honest
-   404s.
+   is NOT TESTED). Stable score submission uses the isolated legacy
+   provider when configured (`NAGOYA_RIJNDAEL_PROVIDER`,
+   docs/protocol/score-submission.md, ADR-0013) and is actual-client
+   verified in v0.4.3; never bypass validation/encryption or implement
+   unaudited crypto. `osu-getreplay.php` and `osu-markasread.php` are
+   implemented (v0.4.3; replay download actual-client verified;
+   mark-as-read integration-tested/shared read state); `lastfm.php` and
+   `osu-rate.php` remain honest 404s.
 8. **Evidence discipline**: never commit credentials, prefixes, client
    binaries/assets, screenshots or runtime artifacts (`tools/client-lab/
    work/` is git-ignored); record only sanitized versions, hashes,
@@ -262,3 +267,14 @@ have unique ids, duplicate race returns one id, replay files/growth are
 consistent with downloads, expired token → 404, reconnect upload succeeds,
 SIGTERM exits 0 and logs `nagoya server stopped`. The same script is the
 portable server-side test to run on the Ubuntu VPS.
+
+### Skin diagnostic fixtures (v0.4.3)
+
+Generate the original deterministic PNG/WAV packages with
+`python3 tools/client-lab/scripts/make-skin-fixtures.py` (writes
+`.osk` archives and `MANIFEST.json` under the git-ignored lab root).
+Import the same hashes into actual osu!stable and osu!lazer through
+their normal skin import/selection paths, capture marker frames during
+map 9201 gameplay, and record per-fixture PASS/FAIL/BLOCKED/NOT TESTED
+in `docs/verification/client-skin-conformance.md`. Keep captures,
+binaries, credentials and prefixes git-ignored.
