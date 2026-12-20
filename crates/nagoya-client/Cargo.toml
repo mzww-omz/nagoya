@@ -1,0 +1,24 @@
+[package]
+name = "nagoya-client"
+description = "nagoya! client executable: wiring, CLI and application lifecycle (foundation milestone)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-client-platform = { path = "../nagoya-client-platform" }
+nagoya-client-input = { path = "../nagoya-client-input" }
+nagoya-client-resources = { path = "../nagoya-client-resources" }
+nagoya-client-audio = { path = "../nagoya-client-audio" }
+nagoya-client-beatmap = { path = "../nagoya-client-beatmap" }
+nagoya-client-gameplay = { path = "../nagoya-client-gameplay" }
+nagoya-client-skin = { path = "../nagoya-client-skin" }
+nagoya-client-replay = { path = "../nagoya-client-replay" }
+nagoya-client-render = { path = "../nagoya-client-render" }
+nagoya-domain = { path = "../nagoya-domain" }
+thiserror.workspace = true
+
+[[bin]]
+name = "nagoya-client"
+path = "src/main.rs"

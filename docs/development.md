@@ -308,3 +308,54 @@ repository, commit, file and symbol.
 Tests live next to their crates (`crates/*/tests/`) per Rust convention;
 the workspace-root `tests/` directory holds cross-cutting fixtures and
 conformance notes (see `tests/README.md`).
+
+## nagoya! client (foundation milestone)
+
+The client crates (`crates/nagoya-client-*`, ADR-0015) build and test with
+the same workspace commands as the server; no additional system
+dependencies are required for the headless foundation (no GPU, audio
+device, or display needed):
+
+```sh
+cargo build -p nagoya-client
+cargo test -p nagoya-client        # lifecycle tests
+cargo test --workspace             # all client + server tests
+
+# Headless deterministic self-test (exit code 0 iff all 15 checks pass):
+cargo run -p nagoya-client -- selftest
+
+# Emit the generated beatmap + replay, then verify them end-to-end:
+cargo run -p nagoya-client -- selftest --emit /tmp/nagoya-demo
+cargo run -p nagoya-client -- verify-replay /tmp/nagoya-demo/selftest.ngrp \
+  --beatmap /tmp/nagoya-demo/selftest.osu
+```
+
+### macOS
+
+The foundation is pure safe Rust with pure-Rust dependencies
+(`flate2`/`miniz_oxide`, `sha2`, `png`, `crc32fast`, `md-5`; `zip` as a
+dev-dependency only), so it builds on macOS with the standard Rust
+toolchain — no Xcode, Wine, or lab tooling required:
+
+```sh
+# macOS (Apple Silicon or Intel), Rust 1.85+:
+cargo test --workspace
+cargo run -p nagoya-client --release -- selftest
+```
+
+Expected result: `SELFTEST: ALL 15 CHECKS PASSED`, exit code 0. The
+self-test is fully deterministic — the canonical hash
+(`54f69d8e…` for the built-in fixture at the time of writing) must be
+identical on every host; a different hash on macOS indicates a real
+determinism bug and should be reported, not dismissed.
+
+Interactive GUI verification (windowing, wgpu rendering, real audio,
+OS raw input) is **not yet implemented** (documented milestone gap,
+ADR-0015); actual-client skin/gameplay comparison on macOS is coordinated
+with the separate Mac verification branch and `tools/client-lab/`.
+
+## Quality engineering and release candidates
+
+See [Quality engineering and release candidates](quality/engineering.md)
+for CI gates, dependency policy, native packaging, checksum verification,
+reproducibility limitations and the cross-client regression strategy.

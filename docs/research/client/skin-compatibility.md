@@ -1,14 +1,15 @@
 # Skin compatibility matrix and conformance plan
 
 Companion to `skinning.md`. This document tracks **research and
-verification status**, not implemented support. No nagoya! skin resolver
-exists yet, so no S1/S2 nagoya! conformance tests can run; an
+verification status**, distinct from implemented support. The headless
+nagoya! skin resolver (`nagoya-client-skin`) has partial S1 fixture coverage;
+same-fixture comparison against reference clients is pending. An
 actual-client **comparison** of original diagnostic fixtures against
 osu!stable and osu!lazer was performed 2026-12-20/21 and is recorded
 separately in
 [`docs/verification/client-skin-conformance.md`](../../verification/client-skin-conformance.md)
 (hashes, client builds, procedures, per-fixture PASS/FAIL/BLOCKED/NOT
-TESTED). It does not, by itself, promote any nagoya! feature beyond S0.
+TESTED). It does not, by itself, promote any nagoya! feature to S2/S3.
 
 ## 1. Status model
 
@@ -28,10 +29,10 @@ Adapted from ADR-0006; a feature occupies only one level at a time.
 
 | Level | Required evidence | Current status |
 |---|---|---|
-| **S0 — specified** | Public/reference evidence and an original requirement exist | All features in this document |
-| **S1 — fixture-tested** | Independently generated fixtures pass against nagoya! | **None yet** |
+| **S0 — specified** | Public/reference evidence and an original requirement exist | Specified features not yet fixture-tested |
+| **S1 — fixture-tested** | Independently generated fixtures pass against nagoya! | **Partial — headless F00–F11, see client foundation report** |
 | **S2 — cross-client compared** | Same fixture run against nagoya! and a comparison client; logical outcomes recorded | **None yet** |
-| **S3 — actual-client verified** | Actual stable/lazer client result recorded with version, host, fixture hash, and PASS/FAIL/BLOCKED/NOT TESTED | **Actual-client comparison recorded 2026-12-20/21** (reference clients only; nagoya! resolver not implemented — see [client-skin-conformance.md](../../verification/client-skin-conformance.md)) |
+| **S3 — actual-client verified** | Actual stable/lazer client result recorded with version, host, fixture hash, and PASS/FAIL/BLOCKED/NOT TESTED | **Nagoya S3 NOT TESTED**; reference-client comparison recorded 2026-12-20/21 (see [client-skin-conformance.md](../../verification/client-skin-conformance.md)) |
 
 A public wiki statement alone never promotes a feature to S3. “Supported”
 may be used for a feature only after its required S1 tests pass;

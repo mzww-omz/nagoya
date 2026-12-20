@@ -1,12 +1,14 @@
 # Gameplay and skin verification plan
 
 Companion to `gameplay-engine.md` and `skin-compatibility.md`. This document
-defines reproducible acceptance tests for the future nagoya! client and
+defines reproducible acceptance tests for the independent nagoya! client and
 comparison procedures for osu!stable and osu!lazer.
 
-> **Current status:** research only. No nagoya! gameplay or skin
-> implementation exists, and no test in this document has been executed
-> against nagoya!. All Nagoya cases are **NOT TESTED**. Thresholds are
+> **Current status:** headless gameplay and skin foundations exist and
+> have deterministic unit/integration fixture tests (see ADR-0015 and the
+> client foundation addendum in the actual-client report). The complete
+> acceptance procedures and reference-host V-metrics below remain
+> **NOT TESTED** for Nagoya. Thresholds are
 > **[PROPOSED]** acceptance targets, not measured results. Existing
 > actual-client observations are cited separately and are not generalized
 > beyond their recorded host/build/procedure. Actual-client skin fixture

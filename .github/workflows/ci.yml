@@ -2,39 +2,76 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, infra/quality-assurance]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
 
 jobs:
   quality-gates:
     name: fmt / clippy / test / build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-
       - name: Format
         run: cargo fmt --all -- --check
-
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.302'
+      - name: Audit NuGet dependencies
+        run: dotnet restore tools/legacy-crypto-provider/LegacyCryptoProvider.csproj -p:NuGetAuditMode=all -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
+      - name: Check NuGet package licenses
+        run: python3 tools/quality/check_nuget_licenses.py tools/legacy-crypto-provider/obj/project.assets.json
+      - name: Build and verify legacy provider
+        env:
+          NuGetAuditMode: all
+          WarningsAsErrors: NU1900;NU1901;NU1902;NU1903;NU1904;NU1905
+        run: |
+          tools/legacy-crypto-provider/build.sh
+          python3 tools/quality/check_nuget_licenses.py tools/legacy-crypto-provider/obj/project.assets.json
+          provider="$PWD/tools/legacy-crypto-provider/bin/nagoya-legacy-crypto-provider"
+          test -x "$provider"
+          "$provider" --self-test
+          echo "NAGOYA_RIJNDAEL_PROVIDER=$provider" >> "$GITHUB_ENV"
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-
-      - name: Test (no database)
-        run: cargo test --workspace --all-features
-
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - name: Test (memory and legacy provider)
+        run: cargo test --locked --workspace --all-features --no-fail-fast
       - name: macOS laboratory unit tests
         run: python3 -m unittest discover -s tools/client-lab/macos/tests
-
+      - name: Quality tooling unit tests
+        run: python3 -m unittest discover -s tools/quality/tests
       - name: Build (release)
-        run: cargo build --workspace --release
+        run: cargo build --locked --workspace --all-features --release
+      - name: Toolchain diagnostics
+        if: always()
+        run: |
+          rustc -vV
+          cargo -V
+          dotnet --version
 
   postgres-integration:
     name: PostgreSQL integration tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:18-alpine
@@ -50,9 +87,50 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
       - uses: Swatinem/rust-cache@v2
       - name: Test (PostgreSQL)
         env:
           NAGOYA_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:55432/nagoya_test
-        run: cargo test -p nagoya-storage --all-features
+        run: cargo test --locked -p nagoya-storage --all-features --no-fail-fast
+      - name: Database health
+        if: failure()
+        run: docker exec ${{ job.services.postgres.id }} pg_isready
+
+  dependency-policy:
+    name: Rust dependency and license policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+        with:
+          rust-version: 1.96.0
+          arguments: --all-features --locked
+          command: check advisories licenses sources
+
+  credential-scan:
+    name: Credential scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan reachable Git history
+        run: |
+          report_dir=$(mktemp -d)
+          trap 'rm -rf "$report_dir"' EXIT
+          status=0
+          docker run --rm -v "$PWD:/repo:ro" -v "$report_dir:/report" ghcr.io/gitleaks/gitleaks:v8.24.3 git --redact=100 --no-banner --gitleaks-ignore-path=/repo/.gitleaksignore --report-format=json --report-path=/report/findings.json /repo || status=$?
+          if test -s "$report_dir/findings.json"; then
+            jq -r '.[] | [.RuleID, .File, .StartLine, .Fingerprint] | @tsv' "$report_dir/findings.json"
+          fi
+          exit "$status"

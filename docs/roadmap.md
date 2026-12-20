@@ -354,6 +354,39 @@ soak follow-up.
       ADRs 0005/0013/0014, roadmap, CHANGELOG, README, security,
       development, verification report; quality gates green.
 
+## nagoya! client foundation (`feat/client-foundation`, unreleased)
+
+First client implementation milestone per `docs/research/client/`
+(implementation-roadmap.md phases 1–5 partially; ADR-0015). Status:
+
+- [x] Client workspace and crate boundaries (ADR-0015): platform,
+      input, resources, audio, beatmap, gameplay, skin, replay, render
+      crates + `nagoya-client` executable; no empty placeholder crates.
+- [x] Monotonic/gameplay clocks, timestamped input events with
+      provenance, bounded never-silent input queue.
+- [x] Audio clock correlation interfaces + bounded deterministic
+      hitsound scheduling (no device backend yet).
+- [x] Deterministic renderer-independent simulation: judgement window
+      profiles (Native + LazerReference), event-time input, object
+      scheduling, canonical event log, replay recording, deterministic
+      results; partition invariance tested across six render schedules.
+- [x] Legacy skin engine: `.osk`/directory import with security limits,
+      typed versioned `skin.ini`, SD/HD, animations, banked audio,
+      fallback provider chains with traces, immutable manifests,
+      original synthesized default skin, F00–F11 fixtures (S1).
+- [x] Beatmap (`.osu`/`.osz`) and native replay (NGRP v1) format
+      interoperability.
+- [x] Headless diagnostic application (`selftest`, `verify-replay`).
+- [ ] Actual-client verification of the client: NOT TESTED (no GUI/audio
+      host in the development environment). Mac reference-client skin fixtures
+      have been observed separately; same-fixture Nagoya conformance and
+      interactive verification remain pending.
+- [ ] Deferred to later milestones: interactive desktop shell
+      (windowing/wgpu/OS input/audio device — roadmap phases 1–2),
+      slider/spinner compilation and mods pipeline (phase 4 remainder),
+      legacy `.osr` codec, full skin catalog audit, menus/UI styles
+      (phases 8–9), server SDK integration (phase 6).
+
 ## Later milestones (not part of v0.4.2)
 
 - Bancho TCP transport (port 13381-style listener).

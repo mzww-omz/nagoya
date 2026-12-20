@@ -1,0 +1,15 @@
+[package]
+name = "nagoya-client-gameplay"
+description = "Deterministic, renderer-independent rhythm gameplay simulation (judgement windows, event-time input, canonical event log) for the nagoya! client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-client-platform = { path = "../nagoya-client-platform" }
+nagoya-client-input = { path = "../nagoya-client-input" }
+nagoya-client-beatmap = { path = "../nagoya-client-beatmap" }
+nagoya-client-resources = { path = "../nagoya-client-resources" }
+nagoya-domain = { path = "../nagoya-domain" }
+thiserror.workspace = true

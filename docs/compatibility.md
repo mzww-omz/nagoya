@@ -306,3 +306,28 @@ ppy/osu-server-spectator @ `69129dd`).
   during workload; connection count stabilized at 17 for the shared
   database (includes the other lab instance); SIGTERM graceful shutdown
   exit 0. See the actual-client report v0.4.3 section for commands.
+
+## nagoya! client (feat/client-foundation, unreleased)
+
+The client foundation milestone implements **original native behavior
+and public-format parsing only**. Evidence levels below follow ADR-0006
+for engine behavior and the S0–S3 scale of `skin-compatibility.md` §1
+for skin features. **No feature is claimed stable-compatible**; every
+unresolved compatibility question is tracked in `skin-compatibility.md` §3 and
+`gameplay-engine.md` §15; the macOS reference-client findings are
+recorded separately.
+
+| Area | Status | Evidence |
+|---|---|---|
+| Clock domains, input provenance, bounded queues | Implemented, unit-tested (level 4) | `nagoya-client-platform`/`-input`/`-resources` tests |
+| `.osu`/`.osz` parsing (public format) | Implemented, unit+integration-tested (level 4) | `nagoya-client-beatmap` 50 tests incl. exact time parsing, malformed input, limits |
+| Deterministic simulation (circles, Native profile) | Implemented, unit+integration-tested (level 4); partition invariance across 6 render schedules proven synthetically | `nagoya-client-gameplay` 42 tests (G00/G01/G03/G04/G05/G10–G12/G14/G19 subsets) |
+| LazerReference judgement windows | Implemented as a comparison profile ([OBSERVED-REF] pinned ppy/osu `OsuHitWindows`) | `nagoya-client-gameplay` boundary matrices OD 0/5/8/10 |
+| Stable-compat judgement rounding | **NOT IMPLEMENTED — UNRESOLVED** (0.5 vs 1.5 ms public conflict) | `gameplay-verification.md` §4.1 boundary procedure pending |
+| Skin package import + `skin.ini` + resolution (F00–F11) | Implemented, **S1 fixture-tested** (independently derived expected traces) | `nagoya-client-skin` 143 tests incl. `tests/conformance.rs` |
+| Skin reference-client comparison | **Partial actual Stable/Lazer evidence; Nagoya S2/S3 NOT TESTED** | [client-skin-conformance.md](verification/client-skin-conformance.md); no same-fixture comparison against the Nagoya resolver yet |
+| Native replay (NGRP v1) record/verify | Implemented, unit+integration-tested (level 4); cross-process hash reproduction demonstrated via `selftest --emit` + `verify-replay` | `nagoya-client-replay` 31 tests; `nagoya-client` selftest 15/15 |
+| Legacy `.osr` replay codec | **NOT IMPLEMENTED** (deferred; LZMA + stable quantization OPEN) | `gameplay-engine.md` §15 |
+| Sliders/spinners/mania/taiko/catch compilation, mods pipeline | **NOT IMPLEMENTED** (deferred; beatmap parser accepts the formats) | crate docs |
+| Rendering / audio device / OS input backends, windowing | **NOT IMPLEMENTED** (headless abstraction + recorder only) | ADR-0015 consequences |
+| Proposed V-metric targets (`gameplay-verification.md` §1) | **Targets, not measurements** — no reference-host benchmark has been run | this milestone ran headless deterministic tests only |

@@ -1,0 +1,19 @@
+[package]
+name = "nagoya-client-resources"
+description = "Content hashing, byte-bounded caches and bounded archive reading for the nagoya! client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+sha2 = "0.10"
+flate2 = "1"
+crc32fast = "1"
+
+[dev-dependencies]
+# Cross-validation only: the bounded reader/writer is implemented in
+# this crate on top of flate2 so that security limits are enforced
+# during parsing; the zip crate validates interoperability in tests.
+zip = { version = "2", default-features = false, features = ["deflate"] }
