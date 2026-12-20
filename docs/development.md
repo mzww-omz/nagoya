@@ -308,3 +308,9 @@ repository, commit, file and symbol.
 Tests live next to their crates (`crates/*/tests/`) per Rust convention;
 the workspace-root `tests/` directory holds cross-cutting fixtures and
 conformance notes (see `tests/README.md`).
+
+## Quality engineering and release candidates
+
+See [Quality engineering and release candidates](quality/engineering.md)
+for CI gates, dependency policy, native packaging, checksum verification,
+reproducibility limitations and the cross-client regression strategy.

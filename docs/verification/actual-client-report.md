@@ -118,8 +118,6 @@ server on 127.0.0.1:8080. Test accounts only (`labstable`,
   only acknowledges the modal through normal GUI clicks and never
   disables it.
 
-
-
 ## v0.4.3 initial branch verification (earlier 2026-12-20 run; superseded by final section above)
 
 > **Historical note:** this section records the earlier run in which the
