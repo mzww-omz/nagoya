@@ -4,17 +4,24 @@
 osu!stable and osu!lazer — the server engine of the **oss!** project.
 Nagoya is an interoperability server, not a replacement for the game client.
 
-- Status: **v0.4.1 — gameplay integrity & reliability**: the full chain
+- Status: **v0.4.1 — gameplay integrity & reliability** (v0.4.2 macOS
+  Stable laboratory work in progress): the full lazer chain
   (login → beatmap selection → gameplay → score submission → personal
   best → leaderboard) is **verified with the actual osu!lazer client**,
-  now with server-side judgement-weight accuracy recomputation,
-  PostgreSQL-backed score tokens that survive restarts (verified live),
-  replay storage infrastructure with an honest download endpoint,
-  ranking recalculation tooling, and persistent chat mark-as-read
-  (see [docs/roadmap.md](docs/roadmap.md) and the
-  [actual-client verification report](docs/verification/actual-client-report.md)).
-  osu!stable remains synthetic-client verified only (GUI login
-  environmentally blocked).
+  with server-side judgement-weight accuracy recomputation,
+  PostgreSQL-backed score tokens that survive restarts, replay storage
+  infrastructure with an honest download endpoint, ranking
+  recalculation tooling, and persistent chat mark-as-read. Actual
+  **osu!stable is now actual-client verified on macOS** (Apple M5,
+  Whisky 4.8.11 / Wine 11.19) for login success/failure, session,
+  polling/PING-PONG, channel auto-join, peer→client chat delivery and
+  server-restart recovery using the new isolated
+  `tools/osu-stable-opener-macos/` and `tools/client-lab/macos/`
+  laboratory; remaining UI/audio/gameplay items and v0.4.2 release
+  status are tracked in the
+  [actual-client verification report](docs/verification/actual-client-report.md),
+  [macOS environment report](docs/verification/macos-stable-environment.md),
+  [roadmap](docs/roadmap.md) and ADR-0012.
 - License: AGPL-3.0-only (see `LICENSE`)
 - Reference instance: nagoya.mzww.net
 
@@ -91,19 +98,35 @@ integration tests. Current compatibility status and honest limitations:
 ## Tools
 
 - `tools/osu-stable-opener/` — Rust launcher for the actual osu!stable
-  client under Wine: preflight checks, exact-name stale process cleanup,
-  config backup/recovery, updater monitoring, structured launch logging
-  (see its [README](tools/osu-stable-opener/README.md)).
-- `tools/client-lab/` — the interoperability laboratory scripts
+  client under Linux/Wine: preflight checks, exact-name stale process
+  cleanup, config backup/recovery, updater monitoring, structured launch
+  logging (preserved unchanged; see its [README](tools/osu-stable-opener/README.md)).
+- `tools/osu-stable-opener-macos/` — isolated macOS runtime manager and
+  safe launcher for actual osu!stable: pinned Whisky Wine engine
+  acquisition/selection, isolated prefix, Apple Silicon/Rosetta checks,
+  config backup/recovery, stale `.require_update` cleanup, modal-aware
+  readiness, endpoint profiles, redacted structured logs, and
+  `setup/doctor/launch/status/stop/repair/logs/reset` commands (see its
+  [README](tools/osu-stable-opener-macos/README.md)).
+- `tools/client-lab/` — interoperability laboratory: Linux scripts
   (TLS proxy, client build/launch, account provisioning, XTEST input
-  stack and manual player for actual-client verification). Runtime
+  stack/manual player) plus the native
+  [`macos/` laboratory](tools/client-lab/macos/README.md) (PostgreSQL/
+  Nagoya orchestrator, observability TLS proxy with Bancho packet
+  decoding/redaction/fixtures, native window/OCR/screenshot/input helper,
+  modal acknowledgment evidence, experiment manifests/classification,
+  repeated cold-launch qualification, network audit distinguishing
+  official updater/asset traffic from lab Bancho traffic). Runtime
   artifacts and credentials live in the git-ignored `work/` directory
-  and are provided via environment variables, never tracked.
+  and are provided via environment variables or generated local secret
+  files, never tracked.
 
 ## Documentation
 
 - [docs/self-hosting.md](docs/self-hosting.md) — installation and
   self-hosting guide
+- [docs/verification/macos-stable-environment.md](docs/verification/macos-stable-environment.md) —
+  macOS Stable runtime/laboratory environment investigation and sources
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute
 - [docs/references.md](docs/references.md) — pinned reference manifest
 - [docs/architecture.md](docs/architecture.md) — crate boundaries and data flow

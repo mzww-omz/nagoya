@@ -98,8 +98,9 @@ treat these hashes as reusable authentication secrets, ADR-0005).
 
 - Synthetic checks: `cargo test --workspace --all-features` plus the
   live PostgreSQL tests (see `docs/development.md`).
-- Actual clients: see `tools/client-lab/` (lazer) and
-  `tools/osu-stable-opener/` (stable), and record results using the
+- Actual clients: see `tools/client-lab/` (lazer), `tools/client-lab/macos/`
+  (native macOS laboratory) and `tools/osu-stable-opener-macos/` (stable on
+  macOS) or the Linux `tools/osu-stable-opener/`; record results using the
   format in `docs/verification/actual-client-report.md`. Do not claim
   compatibility levels you have not demonstrated; the current
   verified matrix is `docs/compatibility.md`.

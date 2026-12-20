@@ -4,6 +4,61 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — v0.4.2 macOS Stable Laboratory (in progress)
+
+### Added
+
+- **macOS Stable opener** `tools/osu-stable-opener-macos/`: pinned
+  Whisky 4.8.11 engine (Wine 11.19 + CrossOver macOS patches, SHA-256
+  verified), isolated WoW64 prefix (`.NET 4.8` + native GDI+), client
+  binary-only staging, isolated OpenSSL 3 lab CA/prefix-only trust,
+  prefix-local lab hosts mapping, commands `setup/doctor/launch/status/
+  stop/repair/logs/reset`, config backup/recovery, safe PID lifecycle,
+  multi-instance detection, updater monitoring/loop detection,
+  structured redacted JSONL logs, Apple Silicon/Rosetta diagnostics,
+  stale `.require_update` force-repair marker cleanup, modal-blocked
+  readiness classification (stale updater/modal never success).
+- **Native macOS laboratory** `tools/client-lab/macos/`: PostgreSQL/
+  Nagoya orchestration, rootless loopback :443 TLS proxy via Docker/
+  OrbStack (IPv4+IPv6), observability proxy with correlation IDs,
+  TLS/packet decoding/redaction/fixtures, network audit separating lab
+  Bancho login traffic from un-intercepted official updater/asset
+  sockets, Swift native GUI probe (windows/focus/permissions/
+  screenshots/OCR/image stats/physical-key input/AX press), experiment
+  manifests/artifacts under git-ignored work root, bounded timeouts,
+  PASS/FAIL/BLOCKED/NOT TESTED classifier, `Unsupported operating
+  system` modal detection + normal GUI acknowledgment + diagnostic
+  evidence + readiness re-evaluation, peer chat and server-restart
+  scenarios, wrong-password login-failure check, repeated cold-launch
+  qualification.
+- **Actual-client verification (macOS, 2026-12-20)**: actual
+  osu!stable `b20261118.1` on Apple M5/macOS 27.2.1/Rosetta 2:
+  3/3 cold launches PASS, modal acknowledged, main menu rendered, login
+  success (`USER_ID=3`) and wrong-password failure (`USER_ID=-1`),
+  session persistence, 47/47 PING/PONG cycles, login stats/presence/
+  channel info/auto-join `#osu`/friends list, peer→client chat delivery
+  (`SEND_MESSAGE`), server-restart recovery (24 Bancho responses after
+  restart). Remaining items (client-authored chat UI, channel part,
+  friends add/remove UI, logout UI, audible audio, gameplay/score
+  submission) are NOT TESTED/BLOCKED; v0.4.2 not yet tagged/pushed.
+- Docs: `docs/verification/macos-stable-environment.md`, ADR-0012,
+  updated actual-client report, manual verification, compatibility,
+  roadmap, tools READMEs.
+- No Bancho/Lazer protocol or gateway code changes were required; all
+  existing synthetic and Lazer tests remain intact.
+
+### Verification
+
+- Quality gates (2026-12-20, macOS host with Rust 1.96.0):
+  `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
+  --all-features -- -D warnings`, `cargo test --workspace --all-features`
+  (428 passed; includes 54 new opener tests), `cargo build --workspace
+  --release`, Python macOS lab tests (33 passed), and PostgreSQL
+  integration tests via `NAGOYA_TEST_DATABASE_URL` (75 passed). Live
+  macOS lab qualification 3/3 PASS; `login8`, `core-ops2`,
+  `login-failure` experiments PASS. See
+  `docs/verification/actual-client-report.md` v0.4.2 section.
+
 ## [0.4.1] — 2026-12-20 — "Gameplay Integrity & Reliability"
 
 ### Added

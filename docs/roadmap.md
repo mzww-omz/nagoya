@@ -227,6 +227,51 @@ section).
 - [ ] Stable compatibility (deferred to v0.4.2; environmental
       blockers unchanged).
 
+## Milestone 10 — macOS Stable laboratory & interoperability (v0.4.2, in progress 2026-12-20)
+
+Status: **in progress** — macOS runtime, opener and observability lab
+are implemented and actual-client login/core Bancho operations verified
+on Apple M5 + Whisky 4.8.11 (Wine 11.19 CrossOver patches). v0.4.2 is
+**not yet tagged/pushed** because remaining Phase 5/6 actual-client
+items are open.
+
+- [x] Phase 1 environment investigation on macOS 27.2.1 / Apple M5 /
+      Rosetta 2, existing installations inspected read-only, Wine
+      distributions compared, sources recorded
+      (`docs/verification/macos-stable-environment.md`).
+- [x] Dedicated `tools/osu-stable-opener-macos/` Rust tool: setup,
+      doctor, launch, status, stop, repair, logs, reset; runtime
+      discovery/pinning, isolated prefix, Apple Silicon/Rosetta checks,
+      backup/recovery, safe PID lifecycle, multi-instance detection,
+      updater monitoring, endpoint profiles, structured redacted logs,
+      stale `.require_update` repair-marker cleanup, modal-blocked
+      readiness classification (52+ unit tests).
+- [x] Native macOS lab `tools/client-lab/macos/`: PostgreSQL/Nagoya/
+      TLS-proxy orchestration (Docker/OrbStack loopback :443 IPv4+IPv6),
+      experiment directories/manifests, process/CPU/memory/window/
+      screenshot/OCR/input observability, sanitized network trace with
+      correlation IDs, Bancho packet decoding, fixtures, network audit,
+      PASS/FAIL/BLOCKED/NOT TESTED classifier, modal detection +
+      normal GUI acknowledgment + diagnostic evidence + readiness
+      re-evaluation, peer chat and server-restart scenarios, repeated
+      cold-launch qualification (33 unit tests).
+- [x] Actual-client runtime qualified: 3/3 cold launches reached main
+      menu; modal acknowledged; render screenshots/OCR; mouse/keyboard
+      GUI input used to log in.
+- [x] Actual-client login success (`USER_ID=3`) and wrong-password
+      failure (`USER_ID=-1`, `Nagoya: Incorrect credentials`), session
+      persistence in PostgreSQL, 47/47 PING/PONG cycles, login packet
+      stats/presence/channels/friends list, channel auto-join `#osu`,
+      peer→client chat delivery (`SEND_MESSAGE`), server restart
+      recovery (24 responses after restart) verified.
+- [ ] Actual-client authored chat UI, channel part, friends add/remove
+      UI, logout UI, audible audio verification (NOT TESTED).
+- [ ] Stable beatmap/leaderboard/score-submission gameplay
+      investigation on macOS (NOT TESTED; Rijndael-256 blocker unchanged
+      — docs/protocol/score-submission.md, ADR-0005).
+- [ ] Receive maintainer approval and finish remaining items before
+      bumping/releasing/tagging/pushing v0.4.2.
+
 ## Later milestones (not part of v0.4.1)
 
 - Bancho TCP transport (port 13381-style listener).

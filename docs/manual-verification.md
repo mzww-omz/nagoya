@@ -103,53 +103,76 @@ authorized test environment (synthetic-client coverage exists in
    observed results in this document before claiming any
    actual-client compatibility.
 
-## osu!stable on macOS (Apple Silicon) — preparation checklist (v0.4.2)
+## osu!stable on macOS (Apple Silicon) — executed procedure (v0.4.2)
 
-Stable compatibility verification is deferred to v0.4.2. The Linux lab
-remains blocked environmentally (Wine startup crashes; no XTEST mouse
-input under Wine — see the verification report's blockers summary); do
-not repeat that troubleshooting. `tools/osu-stable-opener/` (the Wine
-launcher) is preserved unchanged. The checklist below prepares a
-reproducible macOS verification environment; **no step has been
-executed and no support is claimed**:
+Status: the macOS laboratory tooling and actual-client verification
+below were **executed on 2026-12-20** (Apple M5, macOS 27.2.1, Rosetta
+2, Whisky 4.8.11 / Wine 11.19 CrossOver-patched engine). Results and
+PASS/FAIL/BLOCKED/NOT TESTED classifications are in
+`docs/verification/actual-client-report.md` (v0.4.2 section) and the
+environment investigation is in
+`docs/verification/macos-stable-environment.md`.
 
-**Target host**: Mac with Apple Silicon (M-series), macOS 14+
-(Sonoma or newer), 16 GB RAM, ~20 GB free disk.
-
-1. **Client acquisition**: obtain the official osu!stable macOS build
-   from ppy's own distribution channels only. Note: current public
-   stable builds are Windows/x86; running them on macOS requires a
-   Windows VM (e.g. UTM/VirtualBuddy with an Arm Windows image) or
-   CrossOver/Wine with x86 translation (Rosetta 2 for the Wine
-   process). Record exactly which route is used — each has different
-   input and networking behavior.
-2. **x86 translation requirements** (unverified, to be validated):
-   - Rosetta 2 must be installed (`softwareupdate --install-rosetta`)
-     for any x86_64 process (Wine, Windows VM guest tools).
-   - Wine-on-macOS needs a 32-bit/64-bit prefix capable of running the
-     stable installer; .NET/Desktop runtime dependencies of the
-     installer must be satisfied inside the prefix.
-   - Input automation: the Linux lab's XTEST stack has no macOS
-     equivalent; plan for either manual play (a human clicks the
-     circles) or an accessibility-API-based automation harness —
-     do not assume the XTEST scripts port.
-3. **Network setup**: point the client at the Nagoya instance using
-   the client's own supported development mechanisms only (no global
-   DNS/hosts changes without recording them); TLS termination in
-   front of Nagoya with a certificate the client trusts; the stable
-   credential is a reusable MD5 digest — use a dedicated test account
-   (docs/security.md).
-4. **Verification sequence** (record each result PASS/FAIL/BLOCKED/
-   NOT TESTED in the verification report): cold startup → login
-   (Bancho HTTP) → presence → channel auto-join + member counts →
-   chat send/receive → friends list → logout/reconnect → session
-   persistence across a server restart → cross-client presence with a
-   lazer client on the same instance.
-5. **Score submission**: blocked until the Rijndael-256 endpoint
-   exists (docs/protocol/score-submission.md) — do not attempt
-   workarounds that disable encryption checks.
-6. **Evidence**: timestamped proxy logs, screenshots, exact
-   client/server versions, and the translation route used; redact
-   secrets. Preserve the existing stable protocol integration tests
-   (`crates/nagoya-bancho-gateway/tests/`) unchanged as the
-   synthetic-client regression baseline.
+1. **Runtime & opener** (`tools/osu-stable-opener-macos/`):
+   - `setup --client-dir <authorized local osu! dir>` installs the
+     pinned Whisky 4.8.11 engine (SHA-256 verified), creates an isolated
+     WoW64 prefix, installs native GDI+ + Microsoft .NET 4.8 via
+     winetricks, stages binaries only (no credentials/assets), creates
+     lab CA/server certificates with OpenSSL 3, trusts the CA only in
+     the isolated prefix, writes the prefix-local Windows hosts map
+     for `*.localhost` to IPv4 loopback, and sanitizes host Apple
+     Braille font registry entries.
+   - `doctor`, `status`, `launch`, `stop`, `repair`, `logs`, `reset` are
+     the supported lifecycle commands (see its README). No existing
+     user prefix/installation/system trust/hosts entry is modified.
+2. **Native macOS laboratory** (`tools/client-lab/macos/`):
+   - `python3 tools/client-lab/macos/lab.py up` starts disposable
+     PostgreSQL, Nagoya (local beatmap provider + synthetic beatmap),
+     test accounts with generated secrets in a git-ignored 0600 file,
+     and the observability TLS proxy in Docker/OrbStack publishing
+     loopback `:443` IPv4 **and** IPv6 (no root/sudo).
+   - `experiment` creates a timestamped run directory with manifest
+     (host/macOS, Wine engine/version, Nagoya commit/hash, client
+     hash/build, profile, permissions), timestamped logs/client log
+     copies, screenshots + OCR, sanitized network trace/fixtures,
+     `network/audit.json`, modals evidence and final classification.
+3. **Modal acknowledgment (no bypassing restrictions)**:
+   - The client shows an `Unsupported operating system` warning modal at
+     startup. The lab detects this exact window, captures/OCRs it,
+     acknowledges `OK` through normal GUI interaction (focus + CGEvent
+     click, Return fallback), records the warning as diagnostic
+     evidence, and re-evaluates readiness after dismissal. While the
+     modal is present readiness is `modal_blocked` (not success, not
+     misclassified as crash/hang). The client binary and online
+     restrictions are never modified or disabled.
+4. **Force-repair marker**: before each launch attempt the opener
+   removes only the transient `.require_update` marker in the isolated
+   prefix (left by interrupted updater runs); otherwise osu!stable
+   force-repair mode relaunches without `-devserver` and contacts
+   official endpoints. Removal and actual args are logged/audited.
+5. **Endpoint audit**: verify launch args `["-devserver","localhost"]`,
+   DNS (`*.localhost` → loopback), proxy routing/Host headers
+   (`osu.localhost`, `assets.localhost`, `c.localhost`, `a.localhost`),
+   lab Bancho login traffic (`POST c.localhost /` with `USER_ID` reply)
+   versus un-intercepted official updater/asset sockets. Proxy trace
+   redacts passwords/tokens and `u`/`h`/`ch` query values.
+6. **Verification sequence** (all automated; run with `--login` etc.):
+   cold launch (repeated, 3/3 PASS) → modal acknowledgment → main menu
+   render (window screenshot/image stats/OCR) → login success
+   (`labstable`, USER_ID=3) and wrong-password failure (`USER_ID=-1`,
+   `Nagoya: Incorrect credentials`) → session establishment → polling
+   PING/PONG (47/47) → login packet user stats/presence/friends list/
+   channel info → auto-join `#osu` → peer→client chat delivery
+   (`SEND_MESSAGE` in client polling) → Nagoya restart recovery
+   (24 responses after restart). Record each result in the verification
+   report.
+7. **Still NOT TESTED / manual**: client-authored chat UI, channel
+   part, actual-client friends add/remove UI and logout UI, audible
+   audio verification, gameplay/leaderboards/score submission. Stable
+   score submission remains **BLOCKED** on the documented Rijndael-256
+   limitation (docs/protocol/score-submission.md, ADR-0005) — do not
+   bypass validation/encryption or implement unaudited crypto.
+8. **Evidence discipline**: never commit credentials, prefixes, client
+   binaries/assets, screenshots or runtime artifacts (`tools/client-lab/
+   work/` is git-ignored); record only sanitized versions, hashes,
+   timestamps and PASS/FAIL/BLOCKED/NOT TESTED classifications.

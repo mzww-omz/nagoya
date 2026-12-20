@@ -240,6 +240,17 @@ server start / adapter connect.
 - Dedicated `cargo-fuzz` targets (nightly) live in `fuzz/`; see
   `fuzz/README.md`.
 
+## macOS Stable interoperability laboratory (v0.4.2)
+
+On macOS (Apple Silicon + Rosetta 2) the dedicated runtime manager is
+`tools/osu-stable-opener-macos/` and the native debugging laboratory is
+`tools/client-lab/macos/` (see their READMEs and
+`docs/verification/macos-stable-environment.md`). It uses an isolated
+prefix, a pinned Whisky Wine engine, a per-prefix trusted lab CA and a
+containerized loopback-only TLS proxy on port 443/8443; no system trust
+or DNS changes are made. The stable runbook is in
+`docs/manual-verification.md` (§ osu!stable on macOS).
+
 ## Reference repositories
 
 Protocol evidence comes from the pinned checkouts in `references/`

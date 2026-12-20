@@ -13,10 +13,25 @@ Evidence sources: **primary** (ppy repositories), **community-verified**
 (independent community implementations, cross-checked), **assumed**
 (not allowed for implemented behavior).
 
-> **Honest status (v0.4.1, 2026-12-20):** the lazer login → beatmap
-> selection → gameplay → score submission → personal best → leaderboard
-> chain **has been verified with the actual osu!lazer client**, as has
-> bidirectional realtime chat and the SignalR metadata hub connection.
+> **Honest status (v0.4.2 in progress, 2026-12-20):** the
+> **actual osu!stable client is now actual-client verified on macOS
+> (Apple M5, macOS 27.2.1, Whisky 4.8.11 = Wine 11.19 with CrossOver
+> patches)** against Nagoya for: login success and wrong-password
+> failure, session establishment, polling/ping-pong (47/47),
+> presence/stats packet delivery, channel info/auto-join, friends list
+> packet, peer→client chat delivery, and server-restart recovery after
+> modal acknowledgment and isolated TLS proxy routing. Remaining
+> actual-client items (client-authored chat UI, channel part,
+> friends add/remove UI, logout UI, audible audio, gameplay/score
+> submission) are NOT TESTED/BLOCKED — see the
+> [actual-client verification report](verification/actual-client-report.md)
+> and [macOS environment report](verification/macos-stable-environment.md).
+> v0.4.2 is **not yet tagged/released** because those acceptance items
+> remain open. The v0.4.1 Lazer status below remains valid: the lazer
+> login → beatmap selection → gameplay → score submission → personal best
+> → leaderboard chain **has been verified with the actual osu!lazer
+> client**, as has bidirectional realtime chat and the SignalR metadata
+> hub connection.
 > v0.4.1 additionally verified live: server-side accuracy recomputation
 > on an actual-client submission, persistent score tokens surviving a
 > server restart mid-submission (with idempotent retry and expired-token
@@ -37,21 +52,21 @@ All stable-protocol evidence is **community-verified** (bancho.py @
 | Feature | Evidence | Level | Notes |
 |---|---|---|---|
 | Packet framing, primitives, strings | community | Unit-tested | Golden fixtures hand-derived; proptest; fuzz harness |
-| HTTP transport (POST /, cho-token, osu-token) | community | Integration-tested | ADR-0004; raw TCP transport **not implemented** |
-| Login request parsing | community | Integration-tested | Body format + version string mirror the reference |
-| Login success sequence | community | Integration-tested | Protocol version → login reply → privileges → notification → channels → menu icon → friends → silence → presence/stats |
-| Login failure codes (-1, -2) | community | Integration-tested | -1 wrong credentials/malformed; -2 old client (config-gated) |
-| Session polling, multi-packet bodies | community | Integration-tested | In-order processing; 400 on malformed |
+| HTTP transport (POST /, cho-token, osu-token) | community | **Actual-client verified** (macOS v0.4.2) | ADR-0004; login + polling over TLS 1.2 through isolated lab proxy; raw TCP transport **not implemented** |
+| Login request parsing | community | **Actual-client verified** (macOS v0.4.2) | real `b20261118.1` login success + wrong-password failure; body shape metadata audited without exposing digest |
+| Login success sequence | community | **Actual-client verified** (macOS v0.4.2) | packets 75/5/71/24/65/89/76/72/92/83/11 observed for `USER_ID=3`; welcome notification |
+| Login failure codes (-1, -2) | community | **Actual-client verified (-1)** (macOS v0.4.2) | wrong password → USER_ID -1 + `Nagoya: Incorrect credentials`; -2 old-client path integration-tested only |
+| Session polling, multi-packet bodies | community | **Actual-client verified** (macOS v0.4.2) | 47 poll PING/PONG cycles over 15 s; restart recovery 24 responses |
 | Unknown token → notification + restart | community | Integration-tested | Reference behavior |
-| Ping/Pong | community | Integration-tested | Byte-exact over live HTTP |
+| Ping/Pong | community | **Actual-client verified** (macOS v0.4.2) | byte-exact PING (4) → PONG (8) over live HTTPS proxy |
 | Status updates (CHANGE_ACTION) | community | Integration-tested | Incl. Relax/Autopilot mode-byte semantics |
-| Presence broadcast to other users | community | Integration-tested | Via bounded domain event outboxes |
+| Presence broadcast to other users | community | Integration-tested | Via bounded domain event outboxes; actual-client USER_PRESENCE/USER_STATS login packets verified, second-user UI rendering NOT TESTED |
 | User stats/presence requests (85/97/98) | community | Integration-tested | |
-| Logout (client 2, server 12) | community | Integration-tested | Session revoked; UserLeft broadcast |
-| Channel join/part (63/78) | community | Integration-tested | v0.3.0: persistent membership; join success + channel info (bancho.py `Player.join_channel`); part → channel kick + updated info (`Player.leave_channel`); private channels reject non-invited joins |
-| Channel info/auto-join at login (65/67/89) | community | Integration-tested | v0.3.0: auto-join channels are persistent social channels with true member counts; member-count updates broadcast on join/part/kick |
-| Chat messages (1/25, server 7) | community | Integration-tested | v0.3.0: public + private delivery via the shared router; no sender echo; PM recipient field is the recipient's own username (bancho.py `Player.send`); silenced senders dropped silently; DM-blocked (100) / target-silenced (101) error packets; offline-target notification |
-| Friends list (72, 73/74) | community | Integration-tested | v0.3.0: persistent friendships; list sent at login; add/remove persisted (no response packet, per reference) |
+| Logout (client 2, server 12) | community | Integration-tested | Peer logout exercised in lab; actual-client logout UI NOT TESTED |
+| Channel join/part (63/78) | community | **Actual-client verified (join)** / Integration-tested (part) | macOS actual client sent `CHANNEL_JOIN #osu` → `CHANNEL_JOIN_SUCCESS` + `CHANNEL_INFO`; manual part UI NOT TESTED |
+| Channel info/auto-join at login (65/67/89) | community | **Actual-client verified** (macOS v0.4.2) | `#osu` and `#japanese` CHANNEL_INFO + CHANNEL_INFO_END in login reply |
+| Chat messages (1/25, server 7) | community | **Actual-client verified (server→client)** / Integration-tested (client→server) | macOS lab: peer public message delivered as SEND_MESSAGE in actual client's polling trace; client-authored chat via UI NOT TESTED; error packets 100/101 and PM paths integration-tested |
+| Friends list (72, 73/74) | community | **Actual-client verified (list)** / Integration-tested (add/remove) | FRIENDS_LIST packet received at login; actual-client add/remove UI NOT TESTED |
 | User blocking / muting | community (block) + Nagoya policy (mute) | Integration-tested | v0.3.0: block = one-directional delivery filter + PM rejection (bancho.py semantics); mute = channel-message filter for the muter only, PMs unaffected; **no stable wire operation for mute** (service-level only) |
 | Privileges packet (71) | community | Integration-tested | Nagoya sends actual privileges; reference ORs SUPPORTER (documented difference) |
 | Multiplayer packets (26–61, 70–91…) | community | Investigated | Registry documented; not implemented |
@@ -123,11 +138,20 @@ ppy/osu-server-spectator @ `69129dd`).
 
 ## Known limitations (v0.4.1)
 
-1. **osu!stable is not actual-client verified.** Lazer is (see the
-   banner above); stable GUI login remains environmentally blocked
-   (Wine startup crashes + no XTEST mouse input under Wine) — see
-   [verification/actual-client-report.md](verification/actual-client-report.md).
-   All stable rows above are synthetic-client tested.
+1. **osu!stable actual-client verification is partial (v0.4.2 in
+   progress).** On macOS (Apple M5, Whisky Wine 11.19) login
+   success/failure, session, polling/ping-pong, stats/presence packets,
+   channel discovery/auto-join, friends list, peer→client chat and
+   server-restart recovery are actual-client verified; client-authored
+   chat UI, channel part, friends add/remove UI, logout UI and audible
+   audio remain NOT TESTED; gameplay/score submission remain
+   NOT TESTED/BLOCKED. Startup can intermittently exit with Wine-side
+   access violations (opener retries), an `Unsupported operating system`
+   modal must be acknowledged via normal GUI interaction (never
+   disabled/bypassed), and official updater/asset HTTPS traffic is
+   un-intercepted and distinct from lab Bancho traffic. Summary here:
+   [verification/actual-client-report.md](verification/actual-client-report.md)
+   and [verification/macos-stable-environment.md](verification/macos-stable-environment.md).
 2. Stable evidence is community-sourced; packet layouts could differ from
    current official Bancho behavior in unverified ways.
 3. **Stable score submission endpoint is not implemented** — blocked on an
@@ -207,3 +231,16 @@ ppy/osu-server-spectator @ `69129dd`).
     graph** — play counts are not yet aggregated from stored scores and
     no ratings system exists; the fields are honest zeros, not fabricated
     values.
+25. **Stable web endpoints observed but not implemented (macOS actual
+    client, `b20261118.1`)**: `/web/osu-getseasonal.php` and
+    `menu-content.json` returned 200; `/web/bancho_connect.php`,
+    `/web/osu-getfriends.php`, and avatar `a.localhost/{id}` returned
+    404. Core login/polling/chat delivery still worked; these web
+    contracts remain future work.
+26. **macOS Stable laboratory runtime constraints**: requires an
+    Apple Silicon/x86_64 host with Rosetta 2 (Apple Silicon), Xcode CLT
+    `swiftc`, Docker/OrbStack for rootless loopback :443 publishing
+    (or equivalent privileged setup), Homebrew OpenSSL 3 for certificate
+    extensions, and a pinned external Whisky engine verified by SHA-256;
+    no existing user prefix is reused or modified. Startup crashes and
+    modal acknowledgement are documented in the verification report.

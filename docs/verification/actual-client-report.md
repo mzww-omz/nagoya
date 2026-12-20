@@ -8,6 +8,109 @@ see the sections below)**. Nagoya commits: `9871f88` … `6003af4` (v0.3.1),
 `b351675` … `ad43383` (v0.4.0), `9eac507` … `32c81b5` (v0.4.1; see
 "Server commits" per section and the compatibility-driven fix log).
 
+## v0.4.2 macOS Stable laboratory verification (2026-12-20, UTC)
+
+Tooling: `tools/osu-stable-opener-macos/` and
+`tools/client-lab/macos/` (see their READMEs and ADR-0012). Client-
+runtime artifacts and credentials live under the git-ignored
+`tools/client-lab/work/macos/`; nothing proprietary is committed.
+
+### Host environment (macOS)
+
+| Item | Value |
+|---|---|
+| Host | MacBook Air, Apple M5 (arm64, 10 CPUs), 16 GiB unified memory, local Aqua session |
+| OS | macOS 27.2.1 (Darwin 27.2.0), Rosetta 2 installed |
+| Display / audio | Built-in 2560×1664 Liquid Retina, Metal 4; default output JBL Go 5 (Bluetooth) + built-in devices |
+| Wine runtime | Whisky 4.8.11 engine = Wine **11.19** (CrossOver sources + macOS patches), pinned SHA-256 `3eaf9e3679942b614ad7360ee99edbdb4fd4e053653d1adefa680b3d4307b852`; isolated WoW64 prefix with .NET 4.8 + native GDI+ |
+| Client | actual osu!stable `Stable40`, build `b20261118.1`; `osu!.exe` SHA-256 `512b7f90…`; binaries staged from an authorized local install, no assets |
+| Server | Nagoya `release` build from this working tree (dirty over v0.4.1 commit `99b171b`), PostgreSQL 16.15 local disposable cluster port 55433, local synthetic beatmap set |
+| Network lab | Docker/OrbStack-published TLS proxy `127.0.0.1:443` + `[::1]:443` → container adapter; per-prefix lab CA trust only; isolated prefix Windows hosts mapping to IPv4 loopback |
+| Permissions | Accessibility and Screen Recording available to the lab helper; no system trust/DNS/hosts changes |
+
+Environment investigation and sources: `docs/verification/macos-stable-environment.md`.
+
+### Acceptance / evidence table
+
+| # | Operation | Result | Evidence |
+|---|---|---|---|
+| 1 | Cold launch and startup phases | **PASS** (3/3 cold runs) | `qualify --runs 3 --login`: all 3 overall PASS; opener phases loading → main_menu; intermittent Wine-side AccessViolation startup exits retried within bounded attempts |
+| 2 | Updater / force-repair state | **PASS** | No `.require_update`/force-repair mode on launch (stale marker cleared each attempt); updater reported `NoUpdate`; audit distinguishes interleaved official updater/asset sockets from lab Bancho traffic |
+| 3 | Unsupported-OS warning modal | **PASS** | detected via native window title; acknowledged via normal GUI click on OCR-located OK; dismissed; `modals.jsonl` + `modals/*.png` record warning/OCR/coordinates/readiness re-evaluation; readiness stayed blocked until dismissal; restriction not bypassed/disabled |
+| 4 | Main menu reached + rendering | **PASS** | main window `osu!` observed; window screenshot non-black/high color variance; OCR detects main menu/login panel texts (`Guest`, `Click to sign in!`, `SIGN IN`, `Username`, `Password`, `Sign In`) |
+| 5 | Mouse + keyboard input to actual client | **PASS** (GUI interaction) | normal CGEvent focus/click + physical-key input dismissed modal, filled `Username=labstable` and password field, clicked `Sign In`; dedicated `--input-test` classification not run |
+| 6 | Login success | **PASS** | `experiment --name login8 --login` (`20261220-061611-login8`): `POST c.localhost /` → 200, login reply `USER_ID=3`; `notifications=["Welcome to Nagoya."]`, protocol version 19, privileges, channel info, main-menu icon, friends list, silence-end, presence/stats |
+| 7 | Login failure | **PASS** | `experiment --name login-failure --login-wrong-password` (`20261220-062830-login-failure`): `USER_ID=-1`, notification `Nagoya: Incorrect credentials`; classified expected failure |
+| 8 | Session establishment | **PASS** | PostgreSQL `sessions` row created for user 3 client_kind `stable`; token persisted; subsequent polls authenticated |
+| 9 | Ping/pong + polling | **PASS** | 15 s logged-in run: 47 client PING packets / 47 server PONG packets over HTTP transport, all 200 |
+| 10 | User stats / presence packets | **PASS** (packet contract) | login response contains USER_PRESENCE + USER_STATS; channel/status request response includes USER_STATS; UI rendering of a second user's presence NOT TESTED |
+| 11 | Channel discovery + auto-join | **PASS** | login response CHANNEL_INFO #osu/#japanese + CHANNEL_INFO_END; client sent `CHANNEL_JOIN #osu`; server returned CHANNEL_JOIN_SUCCESS + CHANNEL_INFO; manual channel part/join via UI NOT TESTED |
+| 12 | Friends list at login | **PASS** (login packet) | FRIENDS_LIST sent in login response; actual-client add/remove UI NOT TESTED |
+| 13 | Chat delivery (peer → actual client) | **PASS** | `core-ops2`: `labpeer` logged in over Bancho HTTPS via lab proxy, joined `#osu`, sent public message; actual client's subsequent polling response decoded SEND_MESSAGE with matching sender/text; peer logout performed |
+| 14 | Chat client → server authored message | NOT TESTED | not yet driven through the actual client chat overlay |
+| 15 | Logout / reconnect via client UI | NOT TESTED | peer logout exercised; actual-client logout UI not driven |
+| 16 | Server restart recovery | **PASS** | `core-ops2`: Nagoya stopped/restarted mid-session; client stayed alive and received 24 Bancho 200 responses after restart (polling resumed; sessions persisted in PostgreSQL) |
+| 17 | Endpoint audit (args/DNS/Host headers/external traffic) | **PASS** | `network/audit.json`: launch args `["-devserver","localhost"]`; lab names resolve loopback; Host headers observed `osu.localhost`, `assets.localhost`, `c.localhost`, `a.localhost`; `u`/`h`/`ch` query values redacted; one un-intercepted official Cloudflare endpoint recorded separately from lab Bancho login POST; proxy rejects unknown hosts |
+| 18 | Audio playback | NOT TESTED | output device detected by doctor/lab; automated audible verification unavailable — manual listening check required |
+| 19 | Gameplay / beatmap metadata / leaderboards / score submission | NOT TESTED / BLOCKED | not attempted this session; stable score submission remains blocked by documented Rijndael-256/ADR-0005 limitation (no unaudited crypto) |
+
+### Verified flow and fixes discovered during macOS bring-up
+
+1. Stock/Kegworks Wine 9.0 and Gcenx Wine Staging 11.23 crashed the
+   current client's mixed-mode initializer on this host; the pinned
+   Whisky 4.8.11 (Wine 11.19 + CrossOver patches) runtime reached the
+   main menu, rendered and logged in.
+2. The startup `Unsupported operating system` modal blocked launch
+   readiness and login interaction. The lab now detects this exact
+   window, acknowledges it via normal GUI click on OK (OCR-located,
+   Accessibility/focus-aware), records the warning as evidence, and
+   re-evaluates readiness; modal blocking is classified separately from
+   startup crashes and loading/updater stalls.
+3. A stale `.require_update` force-repair marker caused the updater
+   child to relaunch without `-devserver` (audited with Wine `+process`:
+   child cmdline `"C:\osu!\osu!.exe"`), sending traffic to official
+   endpoints instead of Nagoya. The opener now removes that transient
+   marker before each attempt; audit after the fix shows `-devserver
+   localhost` reached the lab proxy.
+4. Proxy/audit fixes: support both IPv4/IPv6 loopback mappings for
+   `*.localhost`, cap proxy TLS at 1.2 for Wine 11.19 GnuTLS, forward
+   `Content-Length` to the upstream gateway (without it login bodies were
+   truncated → malformed-login `-1`), decode notification/message/login
+   reply packets, and redact `u`/`h`/`ch` query parameters.
+5. Observed stable web 404s (not required for verified core flow):
+   `/web/bancho_connect.php`, `/web/osu-getfriends.php`,
+   `a.localhost/{user_id}`; `/web/osu-getseasonal.php` and
+   `/menucontent.json` returned 200 from Nagoya.
+
+### Reproducibility
+
+See `tools/osu-stable-opener-macos/README.md` and
+`tools/client-lab/macos/README.md`. Key commands (work artifacts stay in
+`tools/client-lab/work/macos/`):
+
+```sh
+cargo run -p osu-stable-opener-macos -- setup --client-dir <authorized-local-osu!>
+python3 tools/client-lab/macos/lab.py up
+python3 tools/client-lab/macos/lab.py experiment --name login8 --login --duration-secs 15
+python3 tools/client-lab/macos/lab.py experiment --name core-ops2 --login \
+  --peer-message "nagoya macos lab hello" --restart-server-delay 5 --duration-secs 20
+python3 tools/client-lab/macos/lab.py experiment --name login-failure --login-wrong-password --duration-secs 5
+python3 tools/client-lab/macos/lab.py qualify --runs 3 --login --duration-secs 10
+python3 tools/client-lab/macos/lab.py down
+```
+
+### Honest status
+
+Core macOS runtime, modal handling, login success/failure, session,
+polling/ping-pong, stats/presence packets, channel discovery/auto-join,
+friends list, peer→client chat, and server-restart recovery are
+**actual-client verified** on macOS. Remaining actual-client items
+(client-authored chat UI, channel part, friends add/remove UI,
+actual-client logout UI, audible audio, gameplay/score submission) are
+NOT TESTED/BLOCKED. Accordingly the v0.4.2 milestone is reported as
+**in progress, not tagged/pushed as complete**; existing Lazer
+compatibility remains intact (no gateway changes; full tests below).
+
 ## Result states
 
 - **PASS** — verified using the actual client.
