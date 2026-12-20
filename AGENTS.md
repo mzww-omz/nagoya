@@ -27,8 +27,9 @@ technical detail and this file wins for conduct.
 ## 1. Project principles
 
 Nagoya is an independent, fully open-source (AGPL-3.0-only) interoperability
-server for osu!stable and osu!lazer, and a long-lived community-maintained
-project. Prioritize correctness, maintainability, interoperability, security,
+server for osu!stable and osu!lazer, and the foundation for the independent
+nagoya! rhythm game client and ecosystem. It is a long-lived,
+community-maintained project. Prioritize correctness, maintainability, interoperability, security,
 performance, and community continuity — in that order of conflict resolution.
 Preserve architectural independence from proprietary services wherever
 possible. Never sacrifice long-term maintainability for short-term
@@ -82,6 +83,29 @@ Follow the cycle: **Observe → Collect evidence → Implement → Regression-te
 - Never fabricate responses to make a client appear functional; never disable
   validation, encryption, or certificate checks to make a client continue.
 - Document assumptions and evidence sources next to the behavior they justify.
+
+### Permitted reverse engineering and client research
+
+- Lawful, authorized reverse engineering is explicitly permitted for
+  interoperability, technical investigation, and independent client research.
+  This includes black-box behavioral analysis, performance benchmarking,
+  format and protocol investigation, and static or dynamic inspection (including
+  ILSpy) where permitted by applicable law and applicable licenses or terms.
+- Researchers may document independently phrased functional observations,
+  usability principles, input and timing measurements, architecture findings,
+  interoperability contracts, and independently derived test fixtures. Keep
+  factual observations separate from hypotheses and proposed designs.
+- The prohibition on redistribution in section 12 is not a blanket prohibition
+  on research. Do not reject an otherwise permitted investigation merely because
+  it involves reverse engineering or observation of existing software.
+- Research must not circumvent access controls, anti-cheat, DRM, authentication,
+  integrity checks, or other security protections. Do not extract proprietary
+  code or UI implementations for reproduction, or reproduce a specific existing
+  game or its distinctive visual design and assets. The nagoya! client must have
+  independently designed architecture, gameplay presentation, and resources.
+- When authorization or legal scope is uncertain, limit the investigation to
+  public documentation, appropriately licensed sources, and permitted external
+  observations until the uncertainty is resolved.
 
 ## 4. Architecture
 
@@ -208,6 +232,12 @@ Actual-client verification happens in the lab tooling (`tools/client-lab/`,
   music, skins, branding). `references/` is git-ignored evidence, never
   committed; reference licenses are respected (osu-web is AGPL-3.0, used as
   evidence only, never linked or copied).
+- Distinguish research evidence from implementation material: permitted
+  reverse-engineering findings, original descriptions, and independently
+  produced measurements may be committed under section 3. Do not redistribute
+  unauthorized binaries, decompiled proprietary source, private data, or assets.
+- Appropriately licensed third-party dependencies may be used with documented
+  provenance, license compatibility, and attribution.
 - Preserve licensing requirements and attribution (AGPL-3.0-only).
 - Keep builds reproducible and deployment instructions usable by independent
   operators (`docs/self-hosting.md`); avoid dependencies on any founder's
