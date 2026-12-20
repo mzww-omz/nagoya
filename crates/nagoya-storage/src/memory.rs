@@ -623,6 +623,33 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
         }
         Ok(())
     }
+
+    async fn set_score_replay(
+        &self,
+        score_id: nagoya_domain::ScoreId,
+        replay: &nagoya_domain::ReplayReference,
+    ) -> Result<bool, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(score) = inner.scores_by_id.get_mut(&score_id.0) else {
+            return Ok(false);
+        };
+        let mut reference = replay.clone();
+        reference.score_id = score_id;
+        score.replay = Some(reference);
+        Ok(true)
+    }
+
+    async fn clear_score_replay(
+        &self,
+        score_id: nagoya_domain::ScoreId,
+    ) -> Result<bool, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(score) = inner.scores_by_id.get_mut(&score_id.0) else {
+            return Ok(false);
+        };
+        score.replay = None;
+        Ok(true)
+    }
 }
 
 /// Bound on live pending tokens in the in-memory adapter (bounded

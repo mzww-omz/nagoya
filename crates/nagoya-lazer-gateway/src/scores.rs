@@ -39,7 +39,7 @@ use nagoya_core::ports::{NewScoreToken, ScoreTokenRepository, TokenConsumeResult
 use nagoya_core::{ScoreService, SubmitError};
 use nagoya_domain::{
     BeatmapId, Grade, HitCounts, JudgementStatistics, LazerJudgementStats, ModConfiguration,
-    Ruleset, Score, Timestamp, UserId,
+    Ruleset, Score, ScoreId, Timestamp, UserId,
 };
 use nagoya_scoring::ScoreSubmission;
 use serde::Deserialize;
@@ -599,6 +599,62 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// `GET /api/v2/scores/{score_id}/download` — replay download (v0.4.1;
+/// `DownloadReplayRequest`, osu-web `ScoresController@download`).
+///
+/// Authorization: any authenticated user may download a replay that
+/// exists (osu-web's API behavior; view-count bookkeeping is not
+/// replicated). 404 when the score has no replay or the blob is
+/// missing/corrupt — the service re-synchronizes the score record in
+/// that case, so `has_replay` never keeps claiming an inaccessible
+/// replay. 404 when the replay service is not configured.
+pub async fn download_replay_endpoint(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(score_id): Path<u64>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = authenticate(&state, &headers).await {
+        return response;
+    }
+    let Some(replays) = state.replays.as_ref() else {
+        return error_response(StatusCode::NOT_FOUND, "replay not found");
+    };
+    let score_id = ScoreId(score_id);
+    match replays.get_replay(score_id).await {
+        Ok(Some((reference, bytes))) => {
+            let extension = match reference.format {
+                nagoya_domain::ReplayFormat::StableOsr => "osr",
+                nagoya_domain::ReplayFormat::LazerJson => "json",
+            };
+            let mut response = Response::new(axum::body::Body::from(bytes));
+            *response.status_mut() = StatusCode::OK;
+            let headers = response.headers_mut();
+            headers.insert(
+                axum::http::header::CONTENT_TYPE,
+                "application/octet-stream".parse().unwrap(),
+            );
+            headers.insert(
+                axum::http::header::CONTENT_DISPOSITION,
+                format!(
+                    "attachment; filename=\"{score_id}.{extension}\"",
+                    score_id = score_id.0
+                )
+                .parse()
+                .unwrap(),
+            );
+            response
+        }
+        Ok(None) => error_response(StatusCode::NOT_FOUND, "replay not found"),
+        Err(nagoya_core::ReplayError::ScoreNotFound(_)) => {
+            error_response(StatusCode::NOT_FOUND, "score not found")
+        }
+        Err(err) => {
+            debug!(%err, "replay download failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 #[cfg(test)]

@@ -764,4 +764,42 @@ impl ScoreRepository for PostgresStorage {
             .map_err(|e| StorageError::Other(e.to_string()))?;
         Ok(())
     }
+
+    async fn set_score_replay(
+        &self,
+        score_id: nagoya_domain::ScoreId,
+        replay: &nagoya_domain::ReplayReference,
+    ) -> Result<bool, StorageError> {
+        let format = match replay.format {
+            nagoya_domain::ReplayFormat::StableOsr => "stable_osr",
+            nagoya_domain::ReplayFormat::LazerJson => "lazer_json",
+        };
+        let result = sqlx::query(
+            "UPDATE scores SET replay_format = $2, replay_key = $3, replay_md5 = $4
+             WHERE id = $1",
+        )
+        .bind(score_id.0 as i64)
+        .bind(format)
+        .bind(&replay.storage_key)
+        .bind(&replay.md5)
+        .execute(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn clear_score_replay(
+        &self,
+        score_id: nagoya_domain::ScoreId,
+    ) -> Result<bool, StorageError> {
+        let result = sqlx::query(
+            "UPDATE scores SET replay_format = NULL, replay_key = NULL, replay_md5 = NULL
+             WHERE id = $1",
+        )
+        .bind(score_id.0 as i64)
+        .execute(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(result.rows_affected() > 0)
+    }
 }

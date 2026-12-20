@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use md5::Digest as _;
 use nagoya_beatmaps::{CachingProvider, MemoryBeatmapCache, MockFileProvider, MockProvider};
-use nagoya_core::{AccountService, AuthRateLimit, PresenceService, ScoreService, SessionService};
+use nagoya_core::{
+    AccountService, AuthRateLimit, PresenceService, ReplayBlobStore, ScoreService, SessionService,
+};
 use nagoya_domain::{
     BeatmapId, BeatmapMetadata, BeatmapStatus, BeatmapsetId, CredentialKind, Ruleset, Timestamp,
 };
@@ -71,6 +73,8 @@ struct TestServer {
     state: Arc<LazerGatewayState>,
     map_md5: String,
     objects: usize,
+    replays: Arc<nagoya_core::ReplayService>,
+    blob_store: Arc<nagoya_storage::MemoryReplayBlobStore>,
     shutdown: tokio::sync::oneshot::Sender<()>,
 }
 
@@ -134,7 +138,13 @@ impl TestServer {
             PerformanceCalculator::new(),
         ));
 
+        let blob_store = Arc::new(nagoya_storage::MemoryReplayBlobStore::new());
+        let replays = Arc::new(nagoya_core::ReplayService::new(
+            storage.clone(),
+            blob_store.clone(),
+        ));
         let state = LazerGatewayState::new(accounts, sessions, presence, Duration::from_secs(3600))
+            .with_replays(replays.clone())
             .with_score_services(ScoreServices {
                 scores,
                 beatmaps: Arc::new(MockProvider::new(vec![BeatmapMetadata {
@@ -186,6 +196,8 @@ impl TestServer {
             state,
             map_md5,
             objects,
+            replays,
+            blob_store,
             shutdown: tx,
         }
     }
@@ -589,4 +601,120 @@ async fn token_creation_accepts_actual_client_multipart_body() {
     )
     .await;
     assert_eq!(malformed.status, 422);
+}
+
+/// Replay download endpoint (v0.4.1): authorization, honesty of
+/// has_replay, and re-synchronization when the blob disappears.
+#[tokio::test]
+async fn replay_download_endpoint() {
+    let server = TestServer::start().await;
+    server.register("alice", "hunter2").await;
+    let access = server.login("alice", "hunter2").await;
+
+    // Submit a score to have a score id.
+    let token = server.create_token(&access, &server.map_md5).await.json()["id"]
+        .as_u64()
+        .unwrap();
+    let n = server.objects as f64;
+    let accuracy = (n - 2.0) / n;
+    let submitted = server
+        .submit_score(&access, token, &server.score_body(accuracy, ""))
+        .await;
+    assert_eq!(submitted.status, 200);
+    let score_id = submitted.json()["id"].as_u64().unwrap();
+    // No replay attached: has_replay is honestly false.
+    assert_eq!(submitted.json()["has_replay"].as_bool(), Some(false));
+
+    // Unauthenticated download: 401.
+    let anon = request(
+        server.addr,
+        "GET",
+        &format!("/api/v2/scores/{score_id}/download"),
+        &[],
+        b"",
+        None,
+    )
+    .await;
+    assert_eq!(anon.status, 401);
+
+    // Authenticated but no replay: 404.
+    let missing = request(
+        server.addr,
+        "GET",
+        &format!("/api/v2/scores/{score_id}/download"),
+        &[("Authorization", &format!("Bearer {access}"))],
+        b"",
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, 404);
+
+    // Attach a replay through the transport-independent service.
+    let payload = b"synthetic-replay-payload";
+    server
+        .replays
+        .attach_replay(
+            nagoya_domain::ScoreId(score_id),
+            nagoya_domain::ReplayFormat::StableOsr,
+            payload,
+        )
+        .await
+        .unwrap();
+
+    // Download: 200 with the exact bytes.
+    let downloaded = request(
+        server.addr,
+        "GET",
+        &format!("/api/v2/scores/{score_id}/download"),
+        &[("Authorization", &format!("Bearer {access}"))],
+        b"",
+        None,
+    )
+    .await;
+    assert_eq!(downloaded.status, 200);
+    assert_eq!(downloaded.body, payload);
+
+    // The blob disappears out-of-band: download 404s AND the score
+    // record is re-synchronized (has_replay stops claiming a replay).
+    let reference = server
+        .state
+        .score_services
+        .as_ref()
+        .unwrap()
+        .scores
+        .find_score(nagoya_domain::ScoreId(score_id))
+        .await
+        .unwrap()
+        .unwrap()
+        .replay
+        .unwrap();
+    server
+        .blob_store
+        .delete_replay(&reference.storage_key)
+        .await
+        .unwrap();
+    let gone = request(
+        server.addr,
+        "GET",
+        &format!("/api/v2/scores/{score_id}/download"),
+        &[("Authorization", &format!("Bearer {access}"))],
+        b"",
+        None,
+    )
+    .await;
+    assert_eq!(gone.status, 404);
+    let score = server
+        .state
+        .score_services
+        .as_ref()
+        .unwrap()
+        .scores
+        .find_score(nagoya_domain::ScoreId(score_id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        score.replay.is_none(),
+        "orphaned replay metadata must be cleared"
+    );
 }

@@ -163,6 +163,56 @@ pub struct ScoreTotals {
     pub total_score: i64,
 }
 
+/// The outcome of storing a replay blob.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredReplay {
+    /// Opaque storage key (derived from the score id; never
+    /// client-controlled path components).
+    pub storage_key: String,
+    /// MD5 of the stored payload (integrity verification).
+    pub md5: String,
+    /// Payload size in bytes.
+    pub size: u64,
+}
+
+/// Blob storage for replay payloads (v0.4.1, transport-independent).
+///
+/// The replay *service* (nagoya-core) orchestrates validation and
+/// metadata; this port only moves bytes. Adapters: local filesystem
+/// (nagoya-storage) — object storage can be added without touching the
+/// service or gateways.
+#[async_trait]
+pub trait ReplayBlobStore: Send + Sync {
+    /// Atomically store a replay payload for a score. The write must be
+    /// atomic (temp file + rename or equivalent): readers never observe
+    /// partial payloads. Returns the storage key and checksum.
+    ///
+    /// Rejects payloads above the adapter's size limit.
+    async fn put_replay(
+        &self,
+        score_id: nagoya_domain::ScoreId,
+        format: nagoya_domain::ReplayFormat,
+        bytes: &[u8],
+    ) -> Result<StoredReplay, StorageError>;
+
+    /// Read a replay payload by storage key, verifying it against the
+    /// expected MD5 checksum. `Ok(None)` when the blob does not exist
+    /// or fails the checksum (integrity failures are reported as
+    /// absent — corrupt payloads are never served).
+    async fn get_replay(
+        &self,
+        key: &str,
+        expected_md5: &str,
+    ) -> Result<Option<Vec<u8>>, StorageError>;
+
+    /// Whether the blob exists and is readable.
+    async fn replay_exists(&self, key: &str) -> Result<bool, StorageError>;
+
+    /// Delete a replay blob (cleanup of orphaned uploads). Returns
+    /// whether a blob was removed.
+    async fn delete_replay(&self, key: &str) -> Result<bool, StorageError>;
+}
+
 /// Persistence port for scores, leaderboards and player statistics.
 ///
 /// `record_submission` is the transactional boundary: the score insert
@@ -269,6 +319,24 @@ pub trait ScoreRepository: Send + Sync {
         partition: nagoya_domain::RankingPartition,
         rows: &[nagoya_domain::PlayerStatistics],
     ) -> Result<(), StorageError>;
+
+    /// Attach replay metadata to a stored score (v0.4.1). Called only
+    /// after the blob was durably stored and checksummed, so
+    /// `score.replay.is_some()` always implies a blob existed at attach
+    /// time. Returns `Ok(false)` when the score does not exist.
+    async fn set_score_replay(
+        &self,
+        score_id: nagoya_domain::ScoreId,
+        replay: &nagoya_domain::ReplayReference,
+    ) -> Result<bool, StorageError>;
+
+    /// Clear a score's replay metadata (v0.4.1) — used to re-synchronize
+    /// records when the blob is found missing (orphaned metadata).
+    /// Returns `Ok(false)` when the score does not exist.
+    async fn clear_score_replay(
+        &self,
+        score_id: nagoya_domain::ScoreId,
+    ) -> Result<bool, StorageError>;
 }
 
 /// The lifecycle state of a pending score submission token.

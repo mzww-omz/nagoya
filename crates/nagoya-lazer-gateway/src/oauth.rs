@@ -74,6 +74,9 @@ pub struct LazerGatewayState {
     /// Beatmap metadata provider for the lookup endpoint (v0.4.0);
     /// `None` disables `GET /api/v2/beatmaps/lookup` (404).
     pub beatmaps: Option<Arc<dyn nagoya_beatmaps::BeatmapProvider>>,
+    /// Replay service (v0.4.1); `None` disables replay download
+    /// (`GET /api/v2/scores/{id}/download` responds 404).
+    pub replays: Option<Arc<nagoya_core::ReplayService>>,
 }
 
 impl LazerGatewayState {
@@ -102,6 +105,7 @@ impl LazerGatewayState {
             beatmap_sets: None,
             ranking: None,
             beatmaps: None,
+            replays: None,
         }
     }
 
@@ -121,6 +125,12 @@ impl LazerGatewayState {
 
     /// Attach the ranking service (enables the leaderboard endpoint,
     /// v0.4.0).
+    /// Attach the replay service (v0.4.1).
+    pub fn with_replays(mut self, replays: Arc<nagoya_core::ReplayService>) -> Self {
+        self.replays = Some(replays);
+        self
+    }
+
     pub fn with_ranking(mut self, ranking: Arc<nagoya_core::RankingService>) -> Self {
         self.ranking = Some(ranking);
         self

@@ -17,6 +17,7 @@ mod memory;
 mod postgres;
 #[cfg(feature = "postgres")]
 mod postgres_social;
+mod replay_blobs;
 #[cfg(feature = "postgres")]
 mod scores;
 mod social;
@@ -26,3 +27,4 @@ mod tokens;
 pub use memory::MemoryStorage;
 #[cfg(feature = "postgres")]
 pub use postgres::{PostgresStorage, PostgresStorageError};
+pub use replay_blobs::{FileReplayBlobStore, MemoryReplayBlobStore};

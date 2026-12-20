@@ -14,6 +14,7 @@ nagoya-beatmaps = { path = "../nagoya-beatmaps" }
 nagoya-ranking = { path = "../nagoya-ranking" }
 nagoya-social = { path = "../nagoya-social" }
 async-trait = "0.1"
+md-5 = "0.11"
 rand = "0.8"
 thiserror.workspace = true
 tracing = "0.1"
@@ -34,7 +35,6 @@ nagoya-beatmaps = { path = "../nagoya-beatmaps" }
 nagoya-scoring = { path = "../nagoya-scoring" }
 nagoya-performance = { path = "../nagoya-performance" }
 nagoya-ranking = { path = "../nagoya-ranking" }
-md-5 = "0.11"
 
 [features]
 default = []

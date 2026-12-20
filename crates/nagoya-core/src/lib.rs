@@ -17,6 +17,7 @@
 mod accounts;
 mod presence;
 mod ranking;
+mod replays;
 mod scores;
 mod sessions;
 
@@ -24,11 +25,12 @@ pub mod ports;
 
 pub use accounts::{AccountService, AuthError, AuthRateLimit, RegisterError};
 pub use ports::{
-    NewScoreToken, NewSession, NewUser, ScoreRecord, ScoreRepository, ScoreToken,
+    NewScoreToken, NewSession, NewUser, ReplayBlobStore, ScoreRecord, ScoreRepository, ScoreToken,
     ScoreTokenRepository, ScoreTokenState, ScoreTotals, SessionRepository, StatsUpdate,
-    StorageError, StoredUser, TokenConsumeResult, UserRepository,
+    StorageError, StoredReplay, StoredUser, TokenConsumeResult, UserRepository,
 };
 pub use presence::{PresenceEvent, PresenceService, StatusCommand, MAXQUEUED_EVENTS};
 pub use ranking::{LeaderboardEntry, RankingError, RankingService, RecalculateReport};
+pub use replays::{ReplayError, ReplayService, MAX_REPLAY_BYTES};
 pub use scores::{ScoreService, SubmitError, SubmitOutcome};
 pub use sessions::{SessionError, SessionService};

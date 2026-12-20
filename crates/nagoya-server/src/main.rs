@@ -1014,6 +1014,21 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             .with_social(social);
         let state = state.with_signalr(Arc::new(signalr_state));
         let state = state.with_ranking(ranking_service);
+        // Replay service (v0.4.1): local filesystem blob store when
+        // NAGOYA_REPLAY_DIR is set; unset = replay download disabled
+        // (404) and has_replay stays false.
+        let state = match std::env::var("NAGOYA_REPLAY_DIR") {
+            Ok(dir) => {
+                let blobs = nagoya_storage::FileReplayBlobStore::open(std::path::Path::new(&dir))
+                    .map_err(|e| anyhow::anyhow!("invalid NAGOYA_REPLAY_DIR: {e}"))?;
+                info!(%dir, "using the local filesystem replay store");
+                state.with_replays(Arc::new(nagoya_core::ReplayService::new(
+                    storage.score_repository(),
+                    Arc::new(blobs),
+                )))
+            }
+            Err(_) => state,
+        };
         let state = match beatmap_sets {
             Some(sets) => state.with_beatmap_sets(sets),
             None => state,

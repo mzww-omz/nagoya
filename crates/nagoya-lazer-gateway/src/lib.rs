@@ -125,6 +125,10 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/beatmaps/{beatmap_id}/solo/scores/{token_id}",
             axum::routing::put(scores::submit_score_endpoint),
         )
+        .route(
+            "/api/v2/scores/{score_id}/download",
+            get(scores::download_replay_endpoint),
+        )
         // Social endpoints (v0.3.0): chat channels, messages, updates,
         // friends and blocks. Evidence: ppy/osu @ 88a1332 request
         // classes + ppy/osu-web @ 110e9d0 routes (docs/protocol/lazer.md).
