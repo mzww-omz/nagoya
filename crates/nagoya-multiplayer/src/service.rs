@@ -34,6 +34,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use subtle::ConstantTimeEq;
+
 use nagoya_core::{StorageError, UserRepository};
 use nagoya_domain::{
     BeatmapId, MatchPhase, MatchResult, MatchScoreEntry, ModConfiguration, MultiplayerRoom,
@@ -624,7 +626,13 @@ impl MultiplayerService {
                 ));
             }
             if let Some(expected) = &room.settings.password {
-                if !is_moderator && password != Some(expected.as_str()) {
+                // Constant-time comparison (AGENTS.md §8): the password
+                // check must not leak the expected value through timing.
+                // A missing password never matches a set one.
+                let matches = password.is_some_and(|provided| {
+                    bool::from(provided.as_bytes().ct_eq(expected.as_bytes()))
+                });
+                if !is_moderator && !matches {
                     return Err(MultiplayerError::WrongPassword);
                 }
             }
