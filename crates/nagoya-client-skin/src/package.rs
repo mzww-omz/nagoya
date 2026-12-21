@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use nagoya_client_resources::archive::{self, ArchiveError, ArchiveLimits};
 use nagoya_client_resources::hash::HashEncoder;
 
-use crate::config::{self, Diagnostic, ParseLimits, Severity, SkinConfig};
+use crate::config::{self, CompatibilityProfile, Diagnostic, ParseLimits, Severity, SkinConfig};
 use crate::image;
 use crate::resolver::SkinProvider;
 
@@ -53,6 +53,9 @@ pub struct ImportLimits {
     pub max_image_pixels: u32,
     /// Maximum bytes for any audio entry (`.wav`/`.mp3`/`.ogg`).
     pub max_audio_bytes: usize,
+    /// Explicit compatibility profile used to parse `skin.ini`
+    /// (ADR-0017 §5; default [`CompatibilityProfile::Strict`]).
+    pub profile: CompatibilityProfile,
 }
 
 impl Default for ImportLimits {
@@ -62,6 +65,7 @@ impl Default for ImportLimits {
             ini: ParseLimits::default(),
             max_image_pixels: 4096 * 4096,
             max_audio_bytes: 8 * 1024 * 1024,
+            profile: CompatibilityProfile::Strict,
         }
     }
 }
@@ -116,6 +120,9 @@ pub struct SkinPackage {
     /// to implement [`SkinProvider`], whose `name()` returns `&str`).
     pub name: String,
     entries: BTreeMap<String, Vec<u8>>,
+    /// Unique case-insensitive index for deterministic case-fallback
+    /// lookup (exact match is always tried first; GAP-R09).
+    lower_index: BTreeMap<String, String>,
 }
 
 impl SkinPackage {
@@ -182,12 +189,62 @@ impl SkinPackage {
         limits: &ImportLimits,
         label: &str,
     ) -> Result<SkinPackage, ImportError> {
-        let mut sorted = entries;
+        // Root-folder normalization policy (GAP-R10, [PROPOSED]): if there
+        // is no root `skin.ini` but every entry lives under one safe common
+        // top-level folder that contains `skin.ini`, strip that folder and
+        // record a warning diagnostic. Anything else keeps the root
+        // requirement and fails/diagnoses normally.
+        let mut stripped_root: Option<String> = None;
+        let mut normalized = entries;
+        if !normalized.iter().any(|(n, _)| n == "skin.ini") {
+            let mut top: Option<String> = None;
+            let mut common = true;
+            for (name, _) in &normalized {
+                let mut parts = name.split('/');
+                let first = parts.next().unwrap_or("");
+                let has_child = parts.next().is_some();
+                if !has_child
+                    || first.is_empty()
+                    || first == "."
+                    || first == ".."
+                    || name.starts_with('/')
+                    || first.contains('\\')
+                {
+                    common = false;
+                    break;
+                }
+                match &top {
+                    None => top = Some(first.to_string()),
+                    Some(t) if t == first => {}
+                    Some(_) => {
+                        common = false;
+                        break;
+                    }
+                }
+            }
+            if common {
+                if let Some(top) = top {
+                    let prefix = format!("{top}/");
+                    if normalized
+                        .iter()
+                        .any(|(n, _)| n == &format!("{prefix}skin.ini"))
+                    {
+                        normalized = normalized
+                            .into_iter()
+                            .map(|(n, d)| (n[prefix.len()..].to_string(), d))
+                            .collect();
+                        stripped_root = Some(top);
+                    }
+                }
+            }
+        }
+        let mut sorted = normalized;
         sorted.sort_by(|a, b| a.0.cmp(&b.0));
 
         let mut seen_exact: HashSet<String> = HashSet::new();
         let mut seen_lower: HashSet<String> = HashSet::new();
         let mut map: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        let mut lower_index: BTreeMap<String, String> = BTreeMap::new();
         for (name, data) in sorted {
             if name.is_empty()
                 || name.starts_with('/')
@@ -206,19 +263,21 @@ impl SkinPackage {
             if !seen_lower.insert(name.to_lowercase()) {
                 return Err(ArchiveError::CaseCollision.into());
             }
+            lower_index.insert(name.to_lowercase(), name.clone());
             map.insert(name, data);
         }
 
         // --- skin.ini parsing ---
         let (config, mut diagnostics) = match map.get("skin.ini") {
             Some(bytes) => match std::str::from_utf8(bytes) {
-                Ok(text) => config::parse_skin_ini(text, &limits.ini),
+                Ok(text) => config::parse_skin_ini_with_profile(text, &limits.ini, limits.profile),
                 Err(_) => {
                     // OPEN-02: legacy encodings are unresolved; the
                     // deterministic fallback is lossy UTF-8 substitution
                     // plus a warning (never a silent mis-parse).
                     let text = String::from_utf8_lossy(bytes);
-                    let (cfg, mut diags) = config::parse_skin_ini(&text, &limits.ini);
+                    let (cfg, mut diags) =
+                        config::parse_skin_ini_with_profile(&text, &limits.ini, limits.profile);
                     diags.insert(
                         0,
                         Diagnostic {
@@ -233,6 +292,19 @@ impl SkinPackage {
             },
             None => SkinConfig::absent_ini(),
         };
+        if let Some(top) = stripped_root {
+            diagnostics.insert(
+                0,
+                Diagnostic {
+                    severity: Severity::Warning,
+                    line: None,
+                    key: None,
+                    message: format!(
+                        "stripped single root folder '{top}/' to locate skin.ini (root-folder normalization policy)"
+                    ),
+                },
+            );
+        }
 
         // Resource-limit violations in the parser reject the import
         // (skinning.md §10.4 error policy).
@@ -262,12 +334,21 @@ impl SkinPackage {
             diagnostics,
             name,
             entries: map,
+            lower_index,
         })
     }
 
-    /// Looks up an entry by exact package-relative name.
+    /// Looks up an entry by exact package-relative name, with a
+    /// deterministic unique case-insensitive fallback (GAP-R09).
+    ///
+    /// Exact match always wins; case-colliding packages are rejected at
+    /// import so the fallback can never be ambiguous.
     pub fn get(&self, name: &str) -> Option<&[u8]> {
-        self.entries.get(name).map(Vec::as_slice)
+        if let Some(v) = self.entries.get(name) {
+            return Some(v.as_slice());
+        }
+        let actual = self.lower_index.get(&name.to_lowercase())?;
+        self.entries.get(actual).map(Vec::as_slice)
     }
 
     /// Iterates all entries in sorted name order.
@@ -289,7 +370,15 @@ impl SkinProvider for SkinPackage {
     }
 
     fn get(&self, candidate: &str) -> Option<&[u8]> {
-        self.entries.get(candidate).map(Vec::as_slice)
+        if let Some(v) = self.entries.get(candidate) {
+            return Some(v.as_slice());
+        }
+        let actual = self.lower_index.get(&candidate.to_lowercase())?;
+        self.entries.get(actual).map(Vec::as_slice)
+    }
+
+    fn content_hash(&self) -> Option<[u8; 32]> {
+        Some(self.hash)
     }
 }
 
@@ -372,7 +461,7 @@ fn validate_entry(
                     // F10f: rejected before full allocation/decode.
                     return Err(ImportError::ImagePixelLimitExceeded(w, h));
                 }
-                if let Err(reason) = image::decode_png_bounded(
+                if let Err(reason) = image::decode_image_bounded(
                     data,
                     limits.max_image_pixels,
                     limits.image_decoder_bytes(),
@@ -391,6 +480,17 @@ fn validate_entry(
                 key: None,
                 message: format!("entry '{name}' has a .png extension but no valid PNG header"),
             }),
+        }
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        if let Err(reason) =
+            image::decode_image_bounded(data, limits.max_image_pixels, limits.image_decoder_bytes())
+        {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                line: None,
+                key: None,
+                message: format!("image '{name}' failed bounded decode: {reason}"),
+            });
         }
     } else if lower.ends_with(".wav") || lower.ends_with(".mp3") || lower.ends_with(".ogg") {
         if data.len() > limits.max_audio_bytes {

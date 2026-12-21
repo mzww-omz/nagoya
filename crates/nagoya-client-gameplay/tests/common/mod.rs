@@ -77,6 +77,7 @@ pub fn beatmap(od: f64, circles: &[(i32, i32, i64)]) -> Beatmap {
                 combo_skip: 0,
             })
             .collect(),
+        colours: Vec::new(),
     }
 }
 

@@ -185,6 +185,22 @@ pub enum HitObject {
     },
 }
 
+/// One `[Colours]` entry from a `.osu` beatmap file (8-bit RGBA).
+///
+/// Beatmap-local skins may provide combo and slider colours directly in
+/// the beatmap file (skinning.md §8; GAP-R14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BeatmapColour {
+    /// Red channel.
+    pub r: u8,
+    /// Green channel.
+    pub g: u8,
+    /// Blue channel.
+    pub b: u8,
+    /// Alpha channel (255 when omitted).
+    pub a: u8,
+}
+
 /// A fully parsed `.osu` beatmap.
 ///
 /// Binding contract shape ([PROPOSED] client contracts,
@@ -209,6 +225,9 @@ pub struct Beatmap {
     /// Hit objects in file order (not sorted; gameplay ordering is a
     /// consumer concern).
     pub hit_objects: Vec<HitObject>,
+    /// Raw `[Colours]` key/value entries in file order (beatmap-local
+    /// skin colour overrides; GAP-R14).
+    pub colours: Vec<(String, BeatmapColour)>,
 }
 
 impl Beatmap {

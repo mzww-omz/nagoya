@@ -49,14 +49,16 @@
 //! plus the approved external crates `thiserror` and `md-5`. No async,
 //! no unsafe.
 
+mod beatmap_skin;
 mod decimal;
 mod model;
 mod osz;
 mod parser;
 
+pub use beatmap_skin::{BeatmapSkin, BeatmapSkinOptions};
 pub use decimal::parse_decimal_ms_to_ns;
 pub use model::{
-    Beatmap, BeatmapError, DifficultySection, GeneralSection, HitObject, MetadataSection,
-    ParseLimits, TimingPoint,
+    Beatmap, BeatmapColour, BeatmapError, DifficultySection, GeneralSection, HitObject,
+    MetadataSection, ParseLimits, TimingPoint,
 };
-pub use osz::extract_osz;
+pub use osz::{extract_osz, extract_osz_bundle, OszBundle};

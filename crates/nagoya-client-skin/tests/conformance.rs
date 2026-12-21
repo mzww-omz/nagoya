@@ -225,8 +225,9 @@ fn f04a_three_contiguous_frames_from_one_provider() {
         ]
     );
     assert!(out.warnings.is_empty());
-    // Default 60 FPS: 1e9/60 ns per frame (integer division).
-    assert_eq!(out.frame_duration_ns, 1_000_000_000 / 60);
+    // Config-rate element with non-positive AnimationFramerate: all 3
+    // frames in one second (GAP-P07/P12 fixture semantics).
+    assert_eq!(out.frame_duration_ns, 1_000_000_000 / 3);
     // Frame index derived from time (rule: index = t / frame_duration).
     let frame_at = |t_ns: u64| (t_ns / out.frame_duration_ns) as usize;
     assert_eq!(frame_at(0), 0);
@@ -291,10 +292,10 @@ fn f04e_animation_framerate_config() {
     assert_eq!(out.frame_duration_ns, 50_000_000);
     assert_eq!(out.frames.len(), 2);
 
-    // Default (no config applied): 1e9/60 ns.
+    // Default (no config applied): 2 frames in one second (500 ms/frame).
     let resolver = resolver_for(vec![&pkg]);
     let out = resolver.resolve_animation(&followpoint_id());
-    assert_eq!(out.frame_duration_ns, 1_000_000_000 / 60);
+    assert_eq!(out.frame_duration_ns, 1_000_000_000 / 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -882,8 +883,9 @@ fn f11c_content_hash_prevents_stale_hits() {
 fn default_skin_resolves_every_required_registry_element() {
     let default = DefaultSkin::generate();
     let resolver = resolver_for(vec![&default]);
+    let mut checked = 0usize;
     for info in registry::iter_assets() {
-        if info.optional {
+        if info.optional || info.id.category == Category::Sound {
             continue;
         }
         let id = AssetId::new(info.id.ruleset, info.id.category, &info.id.name);
@@ -892,6 +894,22 @@ fn default_skin_resolves_every_required_registry_element() {
             out.status,
             LookupStatus::Found,
             "required asset {} unresolved: {:?}",
+            info.id.name,
+            out.trace
+        );
+        checked += 1;
+    }
+    assert!(
+        checked >= 250,
+        "expected full catalog coverage, checked {checked}"
+    );
+    // Every concrete sound file resolves through the synthesized default.
+    for info in registry::sound_catalog() {
+        let out = resolver.resolve_sample_file(&info.id.name);
+        assert_eq!(
+            out.status,
+            LookupStatus::Found,
+            "sound {} unresolved: {:?}",
             info.id.name,
             out.trace
         );

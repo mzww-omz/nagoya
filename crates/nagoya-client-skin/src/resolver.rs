@@ -1,54 +1,53 @@
 //! Provider-chain resolution: textures (SD/HD), animations, samples and
-//! combo colors.
+//! combo colors, with bounded content-keyed caches.
 //!
 //! Specification: `docs/research/client/skinning.md` §4 (SD/HD), §5
-//! (animations), §6 (audio), §7.2 (transparency states), §8 (fallback
-//! and provider order) and `docs/research/client/skin-compatibility.md`
-//! §5.2–§5.3 (fixtures F03, F04, F05, F08).
+//! (animations), §6 (audio), §7.2 (transparency states), §8 (provider
+//! chain), §10.3 (caches) and `docs/research/client/skin-compatibility.md`
+//! §5.2–§5.3 (fixtures F03, F04, F05, F08, F11c).
 //!
 //! Binding semantics implemented here:
 //!
 //! - **Chain order** is caller-defined, earliest first: beatmap-local
 //!   (if enabled) → user skin → original default skin (skinning.md §8).
-//!   Independent skin/color/hitsound switches are realized by chain
-//!   construction (which providers are included), never by mutating a
-//!   package.
 //! - **Texture**: any existing `@2x` is stripped from the logical name;
-//!   with [`ResolutionPolicy::HighResolution`] `{name}@2x.png` (scale
-//!   denominator 2) is tried before `{name}.png` (scale 1); with
+//!   with [`ResolutionPolicy::HighResolution`] `{name}@2x.{ext}` (scale
+//!   denominator 2) is tried before `{name}.{ext}` (scale 1) for each
+//!   supported format in registry preference order; with
 //!   [`ResolutionPolicy::LowResolution`] only SD is tried. Providers are
 //!   consulted in chain order (provider-major), so a beatmap SD asset
 //!   beats a user HD asset (fixture F03e). The first `Found` wins.
-//! - **PresentTransparent** (bounded PNG decode, all alpha == 0) stops
-//!   the chain with status `PresentTransparent` — an intentionally
-//!   transparent asset is never replaced by a default (skinning.md
-//!   §7.2, fixture F08a).
-//! - **Invalid** (undecodable within limits) records a warning and is
-//!   treated as missing; a partially decoded resource is never
-//!   executed (skinning.md §7.2, §11).
-//! - **Animation** is atomic per provider: the first provider whose
-//!   frame-0 or static asset resolves is selected; frames
-//!   `name{sep}0,1,2…` are read from that provider only until the first
-//!   missing/invalid frame; a gap stops the sequence with a warning and
-//!   later frames are reported unused (fixture F04b); frames are never
-//!   mixed across providers (fixture F04c); with no frames the static
-//!   asset of the selected provider is the fallback (fixture F04d).
-//!   HD and SD frames of one sequence are never mixed: the frame-0
-//!   lookup chooses the sequence's scale.
-//! - **Frame duration**: `1_000_000_000 / 60` ns by default;
-//!   `1_000_000_000 / AnimationFramerate` ns when the configured rate
-//!   is > 0 (fixture F04e; [OBSERVED-REF] `LegacySkinExtensions`
-//!   `SIXTY_FRAME_TIME`).
-//! - **Samples**: candidates from [`crate::registry::sample_candidates`]
-//!   tried per provider in chain order; `looped` is true for the
-//!   looping kinds (slider slide/whistle; spinner/pause kinds are a
-//!   documented registry gap).
-//! - **Combo colors**: index modulo the available color count
-//!   ([OBSERVED-REF] `LegacySkin.GetComboColour`).
+//! - **Version gates**: elements outside their documented version range
+//!   (or the sliderpoint <2.0 gate) are unavailable for the resolver's
+//!   applied skin version.
+//! - **PresentTransparent** (bounded decode, every alpha zero) stops the
+//!   chain with status `PresentTransparent` (fixture F08a).
+//! - **Invalid** records a warning and is treated as missing; a partially
+//!   decoded resource is never executed.
+//! - **Animation** is atomic per provider; HD/SD frames are never mixed;
+//!   a gap stops the sequence with a warning; static fallback is emitted
+//!   with the selected provider; per-element timing classes and loop
+//!   metadata are returned (GAP-R05/R22).
+//! - **Samples** probe wav → mp3 → ogg, bank-qualified then universal,
+//!   with optional reference-profile taiko prefix and `Gameplay/`
+//!   basename fallback (GAP-R07).
+//! - **Caching**: decoded images (including negative results), texture,
+//!   animation and sample lookup plans are cached in byte-bounded LRUs
+//!   keyed by provider content hash/identity, policy, limits, version and
+//!   element id. Repeated lookups never re-decode on the hot path
+//!   (GAP-R21/R18). Cache stats are exposed through [`Resolver::cache_stats`].
 
-use crate::config::{self, Rgba, SkinConfig};
-use crate::image;
-use crate::registry::{self, AssetId, AssetInfo, SampleRequest};
+use std::sync::{Arc, Mutex};
+
+use nagoya_client_resources::cache::CacheKey;
+use nagoya_client_resources::hash::HashEncoder;
+
+use crate::cache::{CacheStats, DecodeOutcome, ResolverCaches};
+use crate::config::{self, CompatibilityProfile, Rgba, SkinConfig, SkinVersion};
+use crate::image::{self, DecodedPng};
+use crate::registry::{
+    self, AssetId, AssetInfo, SampleLookupOptions, SampleRequest, TimingClass, VersionGates,
+};
 
 /// A source of skin assets. Implementations return raw entry bytes for
 /// an exact package-relative candidate name; resolution policy lives in
@@ -58,17 +57,37 @@ pub trait SkinProvider {
     fn name(&self) -> &str;
     /// Returns the entry bytes for `candidate`, or `None` when absent.
     fn get(&self, candidate: &str) -> Option<&[u8]>;
+    /// Optional content hash identifying the provider's immutable
+    /// contents for cache keys. Packages return their content hash;
+    /// custom providers may leave this `None` (cache keys then use the
+    /// provider name and identity).
+    fn content_hash(&self) -> Option<[u8; 32]> {
+        None
+    }
+
+    /// Whether this provider permits `@2x` HD texture lookups. Beatmap
+    /// skins override this to false (`LegacyBeatmapSkin` rule).
+    fn allows_high_resolution(&self) -> bool {
+        true
+    }
 }
 
-/// SD/HD selection policy ([PROPOSED] skinning.md §4; the stable
-/// 800-pixel threshold and beatmap-local exceptions are OPEN-05 and
-/// intentionally not implemented in this milestone).
+/// SD/HD selection policy ([PROPOSED] skinning.md §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ResolutionPolicy {
     /// Use SD assets only; ignore `@2x`.
     LowResolution,
     /// Prefer `@2x` (scale denominator 2), fall back to SD (scale 1).
     HighResolution,
+}
+
+impl ResolutionPolicy {
+    fn tag(self) -> u8 {
+        match self {
+            ResolutionPolicy::LowResolution => 0,
+            ResolutionPolicy::HighResolution => 1,
+        }
+    }
 }
 
 /// The status of one lookup attempt or final result.
@@ -114,9 +133,6 @@ pub struct TextureLookup {
     /// Every attempt, in order.
     pub trace: Vec<TraceEntry>,
     /// Warnings produced during the lookup (invalid assets, …).
-    ///
-    /// Additive field: the binding contract's struct has no place to
-    /// carry warnings; they are reported here instead of being dropped.
     pub warnings: Vec<String>,
 }
 
@@ -129,16 +145,20 @@ pub struct AnimationLookup {
     pub provider: Option<String>,
     /// The resolved frame candidate filenames in order. A static
     /// fallback is a single entry without a frame index (e.g.
-    /// `name.png`); HD sequences carry the `@2x` marker in each frame
-    /// name (the contract's struct has no scale field for animations).
+    /// `name.png`).
     pub frames: Vec<String>,
-    /// Per-frame duration in nanoseconds.
+    /// Per-frame duration in nanoseconds for the element's timing class.
     pub frame_duration_ns: u64,
     /// Every attempt, in order.
     pub trace: Vec<TraceEntry>,
     /// Warnings produced during the lookup (gaps, invalid frames, …).
-    /// Additive field (see [`TextureLookup::warnings`]).
     pub warnings: Vec<String>,
+    /// Whether the animation loops as documented (GAP-R05/R22).
+    pub looped: bool,
+    /// The element's timing class.
+    pub timing_class: TimingClass,
+    /// Scale denominator of the selected frame sequence (2 for `@2x`, 1 SD).
+    pub scale_denominator: u32,
 }
 
 /// The result of a sample lookup.
@@ -150,14 +170,21 @@ pub struct SampleLookup {
     pub provider: Option<String>,
     /// The winning candidate filename.
     pub candidate: Option<String>,
-    /// Whether the sample is a looping kind (explicit start/stop
-    /// scheduling is the audio scheduler's job, skinning.md §6.2).
+    /// Whether the sample is a looping kind.
     pub looped: bool,
     /// Every attempt, in order.
     pub trace: Vec<TraceEntry>,
     /// Warnings produced during the lookup.
-    /// Additive field (see [`TextureLookup::warnings`]).
     pub warnings: Vec<String>,
+}
+
+/// Resolution result with decoded CPU pixels for renderer upload.
+#[derive(Debug, Clone)]
+pub struct DecodedTexture {
+    /// The resolved lookup metadata.
+    pub lookup: TextureLookup,
+    /// Normalized RGBA pixels when the asset decoded successfully.
+    pub image: Option<Arc<DecodedPng>>,
 }
 
 /// Default bound for one animation sequence (resource limit,
@@ -172,36 +199,46 @@ pub const DEFAULT_MAX_IMAGE_PIXELS: u32 = 4096 * 4096;
 pub const DEFAULT_MAX_AUDIO_BYTES: usize = 8 * 1024 * 1024;
 
 /// The default animation frame rate when `AnimationFramerate <= 0`
-/// ([OBSERVED-REF] `SIXTY_FRAME_TIME`).
+/// ([OBSERVED-REF] `SIXTY_FRAME_TIME`), used by fixed-rate elements.
 pub const DEFAULT_ANIMATION_FPS: i32 = 60;
 
-/// Resolves logical asset requests through an ordered provider chain.
-///
-/// The chain order is chosen by the caller (earliest first): typically
-/// beatmap-local resources (if enabled), the selected user skin, then
-/// the original nagoya! default skin (skinning.md §8). The resolver
-/// never mutates providers and performs no I/O of its own.
+/// Documented spinner family selection (catalog §3.2/REFERENCE §9.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SpinnerStyle {
+    /// Old-style family (`spinner-background` present) forces old style.
+    Old,
+    /// New-style family (`spinner-top` without background).
+    New,
+    /// No spinner family skinned; default presentation applies.
+    Default,
+}
+
+/// Resolves logical asset requests through an ordered provider chain
+/// with content-keyed bounded caches.
 pub struct Resolver<'a> {
     providers: Vec<&'a dyn SkinProvider>,
     policy: ResolutionPolicy,
     animation_framerate: i32,
+    light_fps: i32,
+    skin_version: SkinVersion,
+    version_gates_enabled: bool,
+    profile: CompatibilityProfile,
     max_image_pixels: u32,
     max_image_bytes: usize,
     max_audio_bytes: usize,
+    caches: Mutex<ResolverCaches>,
 }
 
 impl<'a> Resolver<'a> {
     /// Creates a resolver over `providers` (earliest first) with the
-    /// given SD/HD policy and default decode limits.
+    /// given SD/HD policy, default decode limits and default cache budgets.
     pub fn new(providers: Vec<&'a dyn SkinProvider>, policy: ResolutionPolicy) -> Self {
-        Self {
+        Self::with_limits(
             providers,
             policy,
-            animation_framerate: 0,
-            max_image_pixels: DEFAULT_MAX_IMAGE_PIXELS,
-            max_image_bytes: DEFAULT_MAX_IMAGE_PIXELS as usize * 4 + 64 * 1024,
-            max_audio_bytes: DEFAULT_MAX_AUDIO_BYTES,
-        }
+            DEFAULT_MAX_IMAGE_PIXELS,
+            DEFAULT_MAX_AUDIO_BYTES,
+        )
     }
 
     /// Creates a resolver with explicit decode limits (additive
@@ -216,21 +253,66 @@ impl<'a> Resolver<'a> {
             providers,
             policy,
             animation_framerate: 0,
+            light_fps: 60,
+            skin_version: SkinVersion::LATEST,
+            version_gates_enabled: false,
+            profile: CompatibilityProfile::Strict,
             max_image_pixels,
             max_image_bytes: max_image_pixels as usize * 4 + 64 * 1024,
             max_audio_bytes,
+            caches: Mutex::new(ResolverCaches::new(
+                crate::cache::DEFAULT_DECODED_CACHE_BYTES,
+                crate::cache::DEFAULT_PLAN_CACHE_BYTES,
+            )),
         }
     }
 
-    /// Applies the animation-relevant settings of a skin configuration
-    /// (`AnimationFramerate`). Additive method: the binding contract's
-    /// `resolve_animation(&self, id)` signature carries no config
-    /// parameter, so the rate is staged on the resolver instead.
-    pub fn apply_config(&mut self, config: &SkinConfig) {
-        self.animation_framerate = config.general.animation_framerate;
+    /// Overrides cache budgets (bytes) for tests and tuning (additive).
+    pub fn set_cache_budgets(&mut self, decoded_budget: usize, plan_budget: usize) {
+        let caches = self.caches.get_mut().unwrap_or_else(|p| p.into_inner());
+        *caches = ResolverCaches::new(decoded_budget, plan_budget);
     }
 
-    /// The per-frame duration in nanoseconds for INI-rate animations.
+    /// Applies the resolution-relevant settings of a skin configuration.
+    pub fn apply_config(&mut self, config: &SkinConfig) {
+        self.animation_framerate = config.general.animation_framerate;
+        self.skin_version = config.resolved_version;
+        self.version_gates_enabled = true;
+        self.profile = config.profile;
+        self.light_fps = config
+            .mania
+            .first()
+            .map(|m| m.light_fps() as i32)
+            .unwrap_or(60);
+        // A config change alters timing/version-dependent results.
+        self.clear_cache();
+    }
+
+    /// Applies only the animation frame rate (legacy additive helper).
+    pub fn apply_animation_framerate(&mut self, rate: i32) {
+        self.animation_framerate = rate;
+        self.clear_cache();
+    }
+
+    /// The resolved skin version used for version gates.
+    pub fn skin_version(&self) -> SkinVersion {
+        self.skin_version
+    }
+
+    /// Compatibility profile active on this resolver (reference profile
+    /// enables reference-only sample/candidate rules). Default strict.
+    pub fn profile(&self) -> CompatibilityProfile {
+        self.profile
+    }
+
+    /// Version gates evaluated for the resolver's applied version.
+    pub fn version_gates(&self) -> VersionGates {
+        VersionGates::for_version(self.skin_version)
+    }
+
+    /// The configured INI-rate animation frame duration in nanoseconds
+    /// (fixed-rate fallback 60 FPS). Per-element timing classes are applied
+    /// in [`Resolver::resolve_animation`].
     pub fn frame_duration_ns(&self) -> u64 {
         let rate = if self.animation_framerate > 0 {
             self.animation_framerate
@@ -240,34 +322,177 @@ impl<'a> Resolver<'a> {
         1_000_000_000u64 / rate as u64
     }
 
-    fn info_for(&self, id: &AssetId) -> AssetInfo {
-        registry::lookup(id.ruleset, id.category, &id.name).unwrap_or_else(|| AssetInfo {
-            id: id.clone(),
-            candidates: vec![id.name.clone()],
-            animatable: false,
-            frame_separator: "-".to_string(),
-            optional: true,
-            fallback_group: String::new(),
-        })
+    /// Returns a snapshot of cache counters and budgets.
+    pub fn cache_stats(&self) -> CacheStats {
+        self.lock_caches().stats()
     }
 
-    /// Resolves a texture through the chain (SD/HD policy, transparency
-    /// suppression, invalid-asset policy). See the module docs for the
-    /// binding semantics.
+    /// Clears all caches (used for explicit reload/generation switches).
+    pub fn clear_cache(&self) {
+        self.lock_caches().clear();
+    }
+
+    fn lock_caches(&self) -> std::sync::MutexGuard<'_, ResolverCaches> {
+        self.caches.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn info_for(&self, id: &AssetId) -> AssetInfo {
+        registry::lookup(id.ruleset, id.category, &id.name)
+            .unwrap_or_else(|| registry::fallback_asset_info(id))
+    }
+
+    fn active_for_version(&self, info: &AssetInfo) -> bool {
+        if !self.version_gates_enabled {
+            return true;
+        }
+        let sliderpoint_gate = match info.id.name.as_str() {
+            "sliderpoint10" | "sliderpoint30" => self.skin_version < SkinVersion::V2_0,
+            _ => true,
+        };
+        sliderpoint_gate && info.available_in(self.skin_version)
+    }
+
+    fn write_provider_identity(enc: &mut HashEncoder, provider: &dyn SkinProvider) {
+        enc.write_str(provider.name());
+        if let Some(hash) = provider.content_hash() {
+            enc.write_bool(true);
+            enc.write_hash(&hash);
+        } else {
+            enc.write_bool(false);
+            // Identity of the provider object while the resolver chain lives.
+            let ptr = provider as *const dyn SkinProvider as *const () as usize;
+            enc.write_u64(ptr as u64);
+        }
+    }
+
+    fn chain_hasher(&self, namespace: &str) -> HashEncoder {
+        let mut enc = HashEncoder::new();
+        enc.write_str("nagoya-client-skin/resolver-v2");
+        enc.write_str(namespace);
+        enc.write_u32(self.providers.len() as u32);
+        for p in &self.providers {
+            Self::write_provider_identity(&mut enc, *p);
+        }
+        enc.write_u8(self.policy.tag());
+        enc.write_i32(self.animation_framerate);
+        enc.write_i32(self.light_fps);
+        enc.write_u32(self.skin_version.ordinal());
+        enc.write_u32(self.max_image_pixels);
+        enc.write_u64(self.max_image_bytes as u64);
+        enc.write_u64(self.max_audio_bytes as u64);
+        enc
+    }
+
+    fn texture_key(&self, id: &AssetId) -> CacheKey {
+        let mut enc = self.chain_hasher("texture");
+        enc.write_str(&id.name);
+        enc.write_str(&format!("{:?}", id.ruleset));
+        enc.write_str(&format!("{:?}", id.category));
+        enc.write_str(id.variant.as_deref().unwrap_or(""));
+        CacheKey::new("skin-texture", enc.finish())
+    }
+
+    fn animation_key(&self, id: &AssetId) -> CacheKey {
+        let mut enc = self.chain_hasher("animation");
+        enc.write_str(&id.name);
+        enc.write_str(&format!("{:?}", id.ruleset));
+        enc.write_str(&format!("{:?}", id.category));
+        enc.write_str(id.variant.as_deref().unwrap_or(""));
+        CacheKey::new("skin-animation", enc.finish())
+    }
+
+    fn sample_key(&self, tag: &str, candidates: &[String], looped: bool) -> CacheKey {
+        let mut enc = self.chain_hasher("sample");
+        enc.write_str(tag);
+        enc.write_bool(looped);
+        enc.write_u32(candidates.len() as u32);
+        for c in candidates {
+            enc.write_str(c);
+        }
+        CacheKey::new("skin-sample", enc.finish())
+    }
+
+    fn decode_key(&self, provider: &dyn SkinProvider, candidate: &str) -> CacheKey {
+        let mut enc = HashEncoder::new();
+        enc.write_str("nagoya-client-skin/decode-v1");
+        Self::write_provider_identity(&mut enc, provider);
+        enc.write_str(candidate);
+        enc.write_u32(self.max_image_pixels);
+        enc.write_u64(self.max_image_bytes as u64);
+        CacheKey::new("skin-decode", enc.finish())
+    }
+
+    fn decode_candidate(
+        &self,
+        provider: &dyn SkinProvider,
+        candidate: &str,
+        bytes: &[u8],
+    ) -> DecodeOutcome {
+        let key = self.decode_key(provider, candidate);
+        if let Some(hit) = self.lock_caches().decoded_get(&key) {
+            return hit;
+        }
+        let outcome =
+            match image::decode_image_bounded(bytes, self.max_image_pixels, self.max_image_bytes) {
+                Ok(decoded) => DecodeOutcome::Ok(Arc::new(decoded)),
+                Err(reason) => DecodeOutcome::Err(reason),
+            };
+        self.lock_caches().store_decoded(key, outcome.clone());
+        outcome
+    }
+
+    /// Resolves a texture through the chain with caching. See module docs.
     pub fn resolve_texture(&self, id: &AssetId) -> TextureLookup {
+        let key = self.texture_key(id);
+        if let Some(hit) = self.lock_caches().texture_get(&key) {
+            return hit;
+        }
+        let out = self.resolve_texture_uncached(id);
+        self.lock_caches().texture_insert(key, out.clone());
+        out
+    }
+
+    fn resolve_texture_uncached(&self, id: &AssetId) -> TextureLookup {
         let info = self.info_for(id);
         let mut trace = Vec::new();
         let mut warnings = Vec::new();
+        if !self.active_for_version(&info) {
+            trace.push(TraceEntry {
+                provider: "<version-gate>".to_string(),
+                candidate: id.name.clone(),
+                status: LookupStatus::Missing,
+                reason: format!(
+                    "element unavailable for resolved skin version {}",
+                    self.skin_version.as_str()
+                ),
+            });
+            return TextureLookup {
+                status: LookupStatus::Missing,
+                provider: None,
+                candidate: None,
+                scale_denominator: 1,
+                trace,
+                warnings,
+            };
+        }
 
         for provider in &self.providers {
             for base in &info.candidates {
                 let base = strip_at2x(base);
-                let attempts: Vec<(String, u32)> = match self.policy {
-                    ResolutionPolicy::HighResolution => {
-                        vec![(format!("{base}@2x.png"), 2), (format!("{base}.png"), 1)]
-                    }
-                    ResolutionPolicy::LowResolution => vec![(format!("{base}.png"), 1)],
+                let formats: Vec<&str> = if info.formats.is_empty() {
+                    vec!["png"]
+                } else {
+                    info.formats.iter().map(String::as_str).collect()
                 };
+                let mut attempts: Vec<(String, u32)> = Vec::new();
+                let hd_allowed = self.policy == ResolutionPolicy::HighResolution
+                    && provider.allows_high_resolution();
+                for ext in formats {
+                    if hd_allowed {
+                        attempts.push((format!("{base}@2x.{ext}"), 2));
+                    }
+                    attempts.push((format!("{base}.{ext}"), 1));
+                }
                 for (candidate, scale) in &attempts {
                     match provider.get(candidate) {
                         None => trace.push(TraceEntry {
@@ -276,61 +501,53 @@ impl<'a> Resolver<'a> {
                             status: LookupStatus::Missing,
                             reason: "not present in provider".to_string(),
                         }),
-                        Some(bytes) => {
-                            match image::decode_png_bounded(
-                                bytes,
-                                self.max_image_pixels,
-                                self.max_image_bytes,
-                            ) {
-                                Ok(decoded) if decoded.all_alpha_zero => {
-                                    trace.push(TraceEntry {
-                                        provider: provider.name().to_string(),
-                                        candidate: candidate.clone(),
-                                        status: LookupStatus::PresentTransparent,
-                                        reason: "all pixels fully transparent; fallback stopped"
-                                            .to_string(),
-                                    });
-                                    return TextureLookup {
-                                        status: LookupStatus::PresentTransparent,
-                                        provider: Some(provider.name().to_string()),
-                                        candidate: Some(candidate.clone()),
-                                        scale_denominator: *scale,
-                                        trace,
-                                        warnings,
-                                    };
-                                }
-                                Ok(_) => {
-                                    trace.push(TraceEntry {
-                                        provider: provider.name().to_string(),
-                                        candidate: candidate.clone(),
-                                        status: LookupStatus::Found,
-                                        reason: format!("resolved at scale denominator {scale}"),
-                                    });
-                                    return TextureLookup {
-                                        status: LookupStatus::Found,
-                                        provider: Some(provider.name().to_string()),
-                                        candidate: Some(candidate.clone()),
-                                        scale_denominator: *scale,
-                                        trace,
-                                        warnings,
-                                    };
-                                }
-                                Err(reason) => {
-                                    trace.push(TraceEntry {
-                                        provider: provider.name().to_string(),
-                                        candidate: candidate.clone(),
-                                        status: LookupStatus::Invalid,
-                                        reason: reason.clone(),
-                                    });
-                                    warnings.push(format!(
-                                        "{}: invalid image '{candidate}': {reason}",
-                                        provider.name()
-                                    ));
-                                    // Invalid -> warning + treat as
-                                    // missing; the chain continues.
-                                }
+                        Some(bytes) => match self.decode_candidate(*provider, candidate, bytes) {
+                            DecodeOutcome::Ok(decoded) if decoded.all_alpha_zero => {
+                                trace.push(TraceEntry {
+                                    provider: provider.name().to_string(),
+                                    candidate: candidate.clone(),
+                                    status: LookupStatus::PresentTransparent,
+                                    reason: "all pixels fully transparent; fallback stopped"
+                                        .to_string(),
+                                });
+                                return TextureLookup {
+                                    status: LookupStatus::PresentTransparent,
+                                    provider: Some(provider.name().to_string()),
+                                    candidate: Some(candidate.clone()),
+                                    scale_denominator: *scale,
+                                    trace,
+                                    warnings,
+                                };
                             }
-                        }
+                            DecodeOutcome::Ok(_) => {
+                                trace.push(TraceEntry {
+                                    provider: provider.name().to_string(),
+                                    candidate: candidate.clone(),
+                                    status: LookupStatus::Found,
+                                    reason: format!("resolved at scale denominator {scale}"),
+                                });
+                                return TextureLookup {
+                                    status: LookupStatus::Found,
+                                    provider: Some(provider.name().to_string()),
+                                    candidate: Some(candidate.clone()),
+                                    scale_denominator: *scale,
+                                    trace,
+                                    warnings,
+                                };
+                            }
+                            DecodeOutcome::Err(reason) => {
+                                trace.push(TraceEntry {
+                                    provider: provider.name().to_string(),
+                                    candidate: candidate.clone(),
+                                    status: LookupStatus::Invalid,
+                                    reason: reason.clone(),
+                                });
+                                warnings.push(format!(
+                                    "{}: invalid image '{candidate}': {reason}",
+                                    provider.name()
+                                ));
+                            }
+                        },
                     }
                 }
             }
@@ -346,44 +563,149 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Resolves an animation atomically per provider (see the module
-    /// docs). Non-animatable registry elements degenerate to a static
-    /// texture lookup.
+    /// Resolves a texture and returns its decoded RGBA pixels (served from
+    /// the bounded decode cache on warm lookups). Renderers upload the
+    /// pixels into the GPU texture cache keyed by `TextureHandle`.
+    pub fn resolve_texture_pixels(&self, id: &AssetId) -> DecodedTexture {
+        let lookup = self.resolve_texture(id);
+        let image = if matches!(
+            lookup.status,
+            LookupStatus::Found | LookupStatus::PresentTransparent
+        ) {
+            let candidate = lookup.candidate.clone().unwrap_or_default();
+            let provider_name = lookup.provider.clone().unwrap_or_default();
+            let provider = self
+                .providers
+                .iter()
+                .find(|p| p.name() == provider_name)
+                .copied();
+            match provider.and_then(|p| p.get(&candidate).map(|b| (p, b))) {
+                Some((provider, bytes)) => match self.decode_candidate(provider, &candidate, bytes)
+                {
+                    DecodeOutcome::Ok(img) => Some(img),
+                    DecodeOutcome::Err(_) => None,
+                },
+                None => None,
+            }
+        } else {
+            None
+        };
+        DecodedTexture { lookup, image }
+    }
+
+    fn frame_duration_for(&self, info: &AssetInfo, frame_count: usize, is_static: bool) -> u64 {
+        match info.timing {
+            TimingClass::ConfigRate => {
+                if self.animation_framerate > 0 {
+                    1_000_000_000u64 / self.animation_framerate as u64
+                } else if !is_static && frame_count > 0 {
+                    // Wiki/reference non-positive semantics: all frames in
+                    // one second (GAP-P07).
+                    1_000_000_000u64 / frame_count as u64
+                } else {
+                    1_000_000_000u64 / DEFAULT_ANIMATION_FPS as u64
+                }
+            }
+            TimingClass::FixedFps(fps) => 1_000_000_000u64 / u64::from(fps.max(1)),
+            TimingClass::ManiaJudgement => 1_000_000_000u64 / 20,
+            TimingClass::HoldBody30ms => 30_000_000,
+            TimingClass::ColumnLight => 1_000_000_000u64 / u64::from(self.light_fps.max(1) as u32),
+            TimingClass::VelocityScaled => 1_000_000_000u64 / DEFAULT_ANIMATION_FPS as u64,
+            TimingClass::PippidonBpm => 1_000_000_000u64 / DEFAULT_ANIMATION_FPS as u64,
+            TimingClass::Default => {
+                if self.animation_framerate > 0 {
+                    1_000_000_000u64 / self.animation_framerate as u64
+                } else {
+                    1_000_000_000u64 / DEFAULT_ANIMATION_FPS as u64
+                }
+            }
+        }
+    }
+
+    /// Resolves an animation atomically per provider with caching.
     pub fn resolve_animation(&self, id: &AssetId) -> AnimationLookup {
+        let key = self.animation_key(id);
+        if let Some(hit) = self.lock_caches().animation_get(&key) {
+            return hit;
+        }
+        let out = self.resolve_animation_uncached(id);
+        self.lock_caches().animation_insert(key, out.clone());
+        out
+    }
+
+    fn resolve_animation_uncached(&self, id: &AssetId) -> AnimationLookup {
         let info = self.info_for(id);
+        if !self.active_for_version(&info) {
+            return AnimationLookup {
+                status: LookupStatus::Missing,
+                provider: None,
+                frames: Vec::new(),
+                frame_duration_ns: self.frame_duration_for(&info, 0, true),
+                trace: vec![TraceEntry {
+                    provider: "<version-gate>".to_string(),
+                    candidate: id.name.clone(),
+                    status: LookupStatus::Missing,
+                    reason: format!(
+                        "element unavailable for resolved skin version {}",
+                        self.skin_version.as_str()
+                    ),
+                }],
+                warnings: Vec::new(),
+                looped: info.looped,
+                timing_class: info.timing,
+                scale_denominator: 1,
+            };
+        }
         if !info.animatable {
-            let tex = self.resolve_texture(id);
+            let tex = self.resolve_texture_uncached(id);
+            let is_static = tex.status != LookupStatus::Found
+                || tex
+                    .candidate
+                    .as_deref()
+                    .map(|c| !c.contains(&format!("{}0", info.frame_separator)))
+                    .unwrap_or(true);
             return AnimationLookup {
                 status: tex.status,
                 provider: tex.provider,
                 frames: tex.candidate.into_iter().collect(),
-                frame_duration_ns: self.frame_duration_ns(),
+                frame_duration_ns: self.frame_duration_for(&info, 1, is_static),
                 trace: tex.trace,
                 warnings: tex.warnings,
+                looped: info.looped,
+                timing_class: info.timing,
+                scale_denominator: tex.scale_denominator,
             };
         }
 
         let sep = info.frame_separator.as_str();
         let mut trace = Vec::new();
         let mut warnings = Vec::new();
+        let formats: Vec<&str> = if info.formats.is_empty() {
+            vec!["png"]
+        } else {
+            info.formats.iter().map(String::as_str).collect()
+        };
 
         for provider in &self.providers {
             for base in &info.candidates {
                 let base = strip_at2x(base);
-                // Provider selection: first provider whose frame-0 or
-                // static asset resolves. Within a provider, frame 0
-                // takes precedence over the static asset; HD before SD
-                // under the high-resolution policy.
-                let hd_allowed = self.policy == ResolutionPolicy::HighResolution;
+                let hd_allowed = self.policy == ResolutionPolicy::HighResolution
+                    && provider.allows_high_resolution();
                 let mut attempts: Vec<(String, bool, SelectionKind)> = Vec::new();
-                if hd_allowed {
-                    attempts.push((format!("{base}{sep}0@2x.png"), true, SelectionKind::Frames));
+                for ext in &formats {
+                    if hd_allowed {
+                        attempts.push((
+                            format!("{base}{sep}0@2x.{ext}"),
+                            true,
+                            SelectionKind::Frames,
+                        ));
+                    }
+                    attempts.push((format!("{base}{sep}0.{ext}"), false, SelectionKind::Frames));
+                    if hd_allowed {
+                        attempts.push((format!("{base}@2x.{ext}"), true, SelectionKind::Static));
+                    }
+                    attempts.push((format!("{base}.{ext}"), false, SelectionKind::Static));
                 }
-                attempts.push((format!("{base}{sep}0.png"), false, SelectionKind::Frames));
-                if hd_allowed {
-                    attempts.push((format!("{base}@2x.png"), true, SelectionKind::Static));
-                }
-                attempts.push((format!("{base}.png"), false, SelectionKind::Static));
 
                 let mut selected: Option<(String, bool, SelectionKind)> = None;
                 for (candidate, is_hd, kind) in &attempts {
@@ -394,76 +716,77 @@ impl<'a> Resolver<'a> {
                             status: LookupStatus::Missing,
                             reason: "not present in provider".to_string(),
                         }),
-                        Some(bytes) => {
-                            match image::decode_png_bounded(
-                                bytes,
-                                self.max_image_pixels,
-                                self.max_image_bytes,
-                            ) {
-                                Ok(decoded) if decoded.all_alpha_zero => {
-                                    trace.push(TraceEntry {
-                                        provider: provider.name().to_string(),
-                                        candidate: candidate.clone(),
-                                        status: LookupStatus::PresentTransparent,
-                                        reason: "frame-0/static asset fully transparent; fallback stopped"
+                        Some(bytes) => match self.decode_candidate(*provider, candidate, bytes) {
+                            DecodeOutcome::Ok(decoded) if decoded.all_alpha_zero => {
+                                trace.push(TraceEntry {
+                                    provider: provider.name().to_string(),
+                                    candidate: candidate.clone(),
+                                    status: LookupStatus::PresentTransparent,
+                                    reason:
+                                        "frame-0/static asset fully transparent; fallback stopped"
                                             .to_string(),
-                                    });
-                                    return AnimationLookup {
-                                        status: LookupStatus::PresentTransparent,
-                                        provider: Some(provider.name().to_string()),
-                                        frames: Vec::new(),
-                                        frame_duration_ns: self.frame_duration_ns(),
-                                        trace,
-                                        warnings,
-                                    };
-                                }
-                                Ok(_) => {
-                                    trace.push(TraceEntry {
-                                        provider: provider.name().to_string(),
-                                        candidate: candidate.clone(),
-                                        status: LookupStatus::Found,
-                                        reason: "provider selected for animation".to_string(),
-                                    });
-                                    selected = Some((candidate.clone(), *is_hd, *kind));
-                                    break;
-                                }
-                                Err(reason) => {
-                                    trace.push(TraceEntry {
-                                        provider: provider.name().to_string(),
-                                        candidate: candidate.clone(),
-                                        status: LookupStatus::Invalid,
-                                        reason: reason.clone(),
-                                    });
-                                    warnings.push(format!(
-                                        "{}: invalid image '{candidate}': {reason}",
-                                        provider.name()
-                                    ));
-                                }
+                                });
+                                return AnimationLookup {
+                                    status: LookupStatus::PresentTransparent,
+                                    provider: Some(provider.name().to_string()),
+                                    frames: Vec::new(),
+                                    frame_duration_ns: self.frame_duration_for(&info, 0, false),
+                                    trace,
+                                    warnings,
+                                    looped: info.looped,
+                                    timing_class: info.timing,
+                                    scale_denominator: if *is_hd { 2 } else { 1 },
+                                };
                             }
-                        }
+                            DecodeOutcome::Ok(_) => {
+                                trace.push(TraceEntry {
+                                    provider: provider.name().to_string(),
+                                    candidate: candidate.clone(),
+                                    status: LookupStatus::Found,
+                                    reason: "provider selected for animation".to_string(),
+                                });
+                                selected = Some((candidate.clone(), *is_hd, *kind));
+                                break;
+                            }
+                            DecodeOutcome::Err(reason) => {
+                                trace.push(TraceEntry {
+                                    provider: provider.name().to_string(),
+                                    candidate: candidate.clone(),
+                                    status: LookupStatus::Invalid,
+                                    reason: reason.clone(),
+                                });
+                                warnings.push(format!(
+                                    "{}: invalid image '{candidate}': {reason}",
+                                    provider.name()
+                                ));
+                            }
+                        },
                     }
                 }
 
                 let Some((selected_candidate, selected_hd, selection_kind)) = selected else {
                     continue;
                 };
+                let selected_ext = selected_candidate
+                    .rsplit_once('.')
+                    .map(|(_, e)| e)
+                    .unwrap_or("png");
 
                 match selection_kind {
                     SelectionKind::Static => {
-                        // F04d: no frames; static fallback from the
-                        // selected provider.
                         return AnimationLookup {
                             status: LookupStatus::Found,
                             provider: Some(provider.name().to_string()),
                             frames: vec![selected_candidate],
-                            frame_duration_ns: self.frame_duration_ns(),
+                            frame_duration_ns: self.frame_duration_for(&info, 1, true),
                             trace,
                             warnings,
+                            looped: info.looped,
+                            timing_class: info.timing,
+                            scale_denominator: if selected_hd { 2 } else { 1 },
                         };
                     }
                     SelectionKind::Frames => {
-                        // Read consecutive frames from THIS provider
-                        // only, at the scale chosen by frame 0.
                         let hd_marker = if selected_hd { "@2x" } else { "" };
                         let mut frames: Vec<String> = Vec::new();
                         let mut frame_index: u32 = 0;
@@ -475,7 +798,8 @@ impl<'a> Resolver<'a> {
                                 ));
                                 break;
                             }
-                            let candidate = format!("{base}{sep}{frame_index}{hd_marker}.png");
+                            let candidate =
+                                format!("{base}{sep}{frame_index}{hd_marker}.{selected_ext}");
                             match provider.get(&candidate) {
                                 None => {
                                     trace.push(TraceEntry {
@@ -486,11 +810,9 @@ impl<'a> Resolver<'a> {
                                             "first missing frame; sequence stops at {frame_index} frames"
                                         ),
                                     });
-                                    // Gap detection: probe a bounded
-                                    // window past the gap (F04b).
                                     for probe in frame_index + 1..=frame_index + GAP_PROBE_FRAMES {
                                         let probe_cand =
-                                            format!("{base}{sep}{probe}{hd_marker}.png");
+                                            format!("{base}{sep}{probe}{hd_marker}.{selected_ext}");
                                         if provider.get(&probe_cand).is_some() {
                                             warnings.push(format!(
                                                 "{}: animation gap at frame {frame_index}: frame {probe} exists but is unused; sequence stopped at the first missing frame",
@@ -509,12 +831,8 @@ impl<'a> Resolver<'a> {
                                     break;
                                 }
                                 Some(bytes) => {
-                                    match image::decode_png_bounded(
-                                        bytes,
-                                        self.max_image_pixels,
-                                        self.max_image_bytes,
-                                    ) {
-                                        Ok(decoded) if decoded.all_alpha_zero => {
+                                    match self.decode_candidate(*provider, &candidate, bytes) {
+                                        DecodeOutcome::Ok(decoded) if decoded.all_alpha_zero => {
                                             trace.push(TraceEntry {
                                                 provider: provider.name().to_string(),
                                                 candidate: candidate.clone(),
@@ -528,7 +846,7 @@ impl<'a> Resolver<'a> {
                                             ));
                                             break;
                                         }
-                                        Ok(_) => {
+                                        DecodeOutcome::Ok(_) => {
                                             trace.push(TraceEntry {
                                                 provider: provider.name().to_string(),
                                                 candidate: candidate.clone(),
@@ -538,7 +856,7 @@ impl<'a> Resolver<'a> {
                                             frames.push(candidate);
                                             frame_index += 1;
                                         }
-                                        Err(reason) => {
+                                        DecodeOutcome::Err(reason) => {
                                             trace.push(TraceEntry {
                                                 provider: provider.name().to_string(),
                                                 candidate: candidate.clone(),
@@ -558,10 +876,17 @@ impl<'a> Resolver<'a> {
                         return AnimationLookup {
                             status: LookupStatus::Found,
                             provider: Some(provider.name().to_string()),
-                            frames,
-                            frame_duration_ns: self.frame_duration_ns(),
+                            frames: frames.clone(),
+                            frame_duration_ns: self.frame_duration_for(
+                                &info,
+                                frames.len(),
+                                frames.is_empty(),
+                            ),
                             trace,
                             warnings,
+                            looped: info.looped,
+                            timing_class: info.timing,
+                            scale_denominator: if selected_hd { 2 } else { 1 },
                         };
                     }
                 }
@@ -571,21 +896,66 @@ impl<'a> Resolver<'a> {
             status: LookupStatus::Missing,
             provider: None,
             frames: Vec::new(),
-            frame_duration_ns: self.frame_duration_ns(),
+            frame_duration_ns: self.frame_duration_for(&info, 0, true),
             trace,
             warnings,
+            looped: info.looped,
+            timing_class: info.timing,
+            scale_denominator: 1,
         }
     }
 
     /// Resolves a hitsound sample through the chain in candidate order
     /// (bank-qualified then universal, wav/mp3/ogg per name).
     pub fn resolve_sample(&self, req: &SampleRequest) -> SampleLookup {
-        let candidates = registry::sample_candidates(req);
+        self.resolve_sample_with_options(req, SampleLookupOptions::default())
+    }
+
+    /// Resolves a sample with reference-profile taiko/`Gameplay/` options.
+    pub fn resolve_sample_with_options(
+        &self,
+        req: &SampleRequest,
+        options: SampleLookupOptions,
+    ) -> SampleLookup {
+        let mut candidates = registry::sample_candidates_with_options(req, options);
+        // Custom-bank filtering (reference): when a custom bank index is
+        // requested, candidates that do not carry that suffix are excluded.
+        if let Some(n) = req.custom_bank {
+            let suffix = format!("{}{}", req.suffix, n);
+            candidates = registry::filter_custom_bank_candidates(candidates, &suffix);
+        }
+        let looped = req.kind.is_looped();
+        self.resolve_sample_candidates(&format!("kind:{}", req.kind.as_str()), &candidates, looped)
+    }
+
+    /// Resolves a concrete named sound file from the 107-entry catalog
+    /// (`wav → mp3 → ogg`).
+    pub fn resolve_sample_file(&self, logical_name: &str) -> SampleLookup {
+        let candidates = registry::sound_candidates(logical_name);
+        let looped = registry::lookup(
+            nagoya_domain::Ruleset::Osu,
+            registry::Category::Sound,
+            logical_name,
+        )
+        .map(|i| i.looped)
+        .unwrap_or(false);
+        self.resolve_sample_candidates(&format!("file:{logical_name}"), &candidates, looped)
+    }
+
+    fn resolve_sample_candidates(
+        &self,
+        tag: &str,
+        candidates: &[String],
+        looped: bool,
+    ) -> SampleLookup {
+        let key = self.sample_key(tag, candidates, looped);
+        if let Some(hit) = self.lock_caches().sample_get(&key) {
+            return hit;
+        }
         let mut trace = Vec::new();
         let mut warnings = Vec::new();
-
         for provider in &self.providers {
-            for candidate in &candidates {
+            for candidate in candidates {
                 match provider.get(candidate) {
                     None => trace.push(TraceEntry {
                         provider: provider.name().to_string(),
@@ -615,31 +985,54 @@ impl<'a> Resolver<'a> {
                             status: LookupStatus::Found,
                             reason: "sample resolved".to_string(),
                         });
-                        return SampleLookup {
+                        let result = SampleLookup {
                             status: LookupStatus::Found,
                             provider: Some(provider.name().to_string()),
                             candidate: Some(candidate.clone()),
-                            looped: req.kind.is_looped(),
+                            looped,
                             trace,
                             warnings,
                         };
+                        self.lock_caches().sample_insert(key, result.clone());
+                        return result;
                     }
                 }
             }
         }
-
-        SampleLookup {
+        let result = SampleLookup {
             status: LookupStatus::Missing,
             provider: None,
             candidate: None,
-            looped: req.kind.is_looped(),
+            looped,
             trace,
             warnings,
+        };
+        self.lock_caches().sample_insert(key, result.clone());
+        result
+    }
+
+    /// Deterministic spinner style selection across the chain: presence of
+    /// `spinner-background` forces the old family; otherwise
+    /// `spinner-top` selects the new family (catalog §3.5, GAP-R15).
+    pub fn spinner_style(&self) -> SpinnerStyle {
+        let has = |name: &str| -> bool {
+            self.providers.iter().any(|p| {
+                p.get(&format!("{name}.png")).is_some()
+                    || p.get(&format!("{name}@2x.png")).is_some()
+                    || p.get(&format!("{name}.jpg")).is_some()
+                    || p.get(&format!("{name}@2x.jpg")).is_some()
+            })
+        };
+        if has("spinner-background") {
+            SpinnerStyle::Old
+        } else if has("spinner-top") {
+            SpinnerStyle::New
+        } else {
+            SpinnerStyle::Default
         }
     }
 
-    /// Selects the combo color for a 0-based combo index: modulo the
-    /// available color count ([`config::combo_color`]).
+    /// Selects the combo color for a 0-based combo index.
     pub fn combo_color(&self, config: &SkinConfig, index: usize) -> Rgba {
         config::combo_color(config, index)
     }
@@ -881,8 +1274,9 @@ mod tests {
             ]
         );
         assert!(out.warnings.is_empty(), "unexpected: {:?}", out.warnings);
-        // Default 60 FPS frame duration: 1e9/60 ns (integer division).
-        assert_eq!(out.frame_duration_ns, 1_000_000_000 / 60);
+        // Config-rate element with non-positive framerate: all 3 frames
+        // play in one second (GAP-P07).
+        assert_eq!(out.frame_duration_ns, 1_000_000_000 / 3);
     }
 
     #[test]
@@ -945,10 +1339,12 @@ mod tests {
         let out = resolver.resolve_animation(&anim_id());
         assert_eq!(out.frame_duration_ns, 50_000_000);
 
-        // Non-positive rates fall back to the 60 FPS default.
+        // Non-positive rates: config-rate animation plays all frames in
+        // one second (2 frames -> 500 ms/frame, GAP-P07).
         config.general.animation_framerate = -1;
         resolver.apply_config(&config);
-        assert_eq!(resolver.frame_duration_ns(), 1_000_000_000 / 60);
+        let out = resolver.resolve_animation(&anim_id());
+        assert_eq!(out.frame_duration_ns, 500_000_000);
     }
 
     #[test]

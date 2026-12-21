@@ -47,10 +47,32 @@ pub fn extract_osz(
     limits: &ArchiveLimits,
     parse_limits: &ParseLimits,
 ) -> Result<Vec<Beatmap>, BeatmapError> {
+    Ok(extract_osz_bundle(bytes, limits, parse_limits)?.beatmaps)
+}
+
+/// A parsed `.osz` archive retaining its resource entries for
+/// beatmap-local skin interpretation (GAP-R14).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OszBundle {
+    /// Parsed `.osu` beatmaps in archive name order.
+    pub beatmaps: Vec<Beatmap>,
+    /// All archive entries (name, bytes) in deterministic archive order.
+    pub entries: Vec<(String, Vec<u8>)>,
+}
+
+/// Extracts and parses every `.osu` entry of a `.osz` archive while also
+/// returning all bounded archive entries for beatmap-local skins.
+pub fn extract_osz_bundle(
+    bytes: &[u8],
+    limits: &ArchiveLimits,
+    parse_limits: &ParseLimits,
+) -> Result<OszBundle, BeatmapError> {
     let entries = archive::read_zip(bytes, limits)
         .map_err(|e| BeatmapError::Malformed(format!("archive: {e}")))?;
     let mut beatmaps = Vec::new();
-    for entry in &entries {
+    let mut all_entries = Vec::with_capacity(entries.len());
+    for entry in entries {
+        all_entries.push((entry.name.clone(), entry.data.clone()));
         if !is_osu_entry(&entry.name) {
             continue;
         }
@@ -66,7 +88,10 @@ pub fn extract_osz(
         })?;
         beatmaps.push(beatmap);
     }
-    Ok(beatmaps)
+    Ok(OszBundle {
+        beatmaps,
+        entries: all_entries,
+    })
 }
 
 #[cfg(test)]

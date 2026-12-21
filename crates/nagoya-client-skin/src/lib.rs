@@ -62,10 +62,11 @@
 //!   entries are unreachable, but does not itself implement the LRU
 //!   caches in this milestone.
 
+pub mod cache;
 pub mod config;
 pub mod default_skin;
 pub mod fixtures;
-mod image;
+pub mod image;
 pub mod manager;
 pub mod package;
 pub mod registry;

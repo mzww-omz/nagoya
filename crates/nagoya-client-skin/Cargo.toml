@@ -11,3 +11,4 @@ nagoya-client-resources = { path = "../nagoya-client-resources" }
 nagoya-domain = { path = "../nagoya-domain" }
 thiserror.workspace = true
 png = "0.17"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }

@@ -193,6 +193,70 @@ impl Diagnostic {
     }
 }
 
+/// Explicit compatibility profile (ADR-0017 §5; skinning.md §2).
+///
+/// Profiles are selectable by name and never silently blended. `Strict`
+/// preserves nagoya!'s safe/default parsing; `LegacyPublic` follows the
+/// public wiki vocabulary with documented defaults; `LazerReference`
+/// enables reference-profile divergences; `StableCompat` targets the
+/// documented stable-compat defaults (currently the legacy-public parsing
+/// behaviors with stable default combo colours).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CompatibilityProfile {
+    /// Safe strict parsing (0/1 booleans, isolated unknown sections, slot
+    /// combo colours, diagnosed invalid mania arrays).
+    Strict,
+    /// Public wiki vocabulary and defaults (e.g. documented combo colours).
+    LegacyPublic,
+    /// Lazer reference-profile parsing divergences (integer booleans,
+    /// unknown sections become `[General]`, appended combo colours,
+    /// reference decimal version handling, permissive catch colours).
+    LazerReference,
+    /// Stable compatibility profile (documented defaults/aliases).
+    StableCompat,
+}
+
+impl CompatibilityProfile {
+    /// All profiles in canonical order.
+    pub const ALL: [CompatibilityProfile; 4] = [
+        CompatibilityProfile::Strict,
+        CompatibilityProfile::LegacyPublic,
+        CompatibilityProfile::LazerReference,
+        CompatibilityProfile::StableCompat,
+    ];
+
+    /// Profile name used in diagnostics and test reports.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CompatibilityProfile::Strict => "strict",
+            CompatibilityProfile::LegacyPublic => "legacy-public",
+            CompatibilityProfile::LazerReference => "lazer-reference",
+            CompatibilityProfile::StableCompat => "stable-compat",
+        }
+    }
+
+    /// Parses a profile name.
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.as_str() == s)
+    }
+
+    /// Whether this profile follows reference-profile parser divergences.
+    pub fn is_reference(self) -> bool {
+        matches!(self, CompatibilityProfile::LazerReference)
+    }
+
+    /// Whether documented stable combo-colour defaults apply when a skin
+    /// defines no `[Colours] ComboN` keys.
+    pub fn uses_stable_combo_defaults(self) -> bool {
+        matches!(
+            self,
+            CompatibilityProfile::LegacyPublic
+                | CompatibilityProfile::StableCompat
+                | CompatibilityProfile::LazerReference
+        )
+    }
+}
+
 /// Resource limits for the bounded `skin.ini` reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParseLimits {
@@ -230,8 +294,9 @@ pub struct GeneralSettings {
     pub animation_framerate: i32,
     /// `LayeredHitSounds` — default true: the normal layer always plays.
     pub layered_hit_sounds: bool,
-    /// `CustomComboBurstSounds` — default false.
-    pub custom_combo_burst_sounds: bool,
+    /// `CustomComboBurstSounds` — comma-split list of positive integer
+    /// combo milestones (GAP-P08); empty when absent.
+    pub custom_combo_burst_sounds: Vec<u32>,
     /// `CursorCentre` — default true (1 = center, 0 = top-left origin).
     pub cursor_centre: bool,
     /// `CursorExpand` — default true.
@@ -244,6 +309,16 @@ pub struct GeneralSettings {
     pub allow_slider_ball_tint: bool,
     /// `HitCircleOverlayAboveNumber` — default true.
     pub hit_circle_overlay_above_number: bool,
+    /// `ComboBurstRandom` — default false (GAP-P09).
+    pub combo_burst_random: bool,
+    /// `CursorTrailRotate` — default true.
+    pub cursor_trail_rotate: bool,
+    /// `SpinnerFadePlayfield` — default false.
+    pub spinner_fade_playfield: bool,
+    /// `SpinnerFrequencyModulate` — default true.
+    pub spinner_frequency_modulate: bool,
+    /// `SpinnerNoBlink` — default false.
+    pub spinner_no_blink: bool,
 }
 
 impl Default for GeneralSettings {
@@ -253,13 +328,18 @@ impl Default for GeneralSettings {
             author: None,
             animation_framerate: 0,
             layered_hit_sounds: true,
-            custom_combo_burst_sounds: false,
+            custom_combo_burst_sounds: Vec::new(),
             cursor_centre: true,
             cursor_expand: true,
             cursor_rotate: true,
             slider_ball_flip: true,
             allow_slider_ball_tint: false,
             hit_circle_overlay_above_number: true,
+            combo_burst_random: false,
+            cursor_trail_rotate: true,
+            spinner_fade_playfield: false,
+            spinner_frequency_modulate: true,
+            spinner_no_blink: false,
         }
     }
 }
@@ -269,7 +349,8 @@ impl Default for GeneralSettings {
 pub struct FontSettings {
     /// `HitCirclePrefix` — default `default`.
     pub hit_circle_prefix: String,
-    /// `HitCircleOverlap` — signed overlap in pixels; default 0.
+    /// `HitCircleOverlap` — signed overlap in pixels; default -2
+    /// ([DOCUMENTED] wiki + [REFERENCE] GAP-P06).
     pub hit_circle_overlap: i32,
     /// `ScorePrefix` — default `score`.
     pub score_prefix: String,
@@ -285,7 +366,7 @@ impl Default for FontSettings {
     fn default() -> Self {
         Self {
             hit_circle_prefix: "default".to_string(),
-            hit_circle_overlap: 0,
+            hit_circle_overlap: -2,
             score_prefix: "score".to_string(),
             score_overlap: 0,
             combo_prefix: "score".to_string(),
@@ -300,10 +381,13 @@ impl Default for FontSettings {
 pub struct CatchSettings {
     /// `HyperDash` — hyper-dash line color (RGBA allowed).
     pub hyper_dash: Option<Rgba>,
-    /// `HyperDashAfterimage` — afterimage color (RGBA allowed).
+    /// `HyperDashAfterimage`/`HyperDashAfterImage` — afterimage color.
     pub hyper_dash_afterimage: Option<Rgba>,
     /// `HyperDashFruit` — fruit trail color (RGBA allowed).
     pub hyper_dash_fruit: Option<Rgba>,
+    /// Reference-profile unknown `[CatchTheBeat]` keys stored as custom
+    /// colours (GAP-P16); strict profile diagnoses and ignores them.
+    pub custom_colors: Vec<(String, Rgba)>,
 }
 
 /// Maximum supported mania keycount (public keycounts are 1–10, 12, 14,
@@ -325,7 +409,14 @@ const MAX_MANIA_PENDING_LINES: usize = 512;
 /// ([OBSERVED-REF] `LegacyManiaSkinDecoder`; stable result OPEN-08).
 /// Column indices in `NoteImage{N}`/`KeyImage{N}` are 0-based and bounded
 /// by `keys`; out-of-range columns are diagnosed and ignored.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Raw INI values are stored unscaled; coordinate transforms (`× 1.6`,
+/// `HitPosition` clamp/flip) are provided as explicit methods so the single
+/// conversion point is testable (GAP-P11/P12/P19).
+///
+/// Colour indices `Colour#`/`ColourLight#` follow the reference's 1-based
+/// `Colour{N+1}` lookup: key `Colour1` addresses column 0.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ManiaKeyConfig {
     /// The keycount this configuration applies to (1..=18).
     pub keys: u32,
@@ -336,7 +427,194 @@ pub struct ManiaKeyConfig {
     pub note_images: Vec<Option<String>>,
     /// Per-column key image paths (0-based), exactly `keys` entries.
     pub key_images: Vec<Option<String>>,
+    /// Per-column hold-note head images (`NoteImage#H`/`NoteImage#L`/
+    /// `NoteImage#T`).
+    pub note_images_h: Vec<Option<String>>,
+    /// Per-column hold-note body images.
+    pub note_images_l: Vec<Option<String>>,
+    /// Per-column hold-note tail images.
+    pub note_images_t: Vec<Option<String>>,
+    /// Per-column pressed key images (`KeyImage#D`).
+    pub key_images_d: Vec<Option<String>>,
+    /// `ColumnSpacing` raw values per gap (multiplied by 1.6 when applied).
+    pub column_spacing: Vec<f64>,
+    /// `ColumnLineWidth` values (`keys + 1` entries; NOT scaled).
+    pub column_line_width: Vec<f64>,
+    /// `LightingNWidth` raw values per column (×1.6 when applied).
+    pub lighting_n_width: Vec<f64>,
+    /// `LightingLWidth` raw values per column.
+    pub lighting_l_width: Vec<f64>,
+    /// `ColumnStart` raw value.
+    pub column_start: Option<f64>,
+    /// `ColumnRight` raw value.
+    pub column_right: Option<f64>,
+    /// `BarlineHeight` raw value (default 1.2).
+    pub barline_height: f64,
+    /// `WidthForNoteHeightScale` raw value.
+    pub width_for_note_height_scale: Option<f64>,
+    /// `HitPosition` raw value (default 402); see [`Self::hit_position_px`].
+    pub hit_position: i32,
+    /// `LightPosition` raw value (default 413).
+    pub light_position: i32,
+    /// `ScorePosition` raw value, when set.
+    pub score_position: Option<i32>,
+    /// `ComboPosition` raw value, when set.
+    pub combo_position: Option<i32>,
+    /// `JudgementLine` flag.
+    pub judgement_line: bool,
+    /// `LightFramePerSecond` raw value (default 60; <= 0 → 24).
+    pub light_frame_per_second: i32,
+    /// `SpecialStyle` (0 = None, 1 = Left, 2 = Right).
+    pub special_style: u8,
+    /// `ComboBurstStyle` (0 = Left, 1 = Right, 2 = Both/random).
+    pub combo_burst_style: u8,
+    /// `SplitStages` flag.
+    pub split_stages: bool,
+    /// `StageSeparation` raw value (default 40).
+    pub stage_separation: f64,
+    /// `SeparateScore` flag (default true).
+    pub separate_score: bool,
+    /// `KeysUnderNotes` flag.
+    pub keys_under_notes: bool,
+    /// `UpsideDown` flag.
+    pub upside_down: bool,
+    /// `KeyFlipWhenUpsideDown` global flag.
+    pub key_flip_when_upside_down: Option<bool>,
+    /// Per-column `KeyFlipWhenUpsideDown#`.
+    pub key_flip: Vec<Option<bool>>,
+    /// Per-column `KeyFlipWhenUpsideDown#D`.
+    pub key_flip_d: Vec<Option<bool>>,
+    /// `NoteFlipWhenUpsideDown` global flag.
+    pub note_flip_when_upside_down: Option<bool>,
+    /// Per-column `NoteFlipWhenUpsideDown#`.
+    pub note_flip: Vec<Option<bool>>,
+    /// Per-column `NoteFlipWhenUpsideDown#H`.
+    pub note_flip_h: Vec<Option<bool>>,
+    /// Per-column `NoteFlipWhenUpsideDown#L`.
+    pub note_flip_l: Vec<Option<bool>>,
+    /// Per-column `NoteFlipWhenUpsideDown#T`.
+    pub note_flip_t: Vec<Option<bool>>,
+    /// `NoteBodyStyle` global value (0 Stretch, 1/2 documented variants).
+    pub note_body_style: Option<u8>,
+    /// Per-column `NoteBodyStyle#`.
+    pub note_body_style_columns: Vec<Option<u8>>,
+    /// Per-column `Colour#` (1-based key → 0-based column).
+    pub colours: Vec<Option<Rgba>>,
+    /// Per-column `ColourLight#` (1-based key → 0-based column).
+    pub colour_lights: Vec<Option<Rgba>>,
+    /// `ColourColumnLine` (RGBA).
+    pub colour_column_line: Option<Rgba>,
+    /// `ColourBarline` (RGB/RGBA).
+    pub colour_barline: Option<Rgba>,
+    /// `ColourJudgementLine` (RGB).
+    pub colour_judgement_line: Option<Rgba>,
+    /// `ColourKeyWarning` (RGB).
+    pub colour_key_warning: Option<Rgba>,
+    /// `ColourHold` (RGB/RGBA).
+    pub colour_hold: Option<Rgba>,
+    /// `ColourBreak` (RGB).
+    pub colour_break: Option<Rgba>,
+    /// Image path overrides.
+    pub stage_left: Option<String>,
+    /// `StageRight`.
+    pub stage_right: Option<String>,
+    /// `StageBottom`.
+    pub stage_bottom: Option<String>,
+    /// `StageHint`.
+    pub stage_hint: Option<String>,
+    /// `StageLight`.
+    pub stage_light: Option<String>,
+    /// `LightingN`.
+    pub lighting_n: Option<String>,
+    /// `LightingL`.
+    pub lighting_l: Option<String>,
+    /// `WarningArrow`.
+    pub warning_arrow: Option<String>,
+    /// `Hit0`.
+    pub hit_0: Option<String>,
+    /// `Hit50`.
+    pub hit_50: Option<String>,
+    /// `Hit100`.
+    pub hit_100: Option<String>,
+    /// `Hit200`.
+    pub hit_200: Option<String>,
+    /// `Hit300`.
+    pub hit_300: Option<String>,
+    /// `Hit300g`.
+    pub hit_300g: Option<String>,
 }
+
+impl ManiaKeyConfig {
+    /// Column widths after the reference ×1.6 coordinate scale.
+    pub fn scaled_column_widths(&self) -> Vec<f64> {
+        self.column_widths
+            .iter()
+            .map(|w| f64::from(*w) * 1.6)
+            .collect()
+    }
+
+    /// Column gaps after the reference ×1.6 coordinate scale.
+    pub fn scaled_column_spacing(&self) -> Vec<f64> {
+        self.column_spacing.iter().map(|v| v * 1.6).collect()
+    }
+
+    /// `HitPosition`: clamped to [240, 480], flipped `(480 − v) × 1.6`.
+    pub fn hit_position_px(&self) -> f64 {
+        let clamped = self.hit_position.clamp(240, 480);
+        (480 - clamped) as f64 * 1.6
+    }
+
+    /// `LightPosition`: `(480 − v) × 1.6` (no clamping, reference).
+    pub fn light_position_px(&self) -> f64 {
+        (480 - self.light_position) as f64 * 1.6
+    }
+
+    /// `LightFramePerSecond`: <= 0 → 24, otherwise the configured value.
+    pub fn light_fps(&self) -> u32 {
+        if self.light_frame_per_second <= 0 {
+            24
+        } else {
+            self.light_frame_per_second as u32
+        }
+    }
+
+    /// Note body style effective default by version (reference gate):
+    /// Stretch (0) below 2.5, RepeatBottom (2) at 2.5+ (catalog C-20).
+    pub fn effective_note_body_style(&self, version: SkinVersion) -> u8 {
+        self.note_body_style
+            .unwrap_or(if version >= SkinVersion::V2_5 { 3 } else { 0 })
+    }
+}
+
+/// The documented stable default combo colours ([DOCUMENTED]/[REFERENCE]
+/// GAP-R08). Used in legacy-public/stable-compat/reference profiles when a
+/// skin defines no combo colours.
+pub const STABLE_DEFAULT_COMBO_COLORS: [Rgba; 4] = [
+    Rgba {
+        r: 255,
+        g: 192,
+        b: 0,
+        a: 255,
+    },
+    Rgba {
+        r: 0,
+        g: 202,
+        b: 0,
+        a: 255,
+    },
+    Rgba {
+        r: 18,
+        g: 124,
+        b: 255,
+        a: 255,
+    },
+    Rgba {
+        r: 242,
+        g: 24,
+        b: 57,
+        a: 255,
+    },
+];
 
 /// The default combo color list used when a skin configures no combo
 /// colors. Original nagoya! choices ([PROPOSED] — skinning.md §13.1
@@ -378,7 +656,7 @@ pub const DEFAULT_COMBO_COLORS: [Rgba; 4] = [
 ///   ignored (alpha forced to 255) with an `Info` diagnostic
 ///   (fixture F06a).
 /// - `[CatchTheBeat]` hyper-dash colors: **RGBA** — alpha honored.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SkinConfig {
     /// The version declaration as found in the package.
     pub declared_version: DeclaredVersion,
@@ -403,6 +681,23 @@ pub struct SkinConfig {
     pub catch: CatchSettings,
     /// `[Mania]` keycount configurations in declaration order.
     pub mania: Vec<ManiaKeyConfig>,
+    /// Explicit compatibility profile selected at import/parse time.
+    pub profile: CompatibilityProfile,
+    /// Additional `[Colours]` keys with documented defaults.
+    pub input_overlay_text: Rgba,
+    /// `MenuGlow` default (0, 78, 155).
+    pub menu_glow: Rgba,
+    /// `SongSelectActiveText` default (0, 0, 0).
+    pub song_select_active_text: Rgba,
+    /// `SongSelectInactiveText` default (255, 255, 255).
+    pub song_select_inactive_text: Rgba,
+    /// `SpinnerBackground` default (100, 100, 100).
+    pub spinner_background: Rgba,
+    /// `StarBreakAdditive` default (255, 182, 193).
+    pub star_break_additive: Rgba,
+    /// Ordered combo-colour append list (reference profile duplicates
+    /// accumulate in file order; GAP-P04).
+    pub appended_combo_colors: Vec<Rgba>,
 }
 
 impl Default for SkinConfig {
@@ -421,6 +716,44 @@ impl Default for SkinConfig {
             fonts: FontSettings::default(),
             catch: CatchSettings::default(),
             mania: Vec::new(),
+            profile: CompatibilityProfile::Strict,
+            input_overlay_text: Rgba {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 255,
+            },
+            menu_glow: Rgba {
+                r: 0,
+                g: 78,
+                b: 155,
+                a: 255,
+            },
+            song_select_active_text: Rgba {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 255,
+            },
+            song_select_inactive_text: Rgba {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 255,
+            },
+            spinner_background: Rgba {
+                r: 100,
+                g: 100,
+                b: 100,
+                a: 255,
+            },
+            star_break_additive: Rgba {
+                r: 255,
+                g: 182,
+                b: 193,
+                a: 255,
+            },
+            appended_combo_colors: Vec::new(),
         }
     }
 }
@@ -455,8 +788,11 @@ impl SkinConfig {
 
     /// Deterministic canonical encoding of the whole configuration into
     /// a hash encoder (used for the package content hash). Integer-only,
-    /// little-endian via [`HashEncoder`]; no float formatting.
+    /// little-endian via [`HashEncoder`]; floats are encoded by bit pattern
+    /// (never locale-formatted).
     pub fn encode(&self, enc: &mut HashEncoder) {
+        // Profile.
+        enc.write_str(self.profile.as_str());
         // Declared version.
         match &self.declared_version {
             DeclaredVersion::AbsentIni => enc.write_u8(0),
@@ -490,20 +826,38 @@ impl SkinConfig {
         }
         enc.write_i32(self.general.animation_framerate);
         enc.write_bool(self.general.layered_hit_sounds);
-        enc.write_bool(self.general.custom_combo_burst_sounds);
+        enc.write_u32(self.general.custom_combo_burst_sounds.len() as u32);
+        for v in &self.general.custom_combo_burst_sounds {
+            enc.write_u32(*v);
+        }
         enc.write_bool(self.general.cursor_centre);
         enc.write_bool(self.general.cursor_expand);
         enc.write_bool(self.general.cursor_rotate);
         enc.write_bool(self.general.slider_ball_flip);
         enc.write_bool(self.general.allow_slider_ball_tint);
         enc.write_bool(self.general.hit_circle_overlay_above_number);
+        enc.write_bool(self.general.combo_burst_random);
+        enc.write_bool(self.general.cursor_trail_rotate);
+        enc.write_bool(self.general.spinner_fade_playfield);
+        enc.write_bool(self.general.spinner_frequency_modulate);
+        enc.write_bool(self.general.spinner_no_blink);
         // Colours.
         for c in &self.combo_colors {
             encode_opt_rgba(enc, *c);
         }
+        enc.write_u32(self.appended_combo_colors.len() as u32);
+        for c in &self.appended_combo_colors {
+            encode_opt_rgba(enc, Some(*c));
+        }
         encode_opt_rgba(enc, self.slider_border);
         encode_opt_rgba(enc, self.slider_track_override);
         encode_opt_rgba(enc, self.slider_ball);
+        encode_opt_rgba(enc, Some(self.input_overlay_text));
+        encode_opt_rgba(enc, Some(self.menu_glow));
+        encode_opt_rgba(enc, Some(self.song_select_active_text));
+        encode_opt_rgba(enc, Some(self.song_select_inactive_text));
+        encode_opt_rgba(enc, Some(self.spinner_background));
+        encode_opt_rgba(enc, Some(self.star_break_additive));
         // Fonts.
         enc.write_str(&self.fonts.hit_circle_prefix);
         enc.write_i32(self.fonts.hit_circle_overlap);
@@ -515,6 +869,11 @@ impl SkinConfig {
         encode_opt_rgba(enc, self.catch.hyper_dash);
         encode_opt_rgba(enc, self.catch.hyper_dash_afterimage);
         encode_opt_rgba(enc, self.catch.hyper_dash_fruit);
+        enc.write_u32(self.catch.custom_colors.len() as u32);
+        for (k, c) in &self.catch.custom_colors {
+            enc.write_str(k);
+            encode_opt_rgba(enc, Some(*c));
+        }
         // Mania.
         enc.write_u32(self.mania.len() as u32);
         for m in &self.mania {
@@ -523,16 +882,152 @@ impl SkinConfig {
             for w in &m.column_widths {
                 enc.write_i32(*w);
             }
-            for img in m.note_images.iter().chain(m.key_images.iter()) {
-                match img {
-                    Some(s) => {
+            let image_lists = [
+                &m.note_images,
+                &m.key_images,
+                &m.note_images_h,
+                &m.note_images_l,
+                &m.note_images_t,
+                &m.key_images_d,
+            ];
+            for list in image_lists {
+                for img in list {
+                    encode_opt_str(enc, img.as_deref());
+                }
+            }
+            for v in [
+                m.stage_left.as_deref(),
+                m.stage_right.as_deref(),
+                m.stage_bottom.as_deref(),
+                m.stage_hint.as_deref(),
+                m.stage_light.as_deref(),
+                m.lighting_n.as_deref(),
+                m.lighting_l.as_deref(),
+                m.warning_arrow.as_deref(),
+                m.hit_0.as_deref(),
+                m.hit_50.as_deref(),
+                m.hit_100.as_deref(),
+                m.hit_200.as_deref(),
+                m.hit_300.as_deref(),
+                m.hit_300g.as_deref(),
+            ] {
+                encode_opt_str(enc, v);
+            }
+            for list in [
+                &m.column_spacing,
+                &m.column_line_width,
+                &m.lighting_n_width,
+                &m.lighting_l_width,
+            ] {
+                enc.write_u32(list.len() as u32);
+                for v in list {
+                    enc.write_u64(v.to_bits());
+                }
+            }
+            for v in [
+                m.column_start,
+                m.column_right,
+                m.width_for_note_height_scale,
+            ] {
+                match v {
+                    Some(v) => {
                         enc.write_bool(true);
-                        enc.write_str(s);
+                        enc.write_u64(v.to_bits());
                     }
                     None => enc.write_bool(false),
                 }
             }
+            enc.write_u64(m.barline_height.to_bits());
+            enc.write_i32(m.hit_position);
+            enc.write_i32(m.light_position);
+            encode_opt_i32(enc, m.score_position);
+            encode_opt_i32(enc, m.combo_position);
+            enc.write_bool(m.judgement_line);
+            enc.write_i32(m.light_frame_per_second);
+            enc.write_u8(m.special_style);
+            enc.write_u8(m.combo_burst_style);
+            enc.write_bool(m.split_stages);
+            enc.write_u64(m.stage_separation.to_bits());
+            enc.write_bool(m.separate_score);
+            enc.write_bool(m.keys_under_notes);
+            enc.write_bool(m.upside_down);
+            for b in [m.key_flip_when_upside_down, m.note_flip_when_upside_down] {
+                encode_opt_bool(enc, b);
+            }
+            for list in [
+                &m.key_flip,
+                &m.key_flip_d,
+                &m.note_flip,
+                &m.note_flip_h,
+                &m.note_flip_l,
+                &m.note_flip_t,
+            ] {
+                for v in list {
+                    encode_opt_bool(enc, *v);
+                }
+            }
+            match m.note_body_style {
+                Some(v) => {
+                    enc.write_bool(true);
+                    enc.write_u8(v);
+                }
+                None => enc.write_bool(false),
+            }
+            for v in &m.note_body_style_columns {
+                match v {
+                    Some(v) => {
+                        enc.write_bool(true);
+                        enc.write_u8(*v);
+                    }
+                    None => enc.write_bool(false),
+                }
+            }
+            for list in [&m.colours, &m.colour_lights] {
+                for c in list {
+                    encode_opt_rgba(enc, *c);
+                }
+            }
+            for c in [
+                m.colour_column_line,
+                m.colour_barline,
+                m.colour_judgement_line,
+                m.colour_key_warning,
+                m.colour_hold,
+                m.colour_break,
+            ] {
+                encode_opt_rgba(enc, c);
+            }
         }
+    }
+}
+
+fn encode_opt_bool(enc: &mut HashEncoder, v: Option<bool>) {
+    match v {
+        Some(v) => {
+            enc.write_bool(true);
+            enc.write_bool(v);
+        }
+        None => enc.write_bool(false),
+    }
+}
+
+fn encode_opt_i32(enc: &mut HashEncoder, v: Option<i32>) {
+    match v {
+        Some(v) => {
+            enc.write_bool(true);
+            enc.write_i32(v);
+        }
+        None => enc.write_bool(false),
+    }
+}
+
+fn encode_opt_str(enc: &mut HashEncoder, v: Option<&str>) {
+    match v {
+        Some(s) => {
+            enc.write_bool(true);
+            enc.write_str(s);
+        }
+        None => enc.write_bool(false),
     }
 }
 
@@ -552,16 +1047,29 @@ fn encode_opt_rgba(enc: &mut HashEncoder, c: Option<Rgba>) {
 /// Selects the combo color for a 0-based combo index.
 ///
 /// [OBSERVED-REF] ppy/osu `LegacySkin.GetComboColour`: index modulo the
-/// number of *available* colors. When the skin configures no combo
-/// colors, the original nagoya! default list [`DEFAULT_COMBO_COLORS`]
-/// is used ([PROPOSED]).
+/// number of *available* colors. Under the reference profile, duplicate
+/// `ComboN` keys accumulate in file order ([`SkinConfig::appended_combo_colors`]);
+/// under strict/legacy profiles fixed slots are used. When the skin
+/// configures no combo colors:
+/// - strict: original nagoya! default list [`DEFAULT_COMBO_COLORS`];
+/// - legacy-public / stable-compat / lazer-reference: documented stable
+///   defaults [`STABLE_DEFAULT_COMBO_COLORS`] (GAP-R08).
 pub fn combo_color(config: &SkinConfig, index: usize) -> Rgba {
-    let configured: Vec<Rgba> = config.combo_colors.iter().flatten().copied().collect();
-    let list: &[Rgba] = if configured.is_empty() {
-        &DEFAULT_COMBO_COLORS
-    } else {
-        &configured
-    };
+    let list: Vec<Rgba> =
+        if config.profile.is_reference() && !config.appended_combo_colors.is_empty() {
+            config.appended_combo_colors.clone()
+        } else {
+            let configured: Vec<Rgba> = config.combo_colors.iter().flatten().copied().collect();
+            if configured.is_empty() {
+                if config.profile.uses_stable_combo_defaults() {
+                    STABLE_DEFAULT_COMBO_COLORS.to_vec()
+                } else {
+                    DEFAULT_COMBO_COLORS.to_vec()
+                }
+            } else {
+                configured
+            }
+        };
     list[index % list.len()]
 }
 
@@ -576,8 +1084,8 @@ enum Section {
     Unknown,
 }
 
-/// Parses `skin.ini` text within `limits`, returning the typed
-/// configuration and all diagnostics.
+/// Parses `skin.ini` text within `limits` using the strict profile,
+/// returning the typed configuration and all diagnostics.
 ///
 /// The parser never panics and never aborts the stream on a bad line:
 /// every recoverable problem becomes a diagnostic and independent lines
@@ -588,7 +1096,19 @@ enum Section {
 /// [`crate::package`] substitutes deterministically and records a
 /// warning; see OPEN-02.)
 pub fn parse_skin_ini(text: &str, limits: &ParseLimits) -> (SkinConfig, Vec<Diagnostic>) {
+    parse_skin_ini_with_profile(text, limits, CompatibilityProfile::Strict)
+}
+
+/// Parses `skin.ini` under an explicit [`CompatibilityProfile`]. A profile
+/// difference is a named, fixture-tested divergence, never hidden blending
+/// (ADR-0017 §5).
+pub fn parse_skin_ini_with_profile(
+    text: &str,
+    limits: &ParseLimits,
+    profile: CompatibilityProfile,
+) -> (SkinConfig, Vec<Diagnostic>) {
     let mut config = SkinConfig::default();
+    config.profile = profile;
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
 
     if text.len() > limits.max_ini_bytes {
@@ -635,9 +1155,18 @@ pub fn parse_skin_ini(text: &str, limits: &ParseLimits) -> (SkinConfig, Vec<Diag
             ));
             continue;
         }
-        let line = raw_line.trim();
+        let mut line = raw_line.trim();
         if line.is_empty() || line.starts_with("//") {
             continue;
+        }
+        if profile.is_reference() {
+            // Reference profile strips inline `//` comments (GAP-P01).
+            if let Some(pos) = line.find("//") {
+                line = line[..pos].trim_end();
+                if line.is_empty() {
+                    continue;
+                }
+            }
         }
 
         if line.starts_with('[') {
@@ -652,13 +1181,25 @@ pub fn parse_skin_ini(text: &str, limits: &ParseLimits) -> (SkinConfig, Vec<Diag
                     "CatchTheBeat" => Section::CatchTheBeat,
                     "Mania" => Section::Mania,
                     other => {
-                        diagnostics.push(Diagnostic::new(
-                            Severity::Warning,
-                            Some(line_no),
-                            None,
-                            format!("unknown section [{other}]; its keys are isolated"),
-                        ));
-                        Section::Unknown
+                        if profile.is_reference() {
+                            diagnostics.push(Diagnostic::new(
+                                Severity::Warning,
+                                Some(line_no),
+                                None,
+                                format!(
+                                    "unknown section [{other}]; reference profile continues as [General]"
+                                ),
+                            ));
+                            Section::General
+                        } else {
+                            diagnostics.push(Diagnostic::new(
+                                Severity::Warning,
+                                Some(line_no),
+                                None,
+                                format!("unknown section [{other}]; its keys are isolated"),
+                            ));
+                            Section::Unknown
+                        }
                     }
                 };
             } else {
@@ -726,6 +1267,7 @@ pub fn parse_skin_ini(text: &str, limits: &ParseLimits) -> (SkinConfig, Vec<Diag
 /// configuration for a keycount wins; duplicates are diagnosed
 /// (OPEN-08). Sections without a `Keys:` line are discarded with a
 /// warning.
+#[allow(clippy::too_many_lines)]
 fn flush_mania_section(
     config: &mut SkinConfig,
     pending: &mut Vec<(String, String, usize)>,
@@ -775,56 +1317,599 @@ fn flush_mania_section(
         return;
     }
 
-    let mut column_widths = vec![DEFAULT_MANIA_COLUMN_WIDTH; keys as usize];
-    let mut note_images: Vec<Option<String>> = vec![None; keys as usize];
-    let mut key_images: Vec<Option<String>> = vec![None; keys as usize];
+    let n = keys as usize;
+    let profile = config.profile;
+    let mut m = ManiaKeyConfig {
+        keys,
+        column_widths: vec![DEFAULT_MANIA_COLUMN_WIDTH; n],
+        note_images: vec![None; n],
+        key_images: vec![None; n],
+        note_images_h: vec![None; n],
+        note_images_l: vec![None; n],
+        note_images_t: vec![None; n],
+        key_images_d: vec![None; n],
+        column_spacing: vec![0.0; n.saturating_sub(1)],
+        column_line_width: vec![2.0; n + 1],
+        lighting_n_width: vec![0.0; n],
+        lighting_l_width: vec![0.0; n],
+        column_start: None,
+        column_right: None,
+        barline_height: 1.2,
+        width_for_note_height_scale: None,
+        hit_position: 402,
+        light_position: 413,
+        score_position: None,
+        combo_position: None,
+        judgement_line: true,
+        light_frame_per_second: 60,
+        special_style: 0,
+        combo_burst_style: 1,
+        split_stages: false,
+        stage_separation: 40.0,
+        separate_score: true,
+        keys_under_notes: false,
+        upside_down: false,
+        key_flip_when_upside_down: None,
+        key_flip: vec![None; n],
+        key_flip_d: vec![None; n],
+        note_flip_when_upside_down: None,
+        note_flip: vec![None; n],
+        note_flip_h: vec![None; n],
+        note_flip_l: vec![None; n],
+        note_flip_t: vec![None; n],
+        note_body_style: None,
+        note_body_style_columns: vec![None; n],
+        colours: vec![None; n],
+        colour_lights: vec![None; n],
+        colour_column_line: None,
+        colour_barline: None,
+        colour_judgement_line: None,
+        colour_key_warning: None,
+        colour_hold: None,
+        colour_break: None,
+        stage_left: None,
+        stage_right: None,
+        stage_bottom: None,
+        stage_hint: None,
+        stage_light: None,
+        lighting_n: None,
+        lighting_l: None,
+        warning_arrow: None,
+        hit_0: None,
+        hit_50: None,
+        hit_100: None,
+        hit_200: None,
+        hit_300: None,
+        hit_300g: None,
+    };
 
     for (idx, (k, v, l)) in pending.iter().enumerate() {
+        let line = *l;
         if k == "Keys" {
             if idx != keys_pos {
                 diagnostics.push(Diagnostic::new(
                     Severity::Warning,
-                    Some(*l),
+                    Some(line),
                     Some("Keys"),
                     "multiple 'Keys:' lines in one [Mania] section; the first wins".to_string(),
                 ));
             }
             continue;
         }
-        if k == "ColumnWidth" {
-            parse_mania_width_array(v, keys, *l, &mut column_widths, diagnostics);
-        } else if let Some(col) = k.strip_prefix("NoteImage") {
-            match parse_mania_column(col, keys) {
-                Ok(idx) => note_images[idx] = Some(v.clone()),
+        // Image path families with optional H/L/T/D suffix.
+        if let Some(suffix) = k.strip_prefix("NoteImage") {
+            match parse_mania_indexed(suffix, keys) {
+                Ok((col, part)) => match clean_config_path(v) {
+                    Ok(path) => match part {
+                        None => m.note_images[col] = Some(path),
+                        Some('H') => m.note_images_h[col] = Some(path),
+                        Some('L') => m.note_images_l[col] = Some(path),
+                        Some('T') => m.note_images_t[col] = Some(path),
+                        Some(_) => diagnostics.push(Diagnostic::new(
+                            Severity::Warning,
+                            Some(line),
+                            Some(k.as_str()),
+                            format!("unsupported NoteImage part suffix in '{k}'; ignored"),
+                        )),
+                    },
+                    Err(reason) => diagnostics.push(Diagnostic::new(
+                        Severity::Warning,
+                        Some(line),
+                        Some(k.as_str()),
+                        reason,
+                    )),
+                },
                 Err(reason) => diagnostics.push(Diagnostic::new(
                     Severity::Warning,
-                    Some(*l),
+                    Some(line),
                     Some(k.as_str()),
                     reason,
                 )),
             }
-        } else if let Some(col) = k.strip_prefix("KeyImage") {
-            match parse_mania_column(col, keys) {
-                Ok(idx) => key_images[idx] = Some(v.clone()),
+            continue;
+        }
+        if let Some(suffix) = k.strip_prefix("KeyImage") {
+            match parse_mania_indexed(suffix, keys) {
+                Ok((col, part)) => match clean_config_path(v) {
+                    Ok(path) => match part {
+                        None => m.key_images[col] = Some(path),
+                        Some('D') => m.key_images_d[col] = Some(path),
+                        Some(_) => diagnostics.push(Diagnostic::new(
+                            Severity::Warning,
+                            Some(line),
+                            Some(k.as_str()),
+                            format!("unsupported KeyImage part suffix in '{k}'; ignored"),
+                        )),
+                    },
+                    Err(reason) => diagnostics.push(Diagnostic::new(
+                        Severity::Warning,
+                        Some(line),
+                        Some(k.as_str()),
+                        reason,
+                    )),
+                },
                 Err(reason) => diagnostics.push(Diagnostic::new(
                     Severity::Warning,
-                    Some(*l),
+                    Some(line),
                     Some(k.as_str()),
                     reason,
                 )),
             }
-        } else {
-            unknown_key(diagnostics, *l, "Mania", k);
+            continue;
+        }
+        // Image path overrides.
+        let image_slot = match k.as_str() {
+            "StageLeft" => Some(&mut m.stage_left),
+            "StageRight" => Some(&mut m.stage_right),
+            "StageBottom" => Some(&mut m.stage_bottom),
+            "StageHint" => Some(&mut m.stage_hint),
+            "StageLight" => Some(&mut m.stage_light),
+            "LightingN" => Some(&mut m.lighting_n),
+            "LightingL" => Some(&mut m.lighting_l),
+            "WarningArrow" => Some(&mut m.warning_arrow),
+            "Hit0" => Some(&mut m.hit_0),
+            "Hit50" => Some(&mut m.hit_50),
+            "Hit100" => Some(&mut m.hit_100),
+            "Hit200" => Some(&mut m.hit_200),
+            "Hit300" => Some(&mut m.hit_300),
+            "Hit300g" => Some(&mut m.hit_300g),
+            _ => None,
+        };
+        if let Some(slot) = image_slot {
+            match clean_config_path(v) {
+                Ok(path) => *slot = Some(path),
+                Err(reason) => diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    Some(line),
+                    Some(k.as_str()),
+                    reason,
+                )),
+            }
+            continue;
+        }
+        // Colour keys.
+        if let Some(suffix) = k.strip_prefix("ColourLight") {
+            match parse_mania_colour_index(suffix, keys) {
+                Ok(col) => {
+                    if let Some(c) = parse_color(v, true, k, line, diagnostics) {
+                        m.colour_lights[col] = Some(c);
+                    }
+                }
+                Err(reason) => diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    Some(line),
+                    Some(k.as_str()),
+                    reason,
+                )),
+            }
+            continue;
+        }
+        if let Some(suffix) = k.strip_prefix("Colour") {
+            if !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()) {
+                match parse_mania_colour_index(suffix, keys) {
+                    Ok(col) => {
+                        if let Some(c) = parse_color(v, true, k, line, diagnostics) {
+                            m.colours[col] = Some(c);
+                        }
+                    }
+                    Err(reason) => diagnostics.push(Diagnostic::new(
+                        Severity::Warning,
+                        Some(line),
+                        Some(k.as_str()),
+                        reason,
+                    )),
+                }
+                continue;
+            }
+        }
+        // Per-column flip / style families.
+        if let Some(suffix) = k.strip_prefix("NoteFlipWhenUpsideDown") {
+            if suffix.is_empty() {
+                m.note_flip_when_upside_down = parse_bool_profile(profile, v);
+                if m.note_flip_when_upside_down.is_none() {
+                    invalid_value(diagnostics, line, k, "boolean (0/1)", v);
+                }
+            } else {
+                match parse_mania_indexed(suffix, keys) {
+                    Ok((col, part)) => {
+                        let b = parse_bool_profile(profile, v);
+                        match (part, b) {
+                            (None, Some(b)) => m.note_flip[col] = Some(b),
+                            (Some('H'), Some(b)) => m.note_flip_h[col] = Some(b),
+                            (Some('L'), Some(b)) => m.note_flip_l[col] = Some(b),
+                            (Some('T'), Some(b)) => m.note_flip_t[col] = Some(b),
+                            (_, Some(_)) => {}
+                            (_, None) => invalid_value(diagnostics, line, k, "boolean (0/1)", v),
+                        }
+                    }
+                    Err(reason) => diagnostics.push(Diagnostic::new(
+                        Severity::Warning,
+                        Some(line),
+                        Some(k.as_str()),
+                        reason,
+                    )),
+                }
+            }
+            continue;
+        }
+        if let Some(suffix) = k.strip_prefix("KeyFlipWhenUpsideDown") {
+            if suffix.is_empty() {
+                m.key_flip_when_upside_down = parse_bool_profile(profile, v);
+                if m.key_flip_when_upside_down.is_none() {
+                    invalid_value(diagnostics, line, k, "boolean (0/1)", v);
+                }
+            } else {
+                match parse_mania_indexed(suffix, keys) {
+                    Ok((col, part)) => {
+                        let b = parse_bool_profile(profile, v);
+                        match (part, b) {
+                            (None, Some(b)) => m.key_flip[col] = Some(b),
+                            (Some('D'), Some(b)) => m.key_flip_d[col] = Some(b),
+                            (_, Some(_)) => {}
+                            (_, None) => invalid_value(diagnostics, line, k, "boolean (0/1)", v),
+                        }
+                    }
+                    Err(reason) => diagnostics.push(Diagnostic::new(
+                        Severity::Warning,
+                        Some(line),
+                        Some(k.as_str()),
+                        reason,
+                    )),
+                }
+            }
+            continue;
+        }
+        if let Some(suffix) = k.strip_prefix("NoteBodyStyle") {
+            if suffix.is_empty() {
+                match parse_style_value(v) {
+                    Some(style) => m.note_body_style = Some(style),
+                    None => invalid_value(diagnostics, line, k, "style (0-2)", v),
+                }
+            } else {
+                match parse_mania_column(suffix, keys) {
+                    Ok(col) => match parse_style_value(v) {
+                        Some(style) => m.note_body_style_columns[col] = Some(style),
+                        None => invalid_value(diagnostics, line, k, "style (0-2)", v),
+                    },
+                    Err(reason) => diagnostics.push(Diagnostic::new(
+                        Severity::Warning,
+                        Some(line),
+                        Some(k.as_str()),
+                        reason,
+                    )),
+                }
+            }
+            continue;
+        }
+
+        // Ordinary scalar / array keys.
+        let handled = match k.as_str() {
+            "ColumnWidth" => {
+                parse_mania_int_array(
+                    v,
+                    n,
+                    line,
+                    "ColumnWidth",
+                    profile,
+                    &mut m.column_widths,
+                    diagnostics,
+                );
+                true
+            }
+            "ColumnSpacing" => {
+                parse_mania_float_array(
+                    v,
+                    n.saturating_sub(1),
+                    line,
+                    "ColumnSpacing",
+                    profile,
+                    &mut m.column_spacing,
+                    diagnostics,
+                );
+                true
+            }
+            "ColumnLineWidth" => {
+                parse_mania_float_array(
+                    v,
+                    n + 1,
+                    line,
+                    "ColumnLineWidth",
+                    profile,
+                    &mut m.column_line_width,
+                    diagnostics,
+                );
+                true
+            }
+            "LightingNWidth" => {
+                parse_mania_float_array(
+                    v,
+                    n,
+                    line,
+                    "LightingNWidth",
+                    profile,
+                    &mut m.lighting_n_width,
+                    diagnostics,
+                );
+                true
+            }
+            "LightingLWidth" => {
+                parse_mania_float_array(
+                    v,
+                    n,
+                    line,
+                    "LightingLWidth",
+                    profile,
+                    &mut m.lighting_l_width,
+                    diagnostics,
+                );
+                true
+            }
+            "ColumnStart" => {
+                set_opt_f64(&mut m.column_start, v, line, k, diagnostics);
+                true
+            }
+            "ColumnRight" => {
+                set_opt_f64(&mut m.column_right, v, line, k, diagnostics);
+                true
+            }
+            "BarlineHeight" => {
+                set_f64(&mut m.barline_height, v, line, k, diagnostics);
+                true
+            }
+            "WidthForNoteHeightScale" => {
+                set_opt_f64(&mut m.width_for_note_height_scale, v, line, k, diagnostics);
+                true
+            }
+            "HitPosition" => {
+                set_i32(&mut m.hit_position, v, line, k, diagnostics);
+                true
+            }
+            "LightPosition" => {
+                set_i32(&mut m.light_position, v, line, k, diagnostics);
+                true
+            }
+            "ScorePosition" => {
+                m.score_position = parse_opt_i32(v, line, k, diagnostics);
+                true
+            }
+            "ComboPosition" => {
+                m.combo_position = parse_opt_i32(v, line, k, diagnostics);
+                true
+            }
+            "JudgementLine" => {
+                match parse_bool_profile(profile, v) {
+                    Some(b) => m.judgement_line = b,
+                    None => invalid_value(diagnostics, line, k, "boolean (0/1)", v),
+                }
+                true
+            }
+            "LightFramePerSecond" => {
+                set_i32(&mut m.light_frame_per_second, v, line, k, diagnostics);
+                true
+            }
+            "SpecialStyle" => {
+                match parse_special_style(v) {
+                    Some(s) => m.special_style = s,
+                    None => invalid_value(diagnostics, line, k, "SpecialStyle (0-2)", v),
+                }
+                true
+            }
+            "ComboBurstStyle" => {
+                match parse_combo_burst_style(v) {
+                    Some(s) => m.combo_burst_style = s,
+                    None => invalid_value(diagnostics, line, k, "style (0-2)", v),
+                }
+                true
+            }
+            "SplitStages" => {
+                match parse_bool_profile(profile, v) {
+                    Some(b) => m.split_stages = b,
+                    None => invalid_value(diagnostics, line, k, "boolean (0/1)", v),
+                }
+                true
+            }
+            "StageSeparation" => {
+                set_f64(&mut m.stage_separation, v, line, k, diagnostics);
+                true
+            }
+            "SeparateScore" => {
+                match parse_bool_profile(profile, v) {
+                    Some(b) => m.separate_score = b,
+                    None => invalid_value(diagnostics, line, k, "boolean (0/1)", v),
+                }
+                true
+            }
+            "KeysUnderNotes" => {
+                match parse_bool_profile(profile, v) {
+                    Some(b) => m.keys_under_notes = b,
+                    None => invalid_value(diagnostics, line, k, "boolean (0/1)", v),
+                }
+                true
+            }
+            "UpsideDown" => {
+                match parse_bool_profile(profile, v) {
+                    Some(b) => m.upside_down = b,
+                    None => invalid_value(diagnostics, line, k, "boolean (0/1)", v),
+                }
+                true
+            }
+            "ColourColumnLine" => {
+                m.colour_column_line = parse_color(v, true, k, line, diagnostics);
+                true
+            }
+            "ColourBarline" => {
+                m.colour_barline = parse_color(v, true, k, line, diagnostics);
+                true
+            }
+            "ColourJudgementLine" => {
+                m.colour_judgement_line = parse_color(v, true, k, line, diagnostics);
+                true
+            }
+            "ColourKeyWarning" => {
+                m.colour_key_warning = parse_color(v, true, k, line, diagnostics);
+                true
+            }
+            "ColourHold" => {
+                m.colour_hold = parse_color(v, true, k, line, diagnostics);
+                true
+            }
+            "ColourBreak" => {
+                m.colour_break = parse_color(v, true, k, line, diagnostics);
+                true
+            }
+            _ => false,
+        };
+        if !handled {
+            if k.contains("Colour")
+                || k.starts_with("Hit")
+                || k.starts_with("Stage")
+                || k.starts_with("Key")
+                || k.starts_with("Note")
+            {
+                // Possible optional/unknown map key: keep actionable diagnostic.
+                diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    Some(line),
+                    Some(k.as_str()),
+                    format!("unknown or unsupported mania key '{k}'; ignored"),
+                ));
+            } else {
+                unknown_key(diagnostics, line, "Mania", k);
+            }
         }
     }
 
-    config.mania.push(ManiaKeyConfig {
-        keys,
-        column_widths,
-        note_images,
-        key_images,
-    });
+    config.mania.push(m);
     pending.clear();
+}
+
+// Small parse helpers returning Option are replaced inline via these wrappers.
+// (Rust does not allow `?` in the void helper above, so style parsing is
+// inlined through `parse_style_value` below.)
+
+fn parse_style_value(v: &str) -> Option<u8> {
+    let t = v.trim();
+    match t {
+        "0" | "Stretch" | "stretch" => Some(0),
+        "1" | "Repeat" | "repeat" => Some(1),
+        "2" | "RepeatTop" | "repeatTop" => Some(2),
+        "3" | "RepeatBottom" | "repeatBottom" => Some(3),
+        "4" | "RepeatTopAndBottom" | "repeatTopAndBottom" => Some(4),
+        _ => None,
+    }
+}
+
+fn parse_special_style(v: &str) -> Option<u8> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "0" | "none" => Some(0),
+        "1" | "left" => Some(1),
+        "2" | "right" => Some(2),
+        _ => None,
+    }
+}
+
+fn parse_combo_burst_style(v: &str) -> Option<u8> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "0" | "left" => Some(0),
+        "1" | "right" => Some(1),
+        "2" | "both" | "both-random" => Some(2),
+        _ => None,
+    }
+}
+
+fn parse_opt_i32(
+    v: &str,
+    line: usize,
+    key: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<i32> {
+    match v.trim().parse::<i32>() {
+        Ok(v) => Some(v),
+        Err(_) => {
+            invalid_value(diagnostics, line, key, "integer", v);
+            None
+        }
+    }
+}
+
+fn set_i32(slot: &mut i32, v: &str, line: usize, key: &str, diagnostics: &mut Vec<Diagnostic>) {
+    match v.trim().parse::<i32>() {
+        Ok(x) => *slot = x,
+        Err(_) => invalid_value(diagnostics, line, key, "integer", v),
+    }
+}
+
+fn set_f64(slot: &mut f64, v: &str, line: usize, key: &str, diagnostics: &mut Vec<Diagnostic>) {
+    match v.trim().parse::<f64>() {
+        Ok(x) if x.is_finite() => *slot = x,
+        _ => invalid_value(diagnostics, line, key, "number", v),
+    }
+}
+
+fn set_opt_f64(
+    slot: &mut Option<f64>,
+    v: &str,
+    line: usize,
+    key: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    match v.trim().parse::<f64>() {
+        Ok(x) if x.is_finite() => *slot = Some(x),
+        _ => invalid_value(diagnostics, line, key, "number", v),
+    }
+}
+
+/// Cleans a configuration-supplied relative image path (GAP-P14):
+/// trims surrounding whitespace and quotes, normalizes backslashes to `/`,
+/// collapses doubled separators, and rejects absolute/`..` paths so config
+/// values can never escape the package root.
+pub fn clean_config_path(value: &str) -> Result<String, String> {
+    let mut s = value.trim();
+    if (s.starts_with('"') && s.ends_with('"') && s.len() >= 2)
+        || (s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2)
+    {
+        s = &s[1..s.len() - 1];
+    }
+    let normalized = s.trim().replace('\\', "/");
+    if normalized.starts_with('/') {
+        return Err(format!("config image path '{value}' is absolute; ignored"));
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in normalized.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return Err(format!(
+                "config image path '{value}' contains '..'; ignored"
+            ));
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() {
+        return Err(format!("config image path '{value}' is empty; ignored"));
+    }
+    Ok(parts.join("/"))
 }
 
 fn unknown_key(diagnostics: &mut Vec<Diagnostic>, line: usize, section: &str, key: &str) {
@@ -859,6 +1944,30 @@ fn parse_bool(value: &str) -> Option<bool> {
     }
 }
 
+/// Profile-aware boolean parsing: strict/legacy/stable accept only 0/1;
+/// the reference profile accepts `true`/`false` and any integer
+/// (`Convert.ToInt32 != 0`, GAP-P03).
+fn parse_bool_profile(profile: CompatibilityProfile, value: &str) -> Option<bool> {
+    let trimmed = value.trim();
+    if let Some(b) = parse_bool(trimmed) {
+        return Some(b);
+    }
+    if profile.is_reference() {
+        let lower = trimmed.to_ascii_lowercase();
+        if lower == "true" {
+            return Some(true);
+        }
+        if lower == "false" {
+            return Some(false);
+        }
+        if let Ok(n) = trimmed.parse::<i64>() {
+            return Some(n != 0);
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_lines)]
 fn parse_general_key(
     config: &mut SkinConfig,
     key: &str,
@@ -866,11 +1975,12 @@ fn parse_general_key(
     line: usize,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let profile = config.profile;
     match key {
         "Name" => config.general.name = Some(value.to_string()),
         "Author" => config.general.author = Some(value.to_string()),
         "Version" => apply_version(config, value, line, diagnostics),
-        "AnimationFramerate" => match value.parse::<i32>() {
+        "AnimationFramerate" => match value.trim().parse::<i32>() {
             Ok(v) => config.general.animation_framerate = v,
             Err(_) => invalid_value(diagnostics, line, key, "integer", value),
         },
@@ -880,10 +1990,10 @@ fn parse_general_key(
             value,
             line,
             diagnostics,
+            profile,
         ),
-        "CustomComboBurstSounds" => set_bool(
+        "CustomComboBurstSounds" => parse_combo_burst_sounds(
             &mut config.general.custom_combo_burst_sounds,
-            key,
             value,
             line,
             diagnostics,
@@ -894,6 +2004,7 @@ fn parse_general_key(
             value,
             line,
             diagnostics,
+            profile,
         ),
         "CursorExpand" => set_bool(
             &mut config.general.cursor_expand,
@@ -901,6 +2012,7 @@ fn parse_general_key(
             value,
             line,
             diagnostics,
+            profile,
         ),
         "CursorRotate" => set_bool(
             &mut config.general.cursor_rotate,
@@ -908,6 +2020,15 @@ fn parse_general_key(
             value,
             line,
             diagnostics,
+            profile,
+        ),
+        "CursorTrailRotate" => set_bool(
+            &mut config.general.cursor_trail_rotate,
+            key,
+            value,
+            line,
+            diagnostics,
+            profile,
         ),
         "SliderBallFlip" => set_bool(
             &mut config.general.slider_ball_flip,
@@ -915,6 +2036,7 @@ fn parse_general_key(
             value,
             line,
             diagnostics,
+            profile,
         ),
         "AllowSliderBallTint" => set_bool(
             &mut config.general.allow_slider_ball_tint,
@@ -922,6 +2044,7 @@ fn parse_general_key(
             value,
             line,
             diagnostics,
+            profile,
         ),
         "HitCircleOverlayAboveNumber" => set_bool(
             &mut config.general.hit_circle_overlay_above_number,
@@ -929,9 +2052,107 @@ fn parse_general_key(
             value,
             line,
             diagnostics,
+            profile,
+        ),
+        "HitCircleOverlayAboveNumer" => {
+            diagnostics.push(Diagnostic::new(
+                Severity::Warning,
+                Some(line),
+                Some(key),
+                "legacy typo 'HitCircleOverlayAboveNumer' accepted as 'HitCircleOverlayAboveNumber'"
+                    .to_string(),
+            ));
+            set_bool(
+                &mut config.general.hit_circle_overlay_above_number,
+                key,
+                value,
+                line,
+                diagnostics,
+                profile,
+            )
+        }
+        "ComboBurstRandom" => set_bool(
+            &mut config.general.combo_burst_random,
+            key,
+            value,
+            line,
+            diagnostics,
+            profile,
+        ),
+        "SpinnerFadePlayfield" => set_bool(
+            &mut config.general.spinner_fade_playfield,
+            key,
+            value,
+            line,
+            diagnostics,
+            profile,
+        ),
+        "SpinnerFrequencyModulate" => set_bool(
+            &mut config.general.spinner_frequency_modulate,
+            key,
+            value,
+            line,
+            diagnostics,
+            profile,
+        ),
+        "SpinnerNoBlink" => set_bool(
+            &mut config.general.spinner_no_blink,
+            key,
+            value,
+            line,
+            diagnostics,
+            profile,
         ),
         other => unknown_key(diagnostics, line, "General", other),
     }
+}
+
+fn parse_combo_burst_sounds(
+    slot: &mut Vec<u32>,
+    value: &str,
+    line: usize,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        slot.clear();
+        return;
+    }
+    if trimmed == "0" || trimmed == "1" {
+        diagnostics.push(Diagnostic::new(
+            Severity::Warning,
+            Some(line),
+            Some("CustomComboBurstSounds"),
+            format!(
+                "CustomComboBurstSounds value '{trimmed}' looks like the legacy boolean form; expected a comma-separated list of positive integers"
+            ),
+        ));
+        if trimmed == "0" {
+            slot.clear();
+        } else {
+            slot.clear();
+            slot.push(1);
+        }
+        return;
+    }
+    let mut parsed: Vec<u32> = Vec::new();
+    for part in trimmed.split(',').map(str::trim) {
+        match part.parse::<u32>() {
+            Ok(v) if v > 0 => parsed.push(v),
+            _ => {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    Some(line),
+                    Some("CustomComboBurstSounds"),
+                    format!(
+                        "invalid CustomComboBurstSounds entry '{part}'; expected positive integers"
+                    ),
+                ));
+                return;
+            }
+        }
+    }
+    *slot = parsed;
 }
 
 fn set_bool(
@@ -940,8 +2161,9 @@ fn set_bool(
     value: &str,
     line: usize,
     diagnostics: &mut Vec<Diagnostic>,
+    profile: CompatibilityProfile,
 ) {
-    match parse_bool(value) {
+    match parse_bool_profile(profile, value) {
         Some(v) => *slot = v,
         None => invalid_value(diagnostics, line, key, "boolean (0/1)", value),
     }
@@ -953,6 +2175,7 @@ fn apply_version(
     line: usize,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let value = value.trim();
     if value.eq_ignore_ascii_case("latest") {
         config.declared_version = DeclaredVersion::Latest;
         config.resolved_version = SkinVersion::LATEST;
@@ -970,6 +2193,26 @@ fn apply_version(
         config.declared_version = DeclaredVersion::Known(v);
         config.resolved_version = v;
         config.compat_mode = false;
+    } else if config.profile.is_reference() {
+        if let Ok(decimal) = value.parse::<f64>() {
+            if decimal.is_finite() && decimal > 0.0 {
+                config.declared_version = DeclaredVersion::Future(value.to_string());
+                config.resolved_version = SkinVersion::LATEST;
+                config.compat_mode = false;
+                diagnostics.push(Diagnostic::new(
+                    Severity::Info,
+                    Some(line),
+                    Some("Version"),
+                    format!(
+                        "reference profile accepted decimal version '{value}'; clamped to newest supported {}",
+                        SkinVersion::LATEST.as_str()
+                    ),
+                ));
+                return;
+            }
+        }
+        // Reference profile silently ignores unparseable values, leaving
+        // the template default (1.0) untouched.
     } else {
         config.declared_version = DeclaredVersion::Future(value.to_string());
         config.resolved_version = SkinVersion::LATEST;
@@ -1056,6 +2299,9 @@ fn parse_colours_key(
             let index = key.as_bytes()[5] - b'1';
             if let Some(c) = parse_color(value, allow_alpha, key, line, diagnostics) {
                 config.combo_colors[index as usize] = Some(c);
+                if config.profile.is_reference() {
+                    config.appended_combo_colors.push(c);
+                }
             }
         }
         "SliderBorder" => {
@@ -1071,6 +2317,36 @@ fn parse_colours_key(
         "SliderBall" => {
             if let Some(c) = parse_color(value, allow_alpha, key, line, diagnostics) {
                 config.slider_ball = Some(c);
+            }
+        }
+        "InputOverlayText" => {
+            if let Some(c) = parse_color(value, allow_alpha, key, line, diagnostics) {
+                config.input_overlay_text = c;
+            }
+        }
+        "MenuGlow" => {
+            if let Some(c) = parse_color(value, allow_alpha, key, line, diagnostics) {
+                config.menu_glow = c;
+            }
+        }
+        "SongSelectActiveText" => {
+            if let Some(c) = parse_color(value, allow_alpha, key, line, diagnostics) {
+                config.song_select_active_text = c;
+            }
+        }
+        "SongSelectInactiveText" => {
+            if let Some(c) = parse_color(value, allow_alpha, key, line, diagnostics) {
+                config.song_select_inactive_text = c;
+            }
+        }
+        "SpinnerBackground" => {
+            if let Some(c) = parse_color(value, allow_alpha, key, line, diagnostics) {
+                config.spinner_background = c;
+            }
+        }
+        "StarBreakAdditive" => {
+            if let Some(c) = parse_color(value, allow_alpha, key, line, diagnostics) {
+                config.star_break_additive = c;
             }
         }
         other => unknown_key(diagnostics, line, "Colours", other),
@@ -1119,7 +2395,7 @@ fn parse_catch_key(
                 config.catch.hyper_dash = Some(c);
             }
         }
-        "HyperDashAfterimage" => {
+        "HyperDashAfterimage" | "HyperDashAfterImage" => {
             if let Some(c) = parse_color(value, allow_alpha, key, line, diagnostics) {
                 config.catch.hyper_dash_afterimage = Some(c);
             }
@@ -1129,7 +2405,15 @@ fn parse_catch_key(
                 config.catch.hyper_dash_fruit = Some(c);
             }
         }
-        other => unknown_key(diagnostics, line, "CatchTheBeat", other),
+        other => {
+            if config.profile.is_reference() {
+                if let Some(c) = parse_color(value, allow_alpha, key, line, diagnostics) {
+                    config.catch.custom_colors.push((other.to_string(), c));
+                }
+            } else {
+                unknown_key(diagnostics, line, "CatchTheBeat", other);
+            }
+        }
     }
 }
 
@@ -1155,21 +2439,37 @@ fn parse_mania_key(
     pending.push((key.to_string(), value.to_string(), line));
 }
 
-/// Parses the column suffix of `NoteImage{N}`/`KeyImage{N}` (0-based,
-/// bounded by `keys`). Hold-part suffixes (H/L/T) are not yet supported
-/// and are reported (documented gap, OPEN-08).
-fn parse_mania_column(suffix: &str, keys: u32) -> Result<usize, String> {
-    let digits: String = suffix.chars().take_while(|c| c.is_ascii_digit()).collect();
+/// Parses a 0-based column index with an optional single-letter part
+/// suffix (`H`/`L`/`T`/`D`), bounded by `keys`.
+fn parse_mania_indexed(suffix: &str, keys: u32) -> Result<(usize, Option<char>), String> {
+    let split = suffix
+        .char_indices()
+        .find(|(_, c)| !c.is_ascii_digit())
+        .map(|(i, _)| i)
+        .unwrap_or(suffix.len());
+    let digits = &suffix[..split];
     if digits.is_empty() {
         return Err(format!(
             "mania column key suffix '{suffix}' has no column index"
         ));
     }
-    if digits.len() != suffix.len() {
+    let rest = &suffix[split..];
+    let part = if rest.is_empty() {
+        None
+    } else if rest.len() == 1 {
+        let ch = rest.chars().next().unwrap();
+        if matches!(ch, 'H' | 'L' | 'T' | 'D') {
+            Some(ch)
+        } else {
+            return Err(format!(
+                "mania column key suffix '{suffix}' uses an unsupported part letter"
+            ));
+        }
+    } else {
         return Err(format!(
-            "mania column key suffix '{suffix}' uses an unsupported hold-part variant; ignored"
+            "mania column key suffix '{suffix}' is malformed; ignored"
         ));
-    }
+    };
     let col: usize = digits
         .parse()
         .map_err(|_| format!("mania column index '{digits}' is not a valid number"))?;
@@ -1178,13 +2478,39 @@ fn parse_mania_column(suffix: &str, keys: u32) -> Result<usize, String> {
             "mania column index {col} is out of bounds for {keys}K; ignored"
         ));
     }
+    Ok((col, part))
+}
+
+fn parse_mania_column(suffix: &str, keys: u32) -> Result<usize, String> {
+    let (col, part) = parse_mania_indexed(suffix, keys)?;
+    if part.is_some() {
+        return Err(format!(
+            "mania column key suffix '{suffix}' uses an unsupported part variant; ignored"
+        ));
+    }
     Ok(col)
 }
 
-fn parse_mania_width_array(
+/// Mania `Colour#`/`ColourLight#` are 1-based in the reference lookup
+/// (`Colour{N+1}`); maps key index 1..=keys to column 0..keys.
+fn parse_mania_colour_index(suffix: &str, keys: u32) -> Result<usize, String> {
+    let n: u32 = suffix
+        .parse()
+        .map_err(|_| format!("mania colour index '{suffix}' is not a valid number"))?;
+    if n == 0 || n > keys {
+        return Err(format!(
+            "mania colour index {n} is out of bounds for {keys}K (1-based); ignored"
+        ));
+    }
+    Ok((n - 1) as usize)
+}
+
+fn parse_mania_int_array(
     value: &str,
-    keys: u32,
+    capacity: usize,
     line: usize,
+    key: &str,
+    profile: CompatibilityProfile,
     out: &mut [i32],
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -1193,22 +2519,22 @@ fn parse_mania_width_array(
         diagnostics.push(Diagnostic::new(
             Severity::Warning,
             Some(line),
-            Some("ColumnWidth"),
+            Some(key),
             format!(
-                "ColumnWidth has {} entries; only the first {} are read",
+                "{key} has {} entries; only the first {} are read",
                 raw.len(),
                 MAX_MANIA_ARRAY_ENTRIES
             ),
         ));
     }
     for (i, part) in raw.iter().take(MAX_MANIA_ARRAY_ENTRIES).enumerate() {
-        if i >= keys as usize {
+        if i >= capacity {
             diagnostics.push(Diagnostic::new(
                 Severity::Warning,
                 Some(line),
-                Some("ColumnWidth"),
+                Some(key),
                 format!(
-                    "ColumnWidth entry {} exceeds the {keys} column bound; ignored",
+                    "{key} entry {} exceeds the {capacity} column bound; ignored",
                     i + 1
                 ),
             ));
@@ -1216,12 +2542,87 @@ fn parse_mania_width_array(
         }
         match part.parse::<i32>() {
             Ok(v) => out[i] = v,
-            Err(_) => diagnostics.push(Diagnostic::new(
+            Err(_) => {
+                if profile.is_reference() {
+                    out[i] = 0;
+                    diagnostics.push(Diagnostic::new(
+                        Severity::Info,
+                        Some(line),
+                        Some(key),
+                        format!("reference profile: invalid {key} entry '{part}' read as 0"),
+                    ));
+                } else {
+                    diagnostics.push(Diagnostic::new(
+                        Severity::Warning,
+                        Some(line),
+                        Some(key),
+                        format!(
+                            "invalid {key} entry '{part}'; keeping default (strict profile: not silently zero)"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+fn parse_mania_float_array(
+    value: &str,
+    capacity: usize,
+    line: usize,
+    key: &str,
+    profile: CompatibilityProfile,
+    out: &mut [f64],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let raw: Vec<&str> = value.split(',').map(str::trim).collect();
+    if raw.len() > MAX_MANIA_ARRAY_ENTRIES {
+        diagnostics.push(Diagnostic::new(
+            Severity::Warning,
+            Some(line),
+            Some(key),
+            format!(
+                "{key} has {} entries; only the first {} are read",
+                raw.len(),
+                MAX_MANIA_ARRAY_ENTRIES
+            ),
+        ));
+    }
+    for (i, part) in raw.iter().take(MAX_MANIA_ARRAY_ENTRIES).enumerate() {
+        if i >= capacity {
+            diagnostics.push(Diagnostic::new(
                 Severity::Warning,
                 Some(line),
-                Some("ColumnWidth"),
-                format!("invalid ColumnWidth entry '{part}'; keeping default (strict profile: not silently zero)"),
-            )),
+                Some(key),
+                format!(
+                    "{key} entry {} exceeds the {capacity} column bound; ignored",
+                    i + 1
+                ),
+            ));
+            break;
+        }
+        match part.parse::<f64>() {
+            Ok(v) if v.is_finite() => out[i] = v,
+            _ => {
+                if profile.is_reference() {
+                    out[i] = 0.0;
+                    diagnostics.push(Diagnostic::new(
+                        Severity::Info,
+                        Some(line),
+                        Some(key),
+                        format!("reference profile: invalid {key} entry '{part}' read as 0"),
+                    ));
+                } else {
+                    diagnostics.push(Diagnostic::new(
+                        Severity::Warning,
+                        Some(line),
+                        Some(key),
+                        format!(
+                            "invalid {key} entry '{part}'; keeping default (strict profile: not silently zero)"
+                        ),
+                    ));
+                }
+            }
         }
     }
 }

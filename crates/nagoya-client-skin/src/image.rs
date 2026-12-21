@@ -1,32 +1,27 @@
-//! Bounded PNG decode/encode helpers shared by package import, the
-//! resolver, the default skin and the fixture generator.
+//! Bounded image decode/encode helpers shared by package import, the
+//! resolver, caching, the default skin and the fixture generator.
 //!
-//! All decoding goes through the `png` crate with explicit
-//! [`png::Limits`] configured on every decoder ([PROPOSED] skinning.md
-//! §10.1: "decompress and decode incrementally with byte limits, never
-//! trusting ZIP or image headers alone"; contract §3: "always configure
-//! `png::Decoder` limits"). Pixel-count limits are additionally checked
-//! from the IHDR *before* any decoder allocation so a lying header is
-//! rejected before full allocation/decode (fixture F10f).
-//!
-//! Documented limitations ([PROPOSED], milestone scope):
-//! - interlaced PNGs are rejected as unsupported;
-//! - transparency detection only inspects 8-bit `Rgba` and
-//!   `GrayscaleAlpha` outputs; palette/tRNS and 16-bit images are
-//!   treated as not-transparent (they still resolve as found);
-//! - only the first frame of APNG sequences is read.
+//! All decoding goes through explicit limits: pixel counts are checked
+//! from the PNG IHDR before decoder allocation, `png::Limits` bounds
+//! intermediate allocations, and byte limits bound JPEG input. Outputs are
+//! normalized to 8-bit RGBA so transparency detection covers every PNG
+//! color type (palette+tRNS, grayscale+alpha, 16-bit stripped to 8-bit)
+//! and interlaced PNGs decode through the `png` crate's Adam7 support.
+//! Documented limit: only the first frame of APNG sequences is read.
 
 use std::io::Cursor;
 
-/// The result of a bounded PNG decode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DecodedPng {
+/// The result of a bounded image decode, normalized to 8-bit RGBA.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedPng {
     /// Image width in pixels.
     pub width: u32,
     /// Image height in pixels.
     pub height: u32,
-    /// True when the image has an alpha channel and every alpha value
-    /// is zero (deliberate suppression, skinning.md §7.2).
+    /// Normalized 8-bit RGBA pixels (`width * height * 4` bytes).
+    pub rgba: Vec<u8>,
+    /// True when every pixel has alpha zero (deliberate suppression,
+    /// skinning.md §7.2).
     pub all_alpha_zero: bool,
 }
 
@@ -41,8 +36,6 @@ pub(crate) fn png_ihdr_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if &bytes[0..8] != SIG {
         return None;
     }
-    // First chunk: length(4) type(4) data(13) crc(4); IHDR data starts
-    // with width(4) height(4) big-endian.
     if &bytes[12..16] != b"IHDR" {
         return None;
     }
@@ -51,21 +44,94 @@ pub(crate) fn png_ihdr_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((width, height))
 }
 
-/// Decodes a PNG fully within the given limits.
+/// Whether `bytes` look like a PNG.
+pub(crate) fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+/// Whether `bytes` look like a JPEG (SOI marker).
+pub(crate) fn is_jpeg(bytes: &[u8]) -> bool {
+    bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8
+}
+
+fn to_rgba(data: &[u8], color: png::ColorType, depth: png::BitDepth) -> Result<Vec<u8>, String> {
+    let channels = match color {
+        png::ColorType::Rgba => 4,
+        png::ColorType::Rgb => 3,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Grayscale => 1,
+        png::ColorType::Indexed => return Err("unexpanded palette output".to_string()),
+    };
+    let bytes_per_channel = match depth {
+        png::BitDepth::Eight => 1usize,
+        png::BitDepth::Sixteen => 2usize,
+        other => return Err(format!("unsupported PNG bit depth {other:?}")),
+    };
+    let sample = channels;
+    let stride = sample * bytes_per_channel;
+    if stride == 0 || data.len() % stride != 0 {
+        return Err("decoded PNG byte length mismatch".to_string());
+    }
+    let pixels = data.len() / stride;
+    let mut out = Vec::with_capacity(pixels * 4);
+    if bytes_per_channel == 1 {
+        match color {
+            png::ColorType::Rgba => out.extend_from_slice(data),
+            png::ColorType::Rgb => {
+                for px in data.chunks_exact(3) {
+                    out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                }
+            }
+            png::ColorType::GrayscaleAlpha => {
+                for px in data.chunks_exact(2) {
+                    out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
+                }
+            }
+            png::ColorType::Grayscale => {
+                for &v in data {
+                    out.extend_from_slice(&[v, v, v, 255]);
+                }
+            }
+            png::ColorType::Indexed => unreachable!("rejected above"),
+        }
+    } else {
+        match color {
+            png::ColorType::Rgba => {
+                for px in data.chunks_exact(8) {
+                    out.extend_from_slice(&[px[0], px[2], px[4], px[6]]);
+                }
+            }
+            png::ColorType::Rgb => {
+                for px in data.chunks_exact(6) {
+                    out.extend_from_slice(&[px[0], px[2], px[4], 255]);
+                }
+            }
+            png::ColorType::GrayscaleAlpha => {
+                for px in data.chunks_exact(4) {
+                    out.extend_from_slice(&[px[0], px[0], px[0], px[2]]);
+                }
+            }
+            png::ColorType::Grayscale => {
+                for px in data.chunks_exact(2) {
+                    out.extend_from_slice(&[px[0], px[0], px[0], 255]);
+                }
+            }
+            png::ColorType::Indexed => unreachable!("rejected above"),
+        }
+    }
+    Ok(out)
+}
+
+/// Decodes a PNG fully within the given limits, normalized to RGBA8.
 ///
 /// `max_pixels` bounds width×height (checked from the header before
 /// allocation); `max_decoder_bytes` is handed to `png::Limits` so the
 /// decoder's own intermediate allocations are bounded as well.
-///
-/// Returns `Err(reason)` for any decode failure, limit violation or
-/// unsupported feature; the caller applies the invalid-asset policy
-/// (warning + treat as missing; never a partial decode).
 pub(crate) fn decode_png_bounded(
     bytes: &[u8],
     max_pixels: u32,
     max_decoder_bytes: usize,
 ) -> Result<DecodedPng, String> {
-    // Header check before any decoder allocation (F10f).
     if let Some((w, h)) = png_ihdr_dimensions(bytes) {
         if u64::from(w) * u64::from(h) > u64::from(max_pixels) {
             return Err(format!(
@@ -77,7 +143,8 @@ pub(crate) fn decode_png_bounded(
     let limits = png::Limits {
         bytes: max_decoder_bytes,
     };
-    let decoder = png::Decoder::new_with_limits(Cursor::new(bytes), limits);
+    let mut decoder = png::Decoder::new_with_limits(Cursor::new(bytes), limits);
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder
         .read_info()
         .map_err(|e| format!("PNG header decode failed: {e}"))?;
@@ -87,9 +154,6 @@ pub(crate) fn decode_png_bounded(
         return Err(format!(
             "image dimensions {width}x{height} exceed the {max_pixels} pixel limit"
         ));
-    }
-    if info.interlaced {
-        return Err("interlaced PNG is not supported".to_string());
     }
     let buf_size = reader.output_buffer_size();
     if buf_size > max_decoder_bytes {
@@ -102,26 +166,71 @@ pub(crate) fn decode_png_bounded(
         .next_frame(&mut buf)
         .map_err(|e| format!("PNG pixel decode failed: {e}"))?;
     let data = &buf[..output.buffer_size()];
-
-    // Transparency detection (skinning.md §7.2): only 8-bit outputs with
-    // an alpha channel are inspected (documented limitation).
-    let all_alpha_zero = match (output.color_type, output.bit_depth) {
-        (png::ColorType::Rgba, png::BitDepth::Eight) => data.chunks_exact(4).all(|px| px[3] == 0),
-        (png::ColorType::GrayscaleAlpha, png::BitDepth::Eight) => {
-            data.chunks_exact(2).all(|px| px[1] == 0)
-        }
-        _ => false,
-    };
+    let rgba = to_rgba(data, output.color_type, output.bit_depth)?;
+    if rgba.len()
+        != (width as usize)
+            .saturating_mul(height as usize)
+            .saturating_mul(4)
+    {
+        return Err("decoded RGBA buffer size mismatch".to_string());
+    }
+    let all_alpha_zero = rgba.chunks_exact(4).all(|px| px[3] == 0);
     Ok(DecodedPng {
         width,
         height,
+        rgba,
         all_alpha_zero,
     })
 }
 
-/// Encodes an 8-bit RGBA PNG deterministically (used by the default
-/// skin and the fixture generator; skinning.md §13.2).
-pub(crate) fn encode_png_rgba(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+/// Decodes a JPEG within byte and pixel limits, normalized to RGBA8.
+fn decode_jpeg_bounded(
+    bytes: &[u8],
+    max_pixels: u32,
+    max_decoder_bytes: usize,
+) -> Result<DecodedPng, String> {
+    if bytes.len() > max_decoder_bytes {
+        return Err(format!(
+            "JPEG input {} bytes exceeds the {max_decoder_bytes} byte limit",
+            bytes.len()
+        ));
+    }
+    let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)
+        .map_err(|e| format!("JPEG decode failed: {e}"))?;
+    let (width, height) = (img.width(), img.height());
+    if u64::from(width) * u64::from(height) > u64::from(max_pixels) {
+        return Err(format!(
+            "image dimensions {width}x{height} exceed the {max_pixels} pixel limit"
+        ));
+    }
+    let rgba = img.to_rgba8().into_raw();
+    let all_alpha_zero = rgba.chunks_exact(4).all(|px| px[3] == 0);
+    Ok(DecodedPng {
+        width,
+        height,
+        rgba,
+        all_alpha_zero,
+    })
+}
+
+/// Decodes PNG or JPEG bytes within limits, normalized to RGBA8.
+pub(crate) fn decode_image_bounded(
+    bytes: &[u8],
+    max_pixels: u32,
+    max_decoder_bytes: usize,
+) -> Result<DecodedPng, String> {
+    if is_png(bytes) {
+        decode_png_bounded(bytes, max_pixels, max_decoder_bytes)
+    } else if is_jpeg(bytes) {
+        decode_jpeg_bounded(bytes, max_pixels, max_decoder_bytes)
+    } else {
+        Err("unrecognized image format (expected PNG or JPEG)".to_string())
+    }
+}
+
+/// Encodes an 8-bit RGBA PNG deterministically (used by the default skin
+/// and the fixture generator; skinning.md §13.2).
+pub fn encode_png_rgba(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
     assert_eq!(
         pixels.len(),
         width as usize * height as usize * 4,
@@ -142,26 +251,44 @@ pub(crate) fn encode_png_rgba(width: u32, height: u32, pixels: &[u8]) -> Vec<u8>
     out
 }
 
+/// Encodes an 8-bit RGB JPEG deterministically from RGBA input.
+pub fn encode_jpeg_rgba(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+    assert_eq!(
+        pixels.len(),
+        width as usize * height as usize * 4,
+        "pixel buffer size mismatch"
+    );
+    let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+    for px in pixels.chunks_exact(4) {
+        rgb.extend_from_slice(&[px[0], px[1], px[2]]);
+    }
+    let img = image::RgbImage::from_raw(width, height, rgb).expect("RGB buffer size matches");
+    let mut out = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90);
+    encoder
+        .encode(&img, width, height, image::ExtendedColorType::Rgb8)
+        .expect("writing JPEG pixels to a Vec cannot fail");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn roundtrip_and_transparency_detection() {
-        // Opaque 2x2.
         let pixels: [u8; 16] = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 255];
         let png = encode_png_rgba(2, 2, &pixels);
         let dec = decode_png_bounded(&png, 16, 4096).unwrap();
         assert_eq!((dec.width, dec.height), (2, 2));
+        assert_eq!(dec.rgba, pixels);
         assert!(!dec.all_alpha_zero);
 
-        // Fully transparent 2x2.
         let pixels = [0u8; 16];
         let png = encode_png_rgba(2, 2, &pixels);
         let dec = decode_png_bounded(&png, 16, 4096).unwrap();
         assert!(dec.all_alpha_zero);
 
-        // One opaque pixel is enough to not be transparent.
         let mut pixels = [0u8; 16];
         pixels[3] = 1;
         let png = encode_png_rgba(2, 2, &pixels);
@@ -172,7 +299,6 @@ mod tests {
     #[test]
     fn pixel_limit_rejected_before_decode() {
         let png = encode_png_rgba(4, 4, &[7u8; 64]);
-        // 16 pixels > limit 15.
         assert!(decode_png_bounded(&png, 15, 1 << 20).is_err());
         assert!(decode_png_bounded(&png, 16, 1 << 20).is_ok());
     }
@@ -183,7 +309,6 @@ mod tests {
         let png = encode_png_rgba(2, 2, &[1u8; 16]);
         let truncated = &png[..png.len() / 2];
         assert!(decode_png_bounded(truncated, 100, 4096).is_err());
-        // IHDR-only stream: header parses, pixel decode fails.
         let ihdr_only = &png[..33];
         assert!(png_ihdr_dimensions(ihdr_only).is_some());
         assert!(decode_png_bounded(ihdr_only, 100, 4096).is_err());
@@ -204,5 +329,40 @@ mod tests {
         let mut corrupted = png.clone();
         corrupted[12] = b'X';
         assert_eq!(png_ihdr_dimensions(&corrupted), None);
+    }
+
+    #[test]
+    fn jpeg_decodes_and_encodes_bounded() {
+        let rgba = [
+            255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ];
+        let jpg = encode_jpeg_rgba(2, 2, &rgba);
+        let dec = decode_image_bounded(&jpg, 4, 1 << 20).unwrap();
+        assert_eq!((dec.width, dec.height), (2, 2));
+        assert_eq!(dec.rgba.len(), 16);
+        assert!(!dec.all_alpha_zero);
+        // Byte and pixel limits.
+        assert!(decode_image_bounded(&jpg, 4, 8).is_err());
+        assert!(decode_image_bounded(&jpg, 3, 1 << 20).is_err());
+    }
+
+    #[test]
+    fn palette_and_grayscale_expand_to_rgba() {
+        // Build an indexed PNG with a tRNS chunk marking palette entry 0
+        // fully transparent; it must be detected as all-alpha-zero.
+        let mut png_bytes = Vec::new();
+        {
+            // Use png encoder with indexed color + trns.
+            let mut enc = png::Encoder::new(&mut png_bytes, 1, 1);
+            enc.set_color(png::ColorType::Indexed);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.set_palette(vec![0, 0, 0]);
+            enc.set_trns(vec![0]);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&[0]).unwrap();
+        }
+        let dec = decode_image_bounded(&png_bytes, 16, 4096).unwrap();
+        assert_eq!(dec.rgba, vec![0, 0, 0, 0]);
+        assert!(dec.all_alpha_zero);
     }
 }
