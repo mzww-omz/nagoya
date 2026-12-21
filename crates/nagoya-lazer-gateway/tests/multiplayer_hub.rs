@@ -388,6 +388,53 @@ fn snapshot_room_id(result: &CompletionResult) -> i64 {
     value.as_array().unwrap()[0].as_i64().unwrap()
 }
 
+/// Regression (actual-client crash, 2026-12-21): creation-time playlist
+/// items must reach the creator ONLY in the CreateRoom response
+/// snapshot, never as `PlaylistItemAdded` pushes. Upstream clients
+/// queue pushes that arrive while the create invocation is in flight
+/// and apply them on top of the response snapshot once the join
+/// completes; delivering both duplicated the items client-side and
+/// crashed the actual lazer client (`MultiplayerRoom.CurrentPlaylistItem`'s
+/// `Single(...)` over duplicate IDs: "Sequence contains more than one
+/// matching element").
+#[tokio::test]
+async fn create_room_playlist_items_are_not_pushed_to_the_creator() {
+    let server = TestServer::start().await;
+    server.register("alice").await;
+    let access = server.login("alice").await;
+    let mut alice = HubClient::connect(&server, &access).await;
+
+    let (result, _) = alice
+        .invoke("CreateRoom", vec![create_room_value("playlist room", 9001)])
+        .await;
+    let CompletionResult::Value(room) = result else {
+        panic!("expected a value completion, got {result:?}");
+    };
+    let array = room.as_array().unwrap();
+    // Response snapshot invariant (the client's CurrentPlaylistItem
+    // Single(...) contract): exactly one playlist item, and the
+    // settings PlaylistItemId references exactly that item.
+    let playlist = array[6].as_array().unwrap();
+    assert_eq!(playlist.len(), 1, "snapshot playlist: {playlist:?}");
+    let item_id = playlist[0].as_array().unwrap()[0].as_i64().unwrap();
+    assert_ne!(item_id, 0, "server-assigned item ids start at 1");
+    let settings = array[2].as_array().unwrap();
+    assert_eq!(
+        settings[1].as_i64().unwrap(),
+        item_id,
+        "settings PlaylistItemId must reference the snapshot item"
+    );
+
+    // No PlaylistItemAdded push may reach the creator for the
+    // creation-time item — it is already in the response snapshot.
+    alice.collect(Duration::from_millis(500)).await;
+    assert!(
+        !alice.log_has("PlaylistItemAdded", |_| true),
+        "creation-time items must not be pushed to the creator; log: {:?}",
+        alice.log
+    );
+}
+
 #[tokio::test]
 async fn create_join_leave_flow_with_callbacks() {
     let server = TestServer::start().await;

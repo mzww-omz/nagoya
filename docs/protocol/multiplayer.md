@@ -332,6 +332,16 @@ registers the session with the session-keyed multiplayer router).
   host, match state union, playlist, active countdowns) per
   `docs/research/multiplayer/lazer/messagepack-schema.md`; the codec
   is validated byte-exactly against the independent research fixtures.
+- Creation-time playlist items are inserted **without** per-item
+  `PlaylistItemAdded` pushes (`MultiplayerService::create_room_with_playlist`,
+  atomic create + items): the response snapshot already carries them,
+  and upstream clients apply pushes that arrive during the create
+  invocation on top of that snapshot — delivering both duplicated the
+  items client-side and crashed the actual lazer client
+  (`CurrentPlaylistItem`'s `Single(...)` over duplicate IDs; observed
+  2026-12-21, fixed and re-verified with the actual client). In-room
+  `AddPlaylistItem` still pushes normally (its completion carries no
+  snapshot, so clients rely on the push).
 - Errors: completions carry `<ExceptionKind>: <message>` strings so
   the pinned client's `GetHubExceptionMessage` (text after the first
   colon) displays the human message; domain errors map to the
@@ -389,7 +399,14 @@ Documented deviations (v0.7.0):
   verification.
 - Notification generation wiring (invite/report events →
   `notify_user`) is not wired at the composition root yet; the
-  idempotent creation port exists (migration 0014).
+  idempotent creation port exists (migration 0014). Research
+  (signalr-contracts.md `Invited`) shows the lazer client raises its
+  own local notification from the realtime `Invited` callback, which
+  is implemented — no persistent-row contract was evidenced.
+- `GET /api/v2/beatmaps/?ids[]=…` (batch beatmap lookup) is not
+  implemented (honest 404). Observed with the actual client
+  (2026-12-21): rooms render "unknown beatmap" metadata and players
+  stay "no map" until it exists.
 
 ## 5. Testing evidence
 

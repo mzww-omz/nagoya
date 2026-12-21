@@ -423,22 +423,24 @@ pub async fn create_room(
         .and_then(|id| Ruleset::from_stable_mode_byte(id as u8))
         .unwrap_or(Ruleset::Osu);
 
-    let room = match multiplayer.create_room(user_id, settings, now).await {
+    let mut domain_items = Vec::with_capacity(items.len());
+    for item in &items {
+        match playlist_item_from_request(item, user_id) {
+            Ok(domain_item) => domain_items.push(domain_item),
+            Err(message) => return error_response(StatusCode::UNPROCESSABLE_ENTITY, message),
+        }
+    }
+    // Creation-time items are inserted without per-item realtime
+    // pushes: the response carries the full room, and hub-connected
+    // creators would otherwise receive duplicate item pushes on top of
+    // it (see MultiplayerService::create_room_with_playlist).
+    let room = match multiplayer
+        .create_room_with_playlist(user_id, settings, domain_items, now)
+        .await
+    {
         Ok(room) => room,
         Err(err) => return map_service_error(&err),
     };
-    for item in &items {
-        let domain_item = match playlist_item_from_request(item, user_id) {
-            Ok(item) => item,
-            Err(message) => return error_response(StatusCode::UNPROCESSABLE_ENTITY, message),
-        };
-        if let Err(err) = multiplayer
-            .add_playlist_item(user_id, room.id, domain_item, now)
-            .await
-        {
-            return map_service_error(&err);
-        }
-    }
     match multiplayer.get_room(user_id, room.id).await {
         Ok(room) => {
             let json = room_json(state.as_ref(), &room).await;

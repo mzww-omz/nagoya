@@ -30,7 +30,7 @@
 //! by [`MultiplayerService::cleanup`].
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -290,7 +290,7 @@ pub struct MultiplayerService {
     pub(crate) users: Arc<dyn UserRepository>,
     pub(crate) router: Arc<MultiplayerRouter>,
     pub(crate) config: MultiplayerConfig,
-    next_room_id: AtomicU64,
+    pub(crate) next_room_id: AtomicU64,
     pub(crate) buckets: Mutex<HashMap<(UserId, BucketKind), TokenBucket>>,
 }
 
@@ -458,28 +458,10 @@ impl MultiplayerService {
         settings: RoomSettings,
         now: Timestamp,
     ) -> Result<MultiplayerRoom, MultiplayerError> {
-        self.load_user(actor).await?;
-        self.check_rate(actor, BucketKind::Create)?;
-        settings.validate()?;
-
-        let (room, snapshot) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if inner.rooms.len() >= self.config.max_rooms {
-                return Err(MultiplayerError::CapacityReached);
-            }
-            if let Some(existing) = inner.user_room.get(&actor) {
-                return Err(MultiplayerError::AlreadyInRoom(*existing));
-            }
-            let id = RoomId(self.next_room_id.fetch_add(1, Ordering::Relaxed));
-            let room = MultiplayerRoom::new(id, actor, settings, now);
-            let snapshot = room.snapshot();
-            inner.user_room.insert(actor, id);
-            inner.rooms.insert(id, room.clone());
-            (room, snapshot)
-        };
-        self.router
-            .deliver_lobby(MultiplayerEvent::RoomCreated { room: snapshot });
-        Ok(room)
+        // Degenerate case of creation with an initial playlist; the
+        // shared path keeps one implementation of the creation rules.
+        self.create_room_with_playlist(actor, settings, Vec::new(), now)
+            .await
     }
 
     /// Delete a room. Host or moderator only. Participants are removed
