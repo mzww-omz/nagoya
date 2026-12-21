@@ -26,7 +26,7 @@ impl MultiplayerService {
         now: Timestamp,
     ) -> Result<Timestamp, MultiplayerError> {
         self.load_user(actor).await?;
-        let (participants, starts_at) = {
+        let (participants, starts_at, countdown_id) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room) = inner.rooms.get_mut(&room_id) else {
                 return Err(MultiplayerError::NotFound);
@@ -52,17 +52,24 @@ impl MultiplayerService {
             }
             let starts_at = now.add_seconds(self.config.countdown_seconds);
             room.phase = MatchPhase::Countdown;
+            let countdown_id = room.next_countdown_id;
+            room.next_countdown_id = room.next_countdown_id.wrapping_add(1).max(1);
             room.countdown = Some(nagoya_domain::MatchCountdown {
+                id: countdown_id,
                 requested_at: now,
                 starts_at,
             });
             room.last_activity = now;
             let participants = room.participant_ids();
-            (participants, starts_at)
+            (participants, starts_at, countdown_id)
         };
         self.router.deliver(
             &participants,
-            MultiplayerEvent::MatchCountdownStarted { room_id, starts_at },
+            MultiplayerEvent::MatchCountdownStarted {
+                room_id,
+                starts_at,
+                countdown_id,
+            },
         );
         Ok(starts_at)
     }

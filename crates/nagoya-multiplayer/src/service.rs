@@ -150,6 +150,8 @@ pub enum MultiplayerError {
     #[error(transparent)]
     Settings(#[from] RoomSettingsError),
     #[error(transparent)]
+    Playlist(#[from] nagoya_domain::PlaylistError),
+    #[error(transparent)]
     Storage(#[from] StorageError),
 }
 
