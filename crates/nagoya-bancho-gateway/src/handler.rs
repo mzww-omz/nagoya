@@ -246,31 +246,49 @@ impl BanchoGatewayState {
     }
 
     /// Sign out sessions idle longer than `presence_idle_timeout`.
-    /// Runs at most once per minute per process.
-    fn prune_idle_sessions(&self) {
-        let now = Instant::now();
-        let mut activity = self.activity.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(last) = activity.last_prune {
-            if now.duration_since(last) < Duration::from_secs(60) {
-                return;
+    /// Runs at most once per minute per process. When the pruned
+    /// session was the user's last online session, the multiplayer
+    /// service is told the player disconnected so the reconnect grace
+    /// period starts (previously only the router session was
+    /// unregistered and the grace period never began).
+    async fn prune_idle_sessions(&self) {
+        let idle: Vec<(nagoya_domain::SessionId, UserId)> = {
+            let now = Instant::now();
+            let mut activity = self.activity.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(last) = activity.last_prune {
+                if now.duration_since(last) < Duration::from_secs(60) {
+                    return;
+                }
             }
-        }
-        activity.last_prune = Some(now);
-        let timeout = self.config.presence_idle_timeout;
-        let idle: Vec<_> = activity
-            .last_seen
-            .iter()
-            .filter(|(_, (_, seen))| now.duration_since(*seen) > timeout)
-            .map(|(sid, (uid, _))| (*sid, *uid))
-            .collect();
+            activity.last_prune = Some(now);
+            let timeout = self.config.presence_idle_timeout;
+            let idle: Vec<_> = activity
+                .last_seen
+                .iter()
+                .filter(|(_, (_, seen))| now.duration_since(*seen) > timeout)
+                .map(|(sid, (uid, _))| (*sid, *uid))
+                .collect();
+            for (sid, _) in &idle {
+                activity.last_seen.remove(sid);
+            }
+            idle
+        };
+        // No lock is held across the awaits below.
         for (sid, uid) in idle {
-            activity.last_seen.remove(&sid);
             self.presence.sign_out(sid, uid);
             if let Some(social) = &self.social {
                 social.router().unregister_session(sid);
             }
             if let Some(multiplayer) = &self.multiplayer {
                 multiplayer.router().unregister_session(sid);
+                self.multiplayer_score_frames.remove_session(sid);
+                // Mark disconnected only when no session remains
+                // online (same rule as explicit logout).
+                if self.presence.get(uid).is_none() {
+                    let _ = multiplayer
+                        .player_disconnected(uid, nagoya_domain::Timestamp::now())
+                        .await;
+                }
             }
             debug!(?sid, %uid, "pruned idle presence session");
         }
@@ -284,7 +302,7 @@ pub async fn handle_bancho_request(
     State(state): State<Arc<BanchoGatewayState>>,
     request: Request,
 ) -> Response {
-    state.prune_idle_sessions();
+    state.prune_idle_sessions().await;
 
     let (parts, body) = request.into_parts();
     let headers = parts.headers;
@@ -1066,5 +1084,121 @@ async fn handle_private_message(
         Err(err) => {
             debug!(%err, target = %target_name, "private message rejected");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nagoya_domain::{CredentialKind, RoomSettings, SessionId, Timestamp};
+    use nagoya_multiplayer::{MultiplayerConfig, MultiplayerRouter, MultiplayerService};
+    use nagoya_storage::MemoryStorage;
+
+    const MD5_OF_PASSWORD: &str = "5f4dcc3b5aa765d61d8327deb882cf99";
+
+    struct Fixture {
+        state: Arc<BanchoGatewayState>,
+        multiplayer: Arc<MultiplayerService>,
+        user: nagoya_domain::User,
+        room_id: nagoya_domain::RoomId,
+        session_id: SessionId,
+    }
+
+    impl Fixture {
+        async fn new() -> Self {
+            let storage = Arc::new(MemoryStorage::new());
+            let accounts = Arc::new(AccountService::new(
+                storage.clone(),
+                nagoya_core::AuthRateLimit::default(),
+            ));
+            let user = accounts
+                .register("alice", MD5_OF_PASSWORD, CredentialKind::StableMd5Hex)
+                .await
+                .unwrap();
+            let sessions = Arc::new(SessionService::new(
+                storage.clone(),
+                Duration::from_secs(3600),
+            ));
+            let presence = Arc::new(PresenceService::new());
+            let multiplayer = Arc::new(MultiplayerService::new(
+                storage.clone(),
+                storage.clone(),
+                Arc::new(MultiplayerRouter::new()),
+                MultiplayerConfig::default(),
+            ));
+            let state = Arc::new(
+                BanchoGatewayState::new(accounts, sessions, presence, BanchoGatewayConfig::default())
+                    .with_multiplayer(multiplayer.clone()),
+            );
+            let room = multiplayer
+                .create_room(user.id, RoomSettings::new("prune".to_owned()), Timestamp::now())
+                .await
+                .unwrap();
+            let session_id = SessionId(42);
+            multiplayer.router().register_session(session_id, user.id);
+            Self {
+                state,
+                multiplayer,
+                user,
+                room_id: room.id,
+                session_id,
+            }
+        }
+
+        /// The session stops polling: last activity far beyond the
+        /// idle timeout.
+        fn go_idle(&self) {
+            let mut activity = self.state.activity.lock().unwrap();
+            activity.last_seen.insert(
+                self.session_id,
+                (self.user.id, Instant::now() - Duration::from_secs(3600)),
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn pruning_an_idle_session_starts_the_reconnect_grace() {
+        let f = Fixture::new().await;
+        f.go_idle();
+
+        f.state.prune_idle_sessions().await;
+
+        // The router session is gone and the player is marked
+        // disconnected in the room, starting the reconnect grace
+        // period (previously the grace period never began).
+        assert!(!f.multiplayer.router().is_online(f.user.id));
+        let full = f
+            .multiplayer
+            .get_full_room(f.user.id, f.room_id)
+            .await
+            .unwrap();
+        let player = full.player(f.user.id).unwrap();
+        assert!(!player.connected);
+        assert!(player.disconnected_at.is_some());
+        // The slot is kept for the grace period.
+        assert_eq!(full.player_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn pruning_keeps_the_player_connected_when_another_session_remains() {
+        let f = Fixture::new().await;
+        // A second session of the same user is still active.
+        f.state.presence.sign_in(
+            SessionId(43),
+            &f.user,
+            &nagoya_domain::ClientKind::Stable {
+                version: "b20240101.1".to_owned(),
+            },
+        );
+        f.go_idle();
+
+        f.state.prune_idle_sessions().await;
+
+        let full = f
+            .multiplayer
+            .get_full_room(f.user.id, f.room_id)
+            .await
+            .unwrap();
+        assert!(full.player(f.user.id).unwrap().connected);
     }
 }
