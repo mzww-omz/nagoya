@@ -194,10 +194,7 @@ pub async fn news() -> Response {
 /// implementation (the SignalR multiplayer hub answers an honest 404,
 /// docs/protocol/lazer.md), so the truthful listing is empty — no
 /// rooms exist. Authentication is required like osu-web's API group.
-pub async fn rooms(
-    State(state): State<Arc<LazerGatewayState>>,
-    headers: HeaderMap,
-) -> Response {
+pub async fn rooms(State(state): State<Arc<LazerGatewayState>>, headers: HeaderMap) -> Response {
     if let Err(response) = crate::chat::authenticate(&state, &headers).await {
         return response;
     }

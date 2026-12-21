@@ -40,6 +40,48 @@ All configuration is via environment variables or CLI flags
 | `NAGOYA_REPLAY_DIR` | unset | Local filesystem replay blob directory (stable `.osr` uploads, lazer spectator `.osr`, download); unset = replay storage/download disabled (honest 404) |
 | `NAGOYA_RIJNDAEL_PROVIDER` | unset | Optional path to the isolated Bouncy Castle `nagoya-legacy-crypto-provider` helper enabling stable score submission (v0.4.3); unset = endpoint answers honest 404 |
 | `NAGOYA_MAINTENANCE_INTERVAL_SECS` | `300` | Interval of the background task purging expired sessions and transitioning expired score tokens |
+| `NAGOYA_BEATMAP_PROVIDERS` | unset | v0.5.0: comma-separated priority-ordered provider chain (`local`, `official`, `mock`; first = highest priority). Unset = legacy single-provider `NAGOYA_BEATMAP_PROVIDER` mode |
+| `NAGOYA_BEATMAP_PROVIDER_TIMEOUT_SECS` | `10` | v0.5.0: per-attempt timeout for each chain member |
+| `NAGOYA_BEATMAP_MAX_ARCHIVE_BYTES` | `67108864` | v0.5.0: .osz download bound enforced by the chain (64 MiB) |
+
+### Beatmap provider chain (v0.5.0)
+
+`NAGOYA_BEATMAP_PROVIDERS` configures multiple interchangeable
+providers tried in priority order (first = highest). Members:
+
+- `local` — the operator's own authorized content directory
+  (`NAGOYA_BEATMAPS_DIR`); serves metadata, .osu files and beatmapsets
+  (search/details/.osz download). The provider re-verifies every
+  difficulty's MD5 against the advertised checksum at download time and
+  refuses to serve mismatched content.
+- `official` — the official osu! API with the operator's own OAuth
+  client credentials (`NAGOYA_OSU_CLIENT_ID`/`NAGOYA_OSU_CLIENT_SECRET`,
+  `official-api` cargo feature); metadata + .osu files, wrapped in rate
+  limiting, bounded retry and the persistent cache.
+- `mock` — the deterministic development mock (no real content).
+
+Chain semantics: the first member to answer successfully wins; a
+member answering "unknown" falls through to lower-priority members; when
+no member succeeds, any unavailability (including timeouts) is reported
+rather than "unknown" — the content may exist but could not be
+verified. Downloads above `NAGOYA_BEATMAP_MAX_ARCHIVE_BYTES` are
+rejected. Capability discovery: each member declares the ports it
+implements (metadata / files / sets); the server logs every member's
+capabilities at startup.
+
+Example — serve the operator's own content first, fall back to the
+official API for metadata:
+
+```sh
+NAGOYA_BEATMAP_PROVIDERS=local,official \
+NAGOYA_BEATMAPS_DIR=/srv/nagoya/beatmaps \
+NAGOYA_OSU_CLIENT_ID=… NAGOYA_OSU_CLIENT_SECRET=… \
+  nagoya run
+```
+
+Content licensing and redistribution rights remain the operator's
+responsibility (AGENTS.md §12); Nagoya never redistributes
+unauthorized content and hardcodes no third-party mirror.
 
 ## Database setup
 

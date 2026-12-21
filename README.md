@@ -108,7 +108,18 @@ cargo test --workspace --all-features
   chat channels/messages/updates, friends and blocks (v0.3.0 social layer:
   `GET/POST /api/v2/chat/channels…`, `POST /api/v2/chat/new`,
   `GET /api/v2/chat/updates`, `GET/POST /api/v2/friends`,
-  `GET/POST /api/v2/blocks`)
+  `GET/POST /api/v2/blocks`),
+  in-app experience endpoints (v0.5.0, integration-tested:
+  `GET /api/v2/users/{user}/{mode?}` profiles,
+  `GET /api/v2/search?mode=user`,
+  `GET /api/v2/users/{user}/scores/{best|recent|firsts|pinned}`,
+  `GET /api/v2/rankings/{mode}/{performance|score}`,
+  `GET /api/v2/scores/{id}` details,
+  `PUT/DELETE /api/v2/score-pins/{id}`,
+  `POST /api/v2/beatmapsets/{id}/favourites` +
+  `GET /api/v2/me/beatmapset-favourites`, honest empty
+  `GET /api/v2/rooms`; capability matrix:
+  `docs/research/lazer/in-app-audit.md`)
 - Shared social layer (v0.3.0): persistent friends, blocks, mutes,
   public/private channels, direct messages, reports and auditable
   moderation — one `nagoya-social` service consumed by both gateways

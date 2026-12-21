@@ -211,7 +211,10 @@ async fn provider_set_by_beatmap(
     score: &Score,
 ) -> Result<nagoya_domain::BeatmapSetMetadata, ()> {
     let provider = state.beatmaps.as_ref().ok_or(())?;
-    let metadata = provider.beatmap_by_id(score.beatmap_id).await.map_err(|_| ())?;
+    let metadata = provider
+        .beatmap_by_id(score.beatmap_id)
+        .await
+        .map_err(|_| ())?;
     let sets = state.beatmap_sets.as_ref().ok_or(())?;
     sets.set_by_id(metadata.beatmapset_id).await.map_err(|_| ())
 }

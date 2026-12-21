@@ -178,10 +178,7 @@ impl RankingService {
 
     /// A per-user score listing (v0.5.0): best / recent / firsts /
     /// pinned over the score repository.
-    pub async fn user_scores(
-        &self,
-        query: &UserScoresQuery,
-    ) -> Result<Page<Score>, RankingError> {
+    pub async fn user_scores(&self, query: &UserScoresQuery) -> Result<Page<Score>, RankingError> {
         if !query.category.supports(query.ruleset) {
             return Err(RankingError::UnsupportedCategory {
                 category: query.category,
@@ -200,7 +197,10 @@ impl RankingService {
         score_id: nagoya_domain::ScoreId,
         pinned: bool,
     ) -> Result<bool, RankingError> {
-        Ok(self.scores.set_score_pinned(user_id, score_id, pinned).await?)
+        Ok(self
+            .scores
+            .set_score_pinned(user_id, score_id, pinned)
+            .await?)
     }
 
     /// Whether the user has pinned the score (v0.5.0).

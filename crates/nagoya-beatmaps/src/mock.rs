@@ -363,11 +363,7 @@ impl crate::provider::BeatmapSetProvider for MockSetProvider {
         matched.sort_by_key(|set| set.beatmapset_id.get());
         let total = matched.len();
         let limit = query.limit.clamp(1, 100);
-        let sets_page = matched
-            .into_iter()
-            .skip(query.offset)
-            .take(limit)
-            .collect();
+        let sets_page = matched.into_iter().skip(query.offset).take(limit).collect();
         Ok(crate::provider::BeatmapSearchResult {
             sets: sets_page,
             total,

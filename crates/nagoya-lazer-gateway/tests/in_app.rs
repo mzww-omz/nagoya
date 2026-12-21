@@ -168,7 +168,10 @@ impl TestServer {
                 refill_per_sec: 10.0,
             },
         ));
-        let sessions = Arc::new(SessionService::new(storage.clone(), Duration::from_secs(3600)));
+        let sessions = Arc::new(SessionService::new(
+            storage.clone(),
+            Duration::from_secs(3600),
+        ));
         let presence = Arc::new(PresenceService::new());
         let scores = Arc::new(ScoreService::new(
             storage.clone(),
@@ -183,16 +186,11 @@ impl TestServer {
             sets.clone(),
         ));
 
-        let state = LazerGatewayState::new(
-            accounts,
-            sessions,
-            presence,
-            Duration::from_secs(3600),
-        )
-        .with_beatmaps(beatmaps)
-        .with_beatmap_sets(sets)
-        .with_ranking(ranking)
-        .with_favourites(favourites);
+        let state = LazerGatewayState::new(accounts, sessions, presence, Duration::from_secs(3600))
+            .with_beatmaps(beatmaps)
+            .with_beatmap_sets(sets)
+            .with_ranking(ranking)
+            .with_favourites(favourites);
         let state = Arc::new(state);
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -415,7 +413,9 @@ async fn profile_returns_real_stored_statistics() {
         .await;
 
     // By ID.
-    let response = server.get(&format!("/api/v2/users/{}", user_id.get()), None).await;
+    let response = server
+        .get(&format!("/api/v2/users/{}", user_id.get()), None)
+        .await;
     assert_eq!(response.status, 200);
     let body = response.json();
     assert_eq!(body["id"], user_id.get());
@@ -488,7 +488,9 @@ async fn user_search_matches_orders_and_bounds() {
     assert_eq!(data[1]["username"], "alice2");
 
     // Exact match ranks first.
-    let response = server.get("/api/v2/search?mode=user&query=alice2", None).await;
+    let response = server
+        .get("/api/v2/search?mode=user&query=alice2", None)
+        .await;
     let body = response.json();
     assert_eq!(body["user"]["data"][0]["username"], "alice2");
 
@@ -540,13 +542,13 @@ async fn user_score_listings_reflect_real_scores() {
     let best = response.json();
     let best = best.as_array().unwrap();
     assert_eq!(best.len(), 2, "one best score per beatmap");
-    let ids: Vec<u64> = best.iter().map(|s| s["beatmap_id"].as_u64().unwrap()).collect();
+    let ids: Vec<u64> = best
+        .iter()
+        .map(|s| s["beatmap_id"].as_u64().unwrap())
+        .collect();
     assert!(ids.contains(&BEATMAP_ID) && ids.contains(&BEATMAP_ID_2));
     // The beatmap-1 entry is Alice's better score.
-    let b1 = best
-        .iter()
-        .find(|s| s["beatmap_id"] == BEATMAP_ID)
-        .unwrap();
+    let b1 = best.iter().find(|s| s["beatmap_id"] == BEATMAP_ID).unwrap();
     assert_eq!(b1["id"], alice_best_b1.id.0);
     // Includes honored for profile listings.
     assert!(b1["user"]["username"].is_string());
@@ -555,7 +557,10 @@ async fn user_score_listings_reflect_real_scores() {
 
     // Recent: newest first, failed excluded by default.
     let response = server
-        .get(&format!("/api/v2/users/{alice}/scores/recent?mode=osu"), None)
+        .get(
+            &format!("/api/v2/users/{alice}/scores/recent?mode=osu"),
+            None,
+        )
         .await;
     let recent = response.json();
     let recent = recent.as_array().unwrap();
@@ -571,7 +576,10 @@ async fn user_score_listings_reflect_real_scores() {
 
     // Firsts: Alice holds position 1 only on beatmap 2.
     let response = server
-        .get(&format!("/api/v2/users/{alice}/scores/firsts?mode=osu"), None)
+        .get(
+            &format!("/api/v2/users/{alice}/scores/firsts?mode=osu"),
+            None,
+        )
         .await;
     let firsts = response.json();
     let firsts = firsts.as_array().unwrap();
@@ -580,7 +588,10 @@ async fn user_score_listings_reflect_real_scores() {
 
     // Pinned: empty until pinned.
     let response = server
-        .get(&format!("/api/v2/users/{alice}/scores/pinned?mode=osu"), None)
+        .get(
+            &format!("/api/v2/users/{alice}/scores/pinned?mode=osu"),
+            None,
+        )
         .await;
     assert_eq!(response.json().as_array().unwrap().len(), 0);
 
@@ -633,7 +644,9 @@ async fn rankings_are_paginated_and_sorted() {
     assert_eq!(ranking[0]["user"]["username"], "rank-bob");
 
     // Page beyond the results: empty ranking, no cursor.
-    let response = server.get("/api/v2/rankings/osu/performance?page=2", None).await;
+    let response = server
+        .get("/api/v2/rankings/osu/performance?page=2", None)
+        .await;
     let body = response.json();
     assert_eq!(body["ranking"].as_array().unwrap().len(), 0);
     assert!(body["cursor"].is_null());
@@ -645,7 +658,9 @@ async fn rankings_are_paginated_and_sorted() {
         .get("/api/v2/rankings/osu/performance?country=US", None)
         .await;
     assert_eq!(response.status, 400);
-    let response = server.get("/api/v2/rankings/nonsense/performance", None).await;
+    let response = server
+        .get("/api/v2/rankings/nonsense/performance", None)
+        .await;
     assert_eq!(response.status, 404);
 }
 
@@ -687,7 +702,9 @@ async fn score_details_and_pins_enforce_ownership() {
     assert_eq!(body["current_user_attributes"]["pin"], false);
 
     // Unknown score.
-    let response = server.get("/api/v2/scores/999999999", Some(&alice_token)).await;
+    let response = server
+        .get("/api/v2/scores/999999999", Some(&alice_token))
+        .await;
     assert_eq!(response.status, 404);
 
     // Pin own score: 204, idempotent, reflected in score JSON.
@@ -721,7 +738,10 @@ async fn score_details_and_pins_enforce_ownership() {
 
     // The pinned listing now contains the score.
     let response = server
-        .get(&format!("/api/v2/users/{alice}/scores/pinned?mode=osu"), Some(&alice_token))
+        .get(
+            &format!("/api/v2/users/{alice}/scores/pinned?mode=osu"),
+            Some(&alice_token),
+        )
         .await;
     let pinned = response.json();
     assert_eq!(pinned.as_array().unwrap().len(), 1);
@@ -831,7 +851,10 @@ async fn favourites_flow_end_to_end() {
         .get("/api/v2/me/beatmapset-favourites", Some(&token))
         .await;
     assert_eq!(response.status, 200);
-    assert_eq!(response.json()["beatmapset_ids"], serde_json::json!([SET_ID]));
+    assert_eq!(
+        response.json()["beatmapset_ids"],
+        serde_json::json!([SET_ID])
+    );
 
     // Set details reflect the viewer's state.
     let response = server
@@ -841,7 +864,9 @@ async fn favourites_flow_end_to_end() {
     assert_eq!(body["has_favourited"], true);
     assert_eq!(body["favourite_count"], 1);
     // Anonymous viewers see honest defaults.
-    let response = server.get(&format!("/api/v2/beatmapsets/{SET_ID}"), None).await;
+    let response = server
+        .get(&format!("/api/v2/beatmapsets/{SET_ID}"), None)
+        .await;
     assert_eq!(response.json()["has_favourited"], false);
 
     // The s=favourites search filter honors the marks (authenticated).
@@ -854,7 +879,9 @@ async fn favourites_flow_end_to_end() {
     assert_eq!(body["beatmapsets"][0]["has_favourited"], true);
 
     // Without a viewer the filter fails closed (empty, not an error).
-    let response = server.get("/api/v2/beatmapsets/search?s=favourites", None).await;
+    let response = server
+        .get("/api/v2/beatmapsets/search?s=favourites", None)
+        .await;
     assert_eq!(response.json()["total"], 0);
 
     // Unknown set: 404. Invalid action: 400.

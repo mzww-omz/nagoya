@@ -1062,11 +1062,7 @@ impl ScoreRepository for PostgresStorage {
         Ok(true)
     }
 
-    async fn score_pinned(
-        &self,
-        user_id: UserId,
-        score_id: ScoreId,
-    ) -> Result<bool, StorageError> {
+    async fn score_pinned(&self, user_id: UserId, score_id: ScoreId) -> Result<bool, StorageError> {
         let pinned: bool = sqlx::query(
             "SELECT EXISTS(SELECT 1 FROM score_pins WHERE user_id = $1 AND score_id = $2) AS p",
         )
@@ -1080,10 +1076,7 @@ impl ScoreRepository for PostgresStorage {
         Ok(pinned)
     }
 
-    async fn score_position(
-        &self,
-        score_id: ScoreId,
-    ) -> Result<Option<u32>, StorageError> {
+    async fn score_position(&self, score_id: ScoreId) -> Result<Option<u32>, StorageError> {
         // Resolve the score's bucket first (the ordering clause depends
         // on its category), then rank it within that bucket.
         let Some(score) = self.find_score(score_id).await? else {
@@ -1217,15 +1210,14 @@ impl nagoya_core::FavouriteRepository for PostgresStorage {
         .fetch_all(self.pool())
         .await
         .map_err(|e| StorageError::Other(e.to_string()))?;
-        let total: i64 = sqlx::query(
-            "SELECT COUNT(*) AS n FROM beatmapset_favourites WHERE user_id = $1",
-        )
-        .bind(user_id.get())
-        .fetch_one(self.pool())
-        .await
-        .map_err(|e| StorageError::Other(e.to_string()))?
-        .try_get("n")
-        .map_err(|e| StorageError::Other(e.to_string()))?;
+        let total: i64 =
+            sqlx::query("SELECT COUNT(*) AS n FROM beatmapset_favourites WHERE user_id = $1")
+                .bind(user_id.get())
+                .fetch_one(self.pool())
+                .await
+                .map_err(|e| StorageError::Other(e.to_string()))?
+                .try_get("n")
+                .map_err(|e| StorageError::Other(e.to_string()))?;
         let items = rows
             .iter()
             .map(|row| {
@@ -1245,15 +1237,14 @@ impl nagoya_core::FavouriteRepository for PostgresStorage {
         &self,
         set_id: nagoya_domain::BeatmapsetId,
     ) -> Result<u64, StorageError> {
-        let total: i64 = sqlx::query(
-            "SELECT COUNT(*) AS n FROM beatmapset_favourites WHERE beatmapset_id = $1",
-        )
-        .bind(set_id.get() as i64)
-        .fetch_one(self.pool())
-        .await
-        .map_err(|e| StorageError::Other(e.to_string()))?
-        .try_get("n")
-        .map_err(|e| StorageError::Other(e.to_string()))?;
+        let total: i64 =
+            sqlx::query("SELECT COUNT(*) AS n FROM beatmapset_favourites WHERE beatmapset_id = $1")
+                .bind(set_id.get() as i64)
+                .fetch_one(self.pool())
+                .await
+                .map_err(|e| StorageError::Other(e.to_string()))?
+                .try_get("n")
+                .map_err(|e| StorageError::Other(e.to_string()))?;
         Ok(total as u64)
     }
 }

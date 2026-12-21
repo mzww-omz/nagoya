@@ -205,11 +205,7 @@ enum LookupKey {
 }
 
 fn error_response(status: StatusCode, message: &str) -> Response {
-    (
-        status,
-        axum::Json(serde_json::json!({ "error": message })),
-    )
-        .into_response()
+    (status, axum::Json(serde_json::json!({ "error": message }))).into_response()
 }
 
 /// Find the profile user, enforcing the restricted policy (restricted
@@ -326,7 +322,10 @@ async fn count_pinned(state: &LazerGatewayState, user_id: UserId) -> u64 {
             partition: nagoya_domain::RankingPartition::Lazer,
             kind: nagoya_core::UserScoreKind::Pinned,
             include_fails: false,
-            page: nagoya_ranking::PageRequest { offset: 0, limit: 1 },
+            page: nagoya_ranking::PageRequest {
+                offset: 0,
+                limit: 1,
+            },
         };
         if let Ok(page) = ranking.user_scores(&query).await {
             total += page.total;
@@ -368,10 +367,7 @@ pub async fn search(
         // empty result set for that mode.
         let mut body = serde_json::Map::new();
         body.insert("total".to_owned(), serde_json::json!(0));
-        body.insert(
-            mode,
-            serde_json::json!({ "data": [], "total": 0 }),
-        );
+        body.insert(mode, serde_json::json!({ "data": [], "total": 0 }));
         return (StatusCode::OK, axum::Json(body)).into_response();
     }
     let limit = 50u32;

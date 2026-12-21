@@ -397,7 +397,8 @@ pub trait ScoreRepository: Send + Sync {
     ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, StorageError> {
         match sort {
             GlobalRankingSort::Performance => {
-                self.global_ranking(ruleset, category, partition, page).await
+                self.global_ranking(ruleset, category, partition, page)
+                    .await
             }
             GlobalRankingSort::Score => Err(StorageError::Other(
                 "score-sorted global ranking is not supported by this adapter".to_owned(),

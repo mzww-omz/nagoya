@@ -226,7 +226,13 @@ where
         self.scores.submit(user_id, submission).await.unwrap().score
     }
 
-    fn query(&self, user_id: UserId, kind: UserScoreKind, offset: u32, limit: u32) -> UserScoresQuery {
+    fn query(
+        &self,
+        user_id: UserId,
+        kind: UserScoreKind,
+        offset: u32,
+        limit: u32,
+    ) -> UserScoresQuery {
         UserScoresQuery {
             user_id,
             ruleset: Ruleset::Osu,
@@ -275,10 +281,18 @@ async fn user_score_listings_cover_all_kinds() {
     let alice = fixture.register("alice").await;
     let bob = fixture.register("bob").await;
 
-    fixture.seed(alice, "a1", BEATMAP_ID, 500_000, true, 10).await;
-    let alice_best = fixture.seed(alice, "a2", BEATMAP_ID, 900_000, true, 0).await;
-    let alice_b2 = fixture.seed(alice, "a3", BEATMAP_ID_2, 800_000, true, 0).await;
-    fixture.seed(alice, "a4", BEATMAP_ID_2, 100_000, false, 100).await;
+    fixture
+        .seed(alice, "a1", BEATMAP_ID, 500_000, true, 10)
+        .await;
+    let alice_best = fixture
+        .seed(alice, "a2", BEATMAP_ID, 900_000, true, 0)
+        .await;
+    let alice_b2 = fixture
+        .seed(alice, "a3", BEATMAP_ID_2, 800_000, true, 0)
+        .await;
+    fixture
+        .seed(alice, "a4", BEATMAP_ID_2, 100_000, false, 100)
+        .await;
     fixture.seed(bob, "b1", BEATMAP_ID, 990_000, true, 0).await;
 
     // Best: one per beatmap; the better beatmap-1 score wins.
@@ -350,8 +364,12 @@ async fn score_pins_are_owner_enforced_and_ordered() {
     let fixture = Fixture::memory();
     let alice = fixture.register("alice").await;
     let bob = fixture.register("bob").await;
-    let first = fixture.seed(alice, "p1", BEATMAP_ID, 900_000, true, 0).await;
-    let second = fixture.seed(alice, "p2", BEATMAP_ID_2, 800_000, true, 0).await;
+    let first = fixture
+        .seed(alice, "p1", BEATMAP_ID, 900_000, true, 0)
+        .await;
+    let second = fixture
+        .seed(alice, "p2", BEATMAP_ID_2, 800_000, true, 0)
+        .await;
     let foreign = fixture.seed(bob, "p3", BEATMAP_ID, 950_000, true, 0).await;
 
     // Unknown score and foreign score are rejected.
@@ -367,10 +385,22 @@ async fn score_pins_are_owner_enforced_and_ordered() {
         .unwrap());
 
     // Pin both own scores; display order follows pin order.
-    assert!(fixture.storage.set_score_pinned(alice, first.id, true).await.unwrap());
-    assert!(fixture.storage.set_score_pinned(alice, second.id, true).await.unwrap());
+    assert!(fixture
+        .storage
+        .set_score_pinned(alice, first.id, true)
+        .await
+        .unwrap());
+    assert!(fixture
+        .storage
+        .set_score_pinned(alice, second.id, true)
+        .await
+        .unwrap());
     // Idempotent.
-    assert!(fixture.storage.set_score_pinned(alice, first.id, true).await.unwrap());
+    assert!(fixture
+        .storage
+        .set_score_pinned(alice, first.id, true)
+        .await
+        .unwrap());
     assert!(fixture.storage.score_pinned(alice, first.id).await.unwrap());
     assert!(!fixture.storage.score_pinned(bob, first.id).await.unwrap());
 
@@ -384,7 +414,11 @@ async fn score_pins_are_owner_enforced_and_ordered() {
     assert_eq!(page.items[1].id, second.id);
 
     // Unpin removes the pin.
-    assert!(fixture.storage.set_score_pinned(alice, first.id, false).await.unwrap());
+    assert!(fixture
+        .storage
+        .set_score_pinned(alice, first.id, false)
+        .await
+        .unwrap());
     assert!(!fixture.storage.score_pinned(alice, first.id).await.unwrap());
     let page = fixture
         .storage
@@ -400,20 +434,38 @@ async fn score_position_reflects_the_leaderboard() {
     let fixture = Fixture::memory();
     let alice = fixture.register("alice").await;
     let bob = fixture.register("bob").await;
-    let alice_score = fixture.seed(alice, "s1", BEATMAP_ID, 900_000, true, 0).await;
+    let alice_score = fixture
+        .seed(alice, "s1", BEATMAP_ID, 900_000, true, 0)
+        .await;
     let bob_score = fixture.seed(bob, "s2", BEATMAP_ID, 990_000, true, 0).await;
-    let failed = fixture.seed(alice, "s3", BEATMAP_ID_2, 100_000, false, 100).await;
+    let failed = fixture
+        .seed(alice, "s3", BEATMAP_ID_2, 100_000, false, 100)
+        .await;
 
     // Bob's higher-pp score leads; Alice's is second.
-    assert_eq!(fixture.storage.score_position(bob_score.id).await.unwrap(), Some(1));
     assert_eq!(
-        fixture.storage.score_position(alice_score.id).await.unwrap(),
+        fixture.storage.score_position(bob_score.id).await.unwrap(),
+        Some(1)
+    );
+    assert_eq!(
+        fixture
+            .storage
+            .score_position(alice_score.id)
+            .await
+            .unwrap(),
         Some(2)
     );
     // Non-competitive and unknown scores have no position.
-    assert_eq!(fixture.storage.score_position(failed.id).await.unwrap(), None);
     assert_eq!(
-        fixture.storage.score_position(ScoreId(999_999)).await.unwrap(),
+        fixture.storage.score_position(failed.id).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        fixture
+            .storage
+            .score_position(ScoreId(999_999))
+            .await
+            .unwrap(),
         None
     );
 }
@@ -427,8 +479,12 @@ async fn global_ranking_sorts_by_performance_and_score() {
     // constructible with one beatmap; use two beatmaps so the orderings
     // differ: Alice has the higher total ranked score, Bob the higher
     // single pp.
-    fixture.seed(alice, "g1", BEATMAP_ID, 900_000, true, 0).await;
-    fixture.seed(alice, "g2", BEATMAP_ID_2, 900_000, true, 0).await;
+    fixture
+        .seed(alice, "g1", BEATMAP_ID, 900_000, true, 0)
+        .await;
+    fixture
+        .seed(alice, "g2", BEATMAP_ID_2, 900_000, true, 0)
+        .await;
     fixture.seed(bob, "g3", BEATMAP_ID, 990_000, true, 0).await;
 
     let performance = fixture
@@ -438,7 +494,10 @@ async fn global_ranking_sorts_by_performance_and_score() {
             RankingCategory::Vanilla,
             RankingPartition::Lazer,
             GlobalRankingSort::Performance,
-            PageRequest { offset: 0, limit: 50 },
+            PageRequest {
+                offset: 0,
+                limit: 50,
+            },
         )
         .await
         .unwrap();
@@ -457,7 +516,10 @@ async fn global_ranking_sorts_by_performance_and_score() {
             RankingCategory::Vanilla,
             RankingPartition::Lazer,
             GlobalRankingSort::Score,
-            PageRequest { offset: 0, limit: 50 },
+            PageRequest {
+                offset: 0,
+                limit: 50,
+            },
         )
         .await
         .unwrap();
@@ -479,11 +541,27 @@ async fn favourites_round_trip_through_the_repository() {
     assert!(!fixture.storage.is_favourite(alice, set_a).await.unwrap());
     assert_eq!(fixture.storage.favourite_count(set_a).await.unwrap(), 0);
 
-    fixture.storage.set_favourite(alice, set_a, true).await.unwrap();
-    fixture.storage.set_favourite(alice, set_b, true).await.unwrap();
-    fixture.storage.set_favourite(bob, set_a, true).await.unwrap();
+    fixture
+        .storage
+        .set_favourite(alice, set_a, true)
+        .await
+        .unwrap();
+    fixture
+        .storage
+        .set_favourite(alice, set_b, true)
+        .await
+        .unwrap();
+    fixture
+        .storage
+        .set_favourite(bob, set_a, true)
+        .await
+        .unwrap();
     // Idempotent.
-    fixture.storage.set_favourite(alice, set_a, true).await.unwrap();
+    fixture
+        .storage
+        .set_favourite(alice, set_a, true)
+        .await
+        .unwrap();
 
     assert!(fixture.storage.is_favourite(alice, set_a).await.unwrap());
     assert_eq!(fixture.storage.favourite_count(set_a).await.unwrap(), 2);
@@ -497,13 +575,23 @@ async fn favourites_round_trip_through_the_repository() {
 
     let page = fixture
         .storage
-        .favourites_page(alice, PageRequest { offset: 0, limit: 1 })
+        .favourites_page(
+            alice,
+            PageRequest {
+                offset: 0,
+                limit: 1,
+            },
+        )
         .await
         .unwrap();
     assert_eq!(page.total, 2);
     assert_eq!(page.items.len(), 1);
 
-    fixture.storage.set_favourite(alice, set_a, false).await.unwrap();
+    fixture
+        .storage
+        .set_favourite(alice, set_a, false)
+        .await
+        .unwrap();
     assert!(!fixture.storage.is_favourite(alice, set_a).await.unwrap());
     assert_eq!(fixture.storage.favourite_count(set_a).await.unwrap(), 1);
 }
@@ -557,8 +645,12 @@ mod postgres {
 
         let alice = fixture.register("Alice").await;
         let bob = fixture.register("bob").await;
-        fixture.seed(alice, "a1", BEATMAP_ID, 900_000, true, 0).await;
-        fixture.seed(alice, "a2", BEATMAP_ID_2, 800_000, true, 0).await;
+        fixture
+            .seed(alice, "a1", BEATMAP_ID, 900_000, true, 0)
+            .await;
+        fixture
+            .seed(alice, "a2", BEATMAP_ID_2, 800_000, true, 0)
+            .await;
         fixture.seed(bob, "b1", BEATMAP_ID, 990_000, true, 0).await;
 
         // Search.
@@ -591,7 +683,10 @@ mod postgres {
             .unwrap()
             .items
             .remove(0);
-        assert!(storage.set_score_pinned(alice, score.id, true).await.unwrap());
+        assert!(storage
+            .set_score_pinned(alice, score.id, true)
+            .await
+            .unwrap());
         assert!(!storage.set_score_pinned(bob, score.id, true).await.unwrap());
         assert!(storage.score_pinned(alice, score.id).await.unwrap());
         let page = storage
@@ -611,7 +706,10 @@ mod postgres {
                 RankingCategory::Vanilla,
                 RankingPartition::Lazer,
                 GlobalRankingSort::Score,
-                PageRequest { offset: 0, limit: 50 },
+                PageRequest {
+                    offset: 0,
+                    limit: 50,
+                },
             )
             .await
             .unwrap();
