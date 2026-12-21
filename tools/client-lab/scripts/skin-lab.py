@@ -475,6 +475,10 @@ FAMILIES = {
     "f01-no-ini": fam_f01_no_ini,
     "f02-v1.0": lambda: fam_f02_version("1.0"),
     "f02-v2.0": lambda: fam_f02_version("2.0"),
+    "f02-v2.1": lambda: fam_f02_version("2.1"),
+    "f02-v2.3": lambda: fam_f02_version("2.3"),
+    "f02-v2.5": lambda: fam_f02_version("2.5"),
+    "f02-v2.6": lambda: fam_f02_version("2.6"),
     "f02-v2.7": lambda: fam_f02_version("2.7"),
     "f02-latest": lambda: fam_f02_version("latest"),
     "f02-future": lambda: fam_f02_version("99.0"),
@@ -535,6 +539,14 @@ def expected_traces(family, entries):
         add("frame duration", "1000/20 = 50 ms per frame", "REFERENCE")
     if family == "f04-framerate-0":
         add("frame duration (rate 0)", "reference: 1000/frameCount (1 s total); nagoya strict: 60 fps default — PROFILE DIFFERENCE", "REFERENCE vs PROPOSED")
+    if family in ("f02-v2.1", "f02-v2.3", "f02-v2.5", "f02-v2.6"):
+        gates = {
+            "f02-v2.1": "taiko drum layout uses >=2.1 positions",
+            "f02-v2.3": "catch new catcher/comboburst enabled; fruit-ryuuta retired at >=2.3",
+            "f02-v2.5": "mania NoteBodyStyle default RepeatBottom; ExplosionScale/HoldNoteLightScale not forced to 1",
+            "f02-v2.6": "arrow-generic/warning/pause replace play-warningarrow at >=2.6",
+        }
+        add("version gate", gates[family], "REFERENCE (stable gate set UNKNOWN)")
     if family == "f05-audio":
         add("sample normal/hitnormal", "normal-hitnormal.wav before .mp3 before .ogg", "DOCUMENTED+REFERENCE")
     if family == "f05-banks":
