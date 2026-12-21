@@ -655,4 +655,121 @@ impl SocialRepository for MemoryStorage {
         }
         Ok(count)
     }
+
+    // --- notifications (v0.6.0) ---
+
+    async fn add_notification(
+        &self,
+        new: &nagoya_social::NewNotification,
+    ) -> Result<nagoya_social::Notification, StorageError> {
+        let mut inner = lock(self);
+        let id = inner.social.next_notification_id;
+        inner.social.next_notification_id = inner
+            .social
+            .next_notification_id
+            .checked_add(1)
+            .ok_or_else(|| StorageError::Other("notification ID space exhausted".to_owned()))?;
+        let notification = nagoya_social::Notification {
+            id: nagoya_social::NotificationId(id),
+            user_id: new.user_id,
+            name: new.name.clone(),
+            object_type: new.object_type.clone(),
+            object_id: new.object_id,
+            source_user_id: new.source_user_id,
+            details: new.details.clone(),
+            is_read: false,
+            created_at: new.created_at,
+        };
+        inner
+            .social
+            .notifications_by_id
+            .insert(id, notification.clone());
+        inner
+            .social
+            .notification_ids_by_user
+            .entry(new.user_id.get())
+            .or_default()
+            .push(id);
+        Ok(notification)
+    }
+
+    async fn list_notifications(
+        &self,
+        user_id: UserId,
+        limit: u32,
+        unread_only: bool,
+    ) -> Result<Vec<nagoya_social::Notification>, StorageError> {
+        let inner = lock(self);
+        let Some(ids) = inner.social.notification_ids_by_user.get(&user_id.get()) else {
+            return Ok(Vec::new());
+        };
+        let mut notifications: Vec<nagoya_social::Notification> = ids
+            .iter()
+            .rev()
+            .filter_map(|id| inner.social.notifications_by_id.get(id))
+            .filter(|n| !unread_only || !n.is_read)
+            .take(limit as usize)
+            .cloned()
+            .collect();
+        notifications.shrink_to_fit();
+        Ok(notifications)
+    }
+
+    async fn unread_notification_count(&self, user_id: UserId) -> Result<u64, StorageError> {
+        let inner = lock(self);
+        Ok(inner
+            .social
+            .notification_ids_by_user
+            .get(&user_id.get())
+            .map(|ids| {
+                ids.iter()
+                    .filter(|id| {
+                        inner
+                            .social
+                            .notifications_by_id
+                            .get(id)
+                            .is_some_and(|n| !n.is_read)
+                    })
+                    .count() as u64
+            })
+            .unwrap_or(0))
+    }
+
+    async fn mark_notifications_read(
+        &self,
+        user_id: UserId,
+        ids: &[nagoya_social::NotificationId],
+    ) -> Result<u64, StorageError> {
+        let mut inner = lock(self);
+        let mut count = 0;
+        for id in ids {
+            if let Some(notification) = inner.social.notifications_by_id.get_mut(&id.0) {
+                if notification.user_id == user_id && !notification.is_read {
+                    notification.is_read = true;
+                    count += 1;
+                }
+            }
+        }
+        Ok(count)
+    }
+
+    async fn mark_all_notifications_read(&self, user_id: UserId) -> Result<u64, StorageError> {
+        let mut inner = lock(self);
+        let mut count = 0;
+        let ids: Vec<u64> = inner
+            .social
+            .notification_ids_by_user
+            .get(&user_id.get())
+            .cloned()
+            .unwrap_or_default();
+        for id in ids {
+            if let Some(notification) = inner.social.notifications_by_id.get_mut(&id) {
+                if !notification.is_read {
+                    notification.is_read = true;
+                    count += 1;
+                }
+            }
+        }
+        Ok(count)
+    }
 }

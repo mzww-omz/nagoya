@@ -92,6 +92,11 @@ pub(crate) struct SocialInner {
     pub(crate) actions_by_id: HashMap<u64, nagoya_social::ModerationAction>,
     pub(crate) next_action_id: u64,
     pub(crate) silences: HashMap<i32, nagoya_social::Silence>,
+    /// Persistent per-user notifications (v0.6.0).
+    pub(crate) notifications_by_id: HashMap<u64, nagoya_social::Notification>,
+    /// Ordered notification IDs per user (ascending).
+    pub(crate) notification_ids_by_user: HashMap<i32, Vec<u64>>,
+    pub(crate) next_notification_id: u64,
 }
 
 /// The statistics bucket key: (user, ruleset, category, partition).
@@ -127,6 +132,7 @@ impl MemoryStorage {
                     next_message_id: 1,
                     next_report_id: 1,
                     next_action_id: 1,
+                    next_notification_id: 1,
                     ..SocialInner::default()
                 },
                 multiplayer: MultiplayerInner {

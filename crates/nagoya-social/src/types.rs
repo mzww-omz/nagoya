@@ -318,3 +318,46 @@ pub struct ModerationAction {
     pub created_at: Timestamp,
     pub expires_at: Option<Timestamp>,
 }
+
+/// A persistent notification identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NotificationId(pub u64);
+
+impl std::fmt::Display for NotificationId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// A persistent per-user notification (v0.6.0).
+///
+/// Contract evidence (primary): osu-web @ `110e9d0`
+/// `app/Transformers/NotificationTransformer.php` — the API exposes
+/// `id`, `name`, `created_at`, `object_type`, `object_id`,
+/// `source_user_id`, `is_read` and `details`.
+///
+/// Documented deviation: osu-web stores a shared `notifications` row
+/// plus per-user `user_notifications` read-state rows; Nagoya stores
+/// one row per recipient (notifications are generated per user, e.g.
+/// room invites and report resolutions), with `is_read` on the same
+/// row. The API response shape is unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notification {
+    pub id: NotificationId,
+    /// The recipient.
+    pub user_id: UserId,
+    /// The notification kind (e.g. `room_invite`, `report_resolved`).
+    pub name: String,
+    /// The related object kind, when any (e.g. `room`, `report`).
+    pub object_type: Option<String>,
+    /// The related object identifier, when any.
+    pub object_id: Option<i64>,
+    /// The user who caused the notification, when any.
+    pub source_user_id: Option<UserId>,
+    /// Opaque JSON object text with kind-specific details; gateways
+    /// embed it in the API response.
+    pub details: String,
+    /// Whether the recipient has acknowledged the notification.
+    pub is_read: bool,
+    pub created_at: Timestamp,
+}

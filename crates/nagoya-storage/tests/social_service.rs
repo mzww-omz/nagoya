@@ -998,3 +998,131 @@ async fn mark_channel_read_rejects_restricted_users() {
         "restricted users cannot update read state: {err:?}"
     );
 }
+
+// --- notifications (v0.6.0) ------------------------------------------------
+
+#[tokio::test]
+async fn notifications_persist_list_and_acknowledge() {
+    let f = Fixture::new().await;
+    let at = nagoya_domain::Timestamp::from_unix(1_000_000);
+
+    // Create notifications for alice (one from bob as source).
+    let n1 = f
+        .social
+        .notify_user(
+            f.alice,
+            "room_invite",
+            Some("room"),
+            Some(42),
+            Some(f.bob),
+            "{\"room_name\":\"test\"}",
+            at,
+        )
+        .await
+        .unwrap();
+    let n2 = f
+        .social
+        .notify_user(f.alice, "report_resolved", Some("report"), Some(7), None, "{}", at)
+        .await
+        .unwrap();
+    assert!(!n1.is_read);
+    assert_eq!(n1.source_user_id, Some(f.bob));
+
+    // Unread count reflects both.
+    assert_eq!(f.social.unread_notification_count(f.alice).await.unwrap(), 2);
+    assert_eq!(f.social.unread_notification_count(f.bob).await.unwrap(), 0);
+
+    // Listing is newest-first and per-user.
+    let list = f.social.list_notifications(f.alice, 10, false).await.unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].id, n2.id);
+    assert_eq!(list[1].id, n1.id);
+    assert!(f.social.list_notifications(f.bob, 10, false).await.unwrap().is_empty());
+
+    // Acknowledge one: idempotent, only the recipient's own rows.
+    assert_eq!(
+        f.social
+            .mark_notifications_read(f.alice, &[n1.id])
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        f.social
+            .mark_notifications_read(f.alice, &[n1.id])
+            .await
+            .unwrap(),
+        0
+    );
+    // Bob cannot acknowledge alice's notification.
+    assert_eq!(
+        f.social
+            .mark_notifications_read(f.bob, &[n2.id])
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(f.social.unread_notification_count(f.alice).await.unwrap(), 1);
+
+    // Unread-only listing.
+    let unread = f.social.list_notifications(f.alice, 10, true).await.unwrap();
+    assert_eq!(unread.len(), 1);
+    assert_eq!(unread[0].id, n2.id);
+
+    // Mark all read.
+    assert_eq!(f.social.mark_all_notifications_read(f.alice).await.unwrap(), 1);
+    assert_eq!(f.social.unread_notification_count(f.alice).await.unwrap(), 0);
+
+    // Persistence: a new service instance over the same storage sees
+    // the notifications and their read state.
+    let router2 = Arc::new(MessageRouter::new());
+    let social2 = SocialService::new(
+        f.storage.clone(),
+        f.storage.clone(),
+        router2,
+        SocialConfig::default(),
+    );
+    let list2 = social2.list_notifications(f.alice, 10, false).await.unwrap();
+    assert_eq!(list2.len(), 2);
+    assert!(list2.iter().all(|n| n.is_read));
+}
+
+#[tokio::test]
+async fn notifications_reject_invalid_input_and_restricted_recipients() {
+    let f = Fixture::new().await;
+    let at = nagoya_domain::Timestamp::from_unix(1_000_000);
+
+    // Empty name rejected.
+    assert!(f
+        .social
+        .notify_user(f.alice, "", None, None, None, "{}", at)
+        .await
+        .is_err());
+    // Over-long details rejected.
+    let long = "x".repeat(5000);
+    assert!(matches!(
+        f.social
+            .notify_user(f.alice, "n", None, None, None, &long, at)
+            .await,
+        Err(SocialError::TooLong { .. })
+    ));
+    // Unknown recipient rejected.
+    assert!(matches!(
+        f.social
+            .notify_user(UserId::new(999).unwrap(), "n", None, None, None, "{}", at)
+            .await,
+        Err(SocialError::NotFound)
+    ));
+    // Restricted recipient treated as nonexistent.
+    nagoya_social::SocialRepository::set_user_restricted(&*f.storage, f.carol, true)
+        .await
+        .unwrap();
+    let stored = f.storage.find_user_by_id(f.carol).await.unwrap().unwrap();
+    assert!(stored.user.restricted);
+    assert!(matches!(
+        f.social
+            .notify_user(f.carol, "n", None, None, None, "{}", at)
+            .await,
+        Err(SocialError::NotFound)
+    ));
+}
