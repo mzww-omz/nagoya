@@ -497,7 +497,9 @@ pub async fn handle_packet(
                     misses: u32::from(frame.num_miss),
                 };
                 if let Ok(true) = multiplayer.submit_score(user_id, room_id, score, now).await {
-                    state.multiplayer_score_frames.push(room_id, user_id, *frame);
+                    state
+                        .multiplayer_score_frames
+                        .push(room_id, user_id, *frame);
                 }
             }
             true
@@ -714,10 +716,9 @@ async fn translate_event(
             // Raw-forward the frame that produced this event (bancho.py
             // behavior), with the slot byte set server-side. The
             // per-session cursor keeps burst frames distinct.
-            if let Some(mut frame) =
-                state
-                    .multiplayer_score_frames
-                    .next_for(session.id, room_id, scorer)
+            if let Some(mut frame) = state
+                .multiplayer_score_frames
+                .next_for(session.id, room_id, scorer)
             {
                 if let Ok(room) = multiplayer.get_full_room(user_id, room_id).await {
                     if let Some(slot) = room.slot_of(scorer) {

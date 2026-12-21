@@ -529,12 +529,21 @@ async fn leaving_during_countdown_is_not_a_forfeit() {
     // without persisting a result (the match never reached play).
     let solo = f
         .service
-        .create_room(f.carol, RoomSettings::new("solo countdown".to_owned()), Fixture::t(4))
+        .create_room(
+            f.carol,
+            RoomSettings::new("solo countdown".to_owned()),
+            Fixture::t(4),
+        )
         .await
         .unwrap()
         .id;
     f.service
-        .select_beatmap(f.carol, solo, Some(BeatmapId::new(75).unwrap()), Fixture::t(4))
+        .select_beatmap(
+            f.carol,
+            solo,
+            Some(BeatmapId::new(75).unwrap()),
+            Fixture::t(4),
+        )
         .await
         .unwrap();
     f.service
@@ -737,7 +746,11 @@ async fn set_password_applies_full_settings_validation() {
     let f = Fixture::new().await;
     let room_id = f
         .service
-        .create_room(f.alice, RoomSettings::new("pw room".to_owned()), Fixture::t(0))
+        .create_room(
+            f.alice,
+            RoomSettings::new("pw room".to_owned()),
+            Fixture::t(0),
+        )
         .await
         .unwrap()
         .id;
@@ -1021,9 +1034,7 @@ async fn player_no_map_validates_phase_before_mutating() {
         .await
         .unwrap();
     assert!(matches!(
-        f.service
-            .player_no_map(f.bob, room_id, Fixture::t(3))
-            .await,
+        f.service.player_no_map(f.bob, room_id, Fixture::t(3)).await,
         Err(MultiplayerError::InvalidTransition(_))
     ));
     let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
@@ -1094,7 +1105,12 @@ async fn all_players_loaded_is_released_once_per_round() {
     let (events, _) = f.router.drain(SessionId(1));
     let releases = events
         .iter()
-        .filter(|e| matches!(e, nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }))
+        .filter(|e| {
+            matches!(
+                e,
+                nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }
+            )
+        })
         .count();
     assert_eq!(releases, 1);
 
@@ -1106,7 +1122,12 @@ async fn all_players_loaded_is_released_once_per_round() {
     let (events, _) = f.router.drain(SessionId(1));
     let releases = events
         .iter()
-        .filter(|e| matches!(e, nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }))
+        .filter(|e| {
+            matches!(
+                e,
+                nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }
+            )
+        })
         .count();
     assert_eq!(releases, 0);
 }
@@ -1144,9 +1165,10 @@ async fn departure_reevaluates_the_loading_barrier() {
         .await
         .unwrap();
     let (events, _) = f.router.drain(SessionId(1));
-    assert!(!events
-        .iter()
-        .any(|e| matches!(e, nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. })));
+    assert!(!events.iter().any(|e| matches!(
+        e,
+        nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }
+    )));
 
     // Carol departs mid-play: the survivors' barrier is re-evaluated
     // and released exactly once for both of them.
@@ -1158,7 +1180,12 @@ async fn departure_reevaluates_the_loading_barrier() {
         let (events, _) = f.router.drain(session);
         let releases = events
             .iter()
-            .filter(|e| matches!(e, nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }))
+            .filter(|e| {
+                matches!(
+                    e,
+                    nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }
+                )
+            })
             .count();
         assert_eq!(releases, 1, "session {session:?} gets one release");
     }
@@ -1169,9 +1196,10 @@ async fn departure_reevaluates_the_loading_barrier() {
         .await
         .unwrap();
     let (events, _) = f.router.drain(SessionId(1));
-    assert!(!events
-        .iter()
-        .any(|e| matches!(e, nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. })));
+    assert!(!events.iter().any(|e| matches!(
+        e,
+        nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }
+    )));
 }
 
 // --- duplicate events --------------------------------------------------------
@@ -1386,12 +1414,21 @@ async fn last_mid_play_departure_still_persists_the_result() {
     // Solo room: alice alone.
     let room_id = f
         .service
-        .create_room(f.alice, RoomSettings::new("solo play".to_owned()), Fixture::t(0))
+        .create_room(
+            f.alice,
+            RoomSettings::new("solo play".to_owned()),
+            Fixture::t(0),
+        )
         .await
         .unwrap()
         .id;
     f.service
-        .select_beatmap(f.alice, room_id, Some(BeatmapId::new(75).unwrap()), Fixture::t(1))
+        .select_beatmap(
+            f.alice,
+            room_id,
+            Some(BeatmapId::new(75).unwrap()),
+            Fixture::t(1),
+        )
         .await
         .unwrap();
     f.service
@@ -1426,7 +1463,10 @@ async fn last_mid_play_departure_still_persists_the_result() {
         .expect("final mid-play departure persists a result");
     assert_eq!(result.entries.len(), 1);
     assert_eq!(result.entries[0].user_id, f.alice);
-    assert_eq!(result.entries[0].readiness, nagoya_domain::Readiness::Failed);
+    assert_eq!(
+        result.entries[0].readiness,
+        nagoya_domain::Readiness::Failed
+    );
     assert_eq!(result.entries[0].score.unwrap().total_score, 1000);
     assert!(result.started_at.unix() <= result.ended_at.unix());
     assert_eq!(f.service.room_count(), 0);
@@ -1879,10 +1919,7 @@ async fn failed_result_persistence_is_retained_and_retried_by_cleanup() {
         .await
         .unwrap();
     service.set_ready(alice, room_id, true, t(1)).await.unwrap();
-    service
-        .start_match(alice, room_id, t(2))
-        .await
-        .unwrap();
+    service.start_match(alice, room_id, t(2)).await.unwrap();
     // Gateway-style immediate begin at the actual time.
     assert!(service.begin_play(room_id, t(2)).await.unwrap());
     service

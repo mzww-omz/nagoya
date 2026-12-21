@@ -499,8 +499,7 @@ impl MultiplayerService {
             // A room emptied by a final mid-play departure has no
             // occupied slots left; its retained forfeit entries still
             // constitute a complete result.
-            let all_done =
-                room.all_terminal() || (room.is_empty() && !room.forfeited.is_empty());
+            let all_done = room.all_terminal() || (room.is_empty() && !room.forfeited.is_empty());
             if room.phase != MatchPhase::Playing || !all_done {
                 return Ok(None);
             }
@@ -721,9 +720,10 @@ impl MultiplayerService {
             if player.connected {
                 return Ok(());
             }
-            if player.disconnected_at.is_some_and(|at| {
-                now.unix() - at.unix() >= self.config.reconnect_grace_seconds
-            }) {
+            if player
+                .disconnected_at
+                .is_some_and(|at| now.unix() - at.unix() >= self.config.reconnect_grace_seconds)
+            {
                 return Err(MultiplayerError::InvalidTransition(
                     "the reconnect grace period has elapsed",
                 ));
