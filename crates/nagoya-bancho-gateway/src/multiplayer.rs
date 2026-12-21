@@ -20,11 +20,13 @@
 //!   store the beatmap ID only.
 //! - Match IDs are truncated to the wire u16.
 //! - Live score frames are raw-forwarded per sender (bancho.py
-//!   behavior) via a bounded gateway-side cache keyed by
-//!   (room, user); the domain score remains authoritative. The domain
-//!   accuracy is computed from the frame's judgement counts with the
-//!   classic stable formula (geki/katu ignored — documented
-//!   approximation; bancho.py performs no score validation at all).
+//!   behavior) via a bounded gateway-side relay queue keyed by
+//!   (room, user) with per-session cursors, so each queued score
+//!   event forwards the frame that produced it; the domain score
+//!   remains authoritative. The domain accuracy is computed from the
+//!   frame's judgement counts with the classic stable formula
+//!   (geki/katu ignored — documented approximation; bancho.py
+//!   performs no score validation at all).
 //! - Failed/skipped slots keep the `playing` status byte (bancho.py
 //!   does not change slot status on fail/skip).
 //! - Lobby listings show full slot data for public rooms (bancho.py
@@ -53,41 +55,102 @@ use crate::handler::BanchoGatewayState;
 /// clients as `#multiplayer`).
 pub const MATCH_CHAT_CHANNEL: &str = "#multiplayer";
 
-/// Bounded cache of the last score frame per (room, user), used to
-/// raw-forward live score updates like the reference implementation.
+/// Bounded relay of raw score frames, used to raw-forward live score
+/// updates like the reference implementation.
+///
+/// Frames are queued per (room, scorer) in submission order — one
+/// entry per *accepted* score submission, so queue index i corresponds
+/// to the i-th `ScoreUpdated` event for that scorer. Each draining
+/// session keeps its own cursor, so every queued event forwards the
+/// frame that produced it. (Previously the cache held only the latest
+/// frame per (room, user), so a burst of frames arriving in one poll
+/// was forwarded as duplicates of the last frame.)
 #[derive(Debug, Default)]
 pub struct ScoreFrameCache {
-    frames: Mutex<HashMap<(u64, i32), ScoreFrame>>,
+    inner: Mutex<ScoreFrameCacheInner>,
 }
+
+#[derive(Debug, Default)]
+struct ScoreFrameCacheInner {
+    /// (room, scorer) -> frames of accepted submissions, in order.
+    queues: HashMap<(u64, i32), Vec<ScoreFrame>>,
+    /// (session, room, scorer) -> index of the next event's frame.
+    cursors: HashMap<(nagoya_domain::SessionId, u64, i32), usize>,
+}
+
+/// Maximum frames queued per (room, scorer) before the queue is
+/// dropped (the relay is a performance aid, never authoritative).
+const MAX_QUEUED_FRAMES: usize = 256;
 
 impl ScoreFrameCache {
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub fn put(&self, room_id: RoomId, user_id: UserId, frame: ScoreFrame) {
-        let mut frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
-        // Bounded: cap the cache; evict all entries when full (the
-        // cache is a performance aid, never authoritative).
-        if frames.len() >= 4096 {
-            frames.clear();
+    /// Queue the raw frame of an accepted score submission.
+    pub fn push(&self, room_id: RoomId, user_id: UserId, frame: ScoreFrame) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (room_id.0, user_id.get());
+        let full = inner
+            .queues
+            .get(&key)
+            .is_some_and(|queue| queue.len() >= MAX_QUEUED_FRAMES);
+        if full {
+            // Bounded: drop the queue and its cursors rather than
+            // grow without bound.
+            inner.queues.remove(&key);
+            inner
+                .cursors
+                .retain(|(_, rid, uid), _| *rid != key.0 || *uid != key.1);
         }
-        frames.insert((room_id.0, user_id.get()), frame);
+        inner.queues.entry(key).or_default().push(frame);
     }
 
-    pub fn get(&self, room_id: RoomId, user_id: UserId) -> Option<ScoreFrame> {
-        let frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
-        frames.get(&(room_id.0, user_id.get())).copied()
+    /// The frame produced by this session's next untranslated
+    /// `ScoreUpdated` event for the scorer, advancing the per-session
+    /// cursor. The cursor advances even when no frame is available
+    /// (evicted or not yet queued), so later events stay aligned with
+    /// their frames — a missed forward, never a misassociation.
+    pub fn next_for(
+        &self,
+        session_id: nagoya_domain::SessionId,
+        room_id: RoomId,
+        user_id: UserId,
+    ) -> Option<ScoreFrame> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let cursor = inner
+            .cursors
+            .entry((session_id, room_id.0, user_id.get()))
+            .or_default();
+        let index = *cursor;
+        *cursor += 1;
+        inner
+            .queues
+            .get(&(room_id.0, user_id.get()))
+            .and_then(|queue| queue.get(index))
+            .copied()
     }
 
+    /// Drop the queue and cursors of a scorer (they left the room).
     pub fn remove(&self, room_id: RoomId, user_id: UserId) {
-        let mut frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
-        frames.remove(&(room_id.0, user_id.get()));
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.queues.remove(&(room_id.0, user_id.get()));
+        inner
+            .cursors
+            .retain(|(_, rid, uid), _| *rid != room_id.0 || *uid != user_id.get());
     }
 
+    /// Drop all queues and cursors of a room (it closed).
     pub fn remove_room(&self, room_id: RoomId) {
-        let mut frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
-        frames.retain(|(rid, _), _| *rid != room_id.0);
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.queues.retain(|(rid, _), _| *rid != room_id.0);
+        inner.cursors.retain(|(_, rid, _), _| *rid != room_id.0);
+    }
+
+    /// Drop a session's cursors (it logged out or was pruned).
+    pub fn remove_session(&self, session_id: nagoya_domain::SessionId) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.cursors.retain(|(sid, _, _), _| *sid != session_id);
     }
 }
 
@@ -421,9 +484,11 @@ pub async fn handle_packet(
         }
         ClientPacket::MatchScoreUpdate(frame) => {
             if let Some(room_id) = multiplayer.user_room(user_id) {
-                // Cache the raw frame for raw-forwarding, then submit
-                // the domain score derived from it.
-                state.multiplayer_score_frames.put(room_id, user_id, *frame);
+                // Submit the domain score derived from the frame, then
+                // queue the raw frame for relay only when the submission
+                // was accepted: exact duplicates emit no ScoreUpdated
+                // event and must not enter the queue, or it would
+                // desync from the events.
                 let score = nagoya_domain::SlotScore {
                     total_score: frame.total_score.max(0) as u64,
                     accuracy: accuracy_from_frame(frame),
@@ -431,7 +496,9 @@ pub async fn handle_packet(
                     combo: u32::from(frame.current_combo),
                     misses: u32::from(frame.num_miss),
                 };
-                let _ = multiplayer.submit_score(user_id, room_id, score, now).await;
+                if let Ok(true) = multiplayer.submit_score(user_id, room_id, score, now).await {
+                    state.multiplayer_score_frames.push(room_id, user_id, *frame);
+                }
             }
             true
         }
@@ -644,9 +711,14 @@ async fn translate_event(
             user_id: scorer,
             ..
         } => {
-            // Raw-forward the sender's original frame (bancho.py
-            // behavior), with the slot byte set server-side.
-            if let Some(mut frame) = state.multiplayer_score_frames.get(room_id, scorer) {
+            // Raw-forward the frame that produced this event (bancho.py
+            // behavior), with the slot byte set server-side. The
+            // per-session cursor keeps burst frames distinct.
+            if let Some(mut frame) =
+                state
+                    .multiplayer_score_frames
+                    .next_for(session.id, room_id, scorer)
+            {
                 if let Ok(room) = multiplayer.get_full_room(user_id, room_id).await {
                     if let Some(slot) = room.slot_of(scorer) {
                         frame.slot_id = slot;

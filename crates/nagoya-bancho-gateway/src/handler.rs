@@ -133,8 +133,8 @@ pub struct BanchoGatewayState {
     /// multiplayer packets ignored. All room rules live in
     /// `nagoya-multiplayer` — this gateway only translates packets.
     pub multiplayer: Option<Arc<nagoya_multiplayer::MultiplayerService>>,
-    /// Bounded cache of raw score frames for raw-forwarding live
-    /// score updates (v0.6.0, bancho.py behavior).
+    /// Bounded relay of raw score frames for raw-forwarding live score
+    /// updates (v0.6.0, bancho.py behavior).
     pub multiplayer_score_frames: crate::multiplayer::ScoreFrameCache,
     pub config: BanchoGatewayConfig,
     activity: Mutex<ActivityTracker>,
@@ -773,6 +773,7 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
         }
         if let Some(multiplayer) = &state.multiplayer {
             multiplayer.router().unregister_session(session.id);
+            state.multiplayer_score_frames.remove_session(session.id);
             // Mark disconnected only when no session remains online.
             if state.presence.get(session.user_id).is_none() {
                 let _ = multiplayer

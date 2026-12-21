@@ -211,18 +211,22 @@ impl MultiplayerService {
 
     /// Submit a live score. Own slot only, playing phase, playing
     /// readiness. Exact duplicate reports are idempotent (no event).
+    /// Returns `Ok(true)` when the score was recorded and a
+    /// `ScoreUpdated` event was emitted, `Ok(false)` for an exact
+    /// duplicate (idempotent, no event) — gateways use this to keep
+    /// their raw-frame relay queues aligned with the events.
     pub async fn submit_score(
         &self,
         actor: UserId,
         room_id: RoomId,
         score: SlotScore,
         now: Timestamp,
-    ) -> Result<(), MultiplayerError> {
+    ) -> Result<bool, MultiplayerError> {
         self.load_user(actor).await?;
         if !score.validate() {
             return Err(MultiplayerError::InvalidScore);
         }
-        let (participants, duplicate) = {
+        let (participants, recorded) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room) = inner.rooms.get_mut(&room_id) else {
                 return Err(MultiplayerError::NotFound);
@@ -246,14 +250,14 @@ impl MultiplayerService {
                 ));
             }
             if player.live_score == Some(score) {
-                (room.participant_ids(), true)
+                (room.participant_ids(), false)
             } else {
                 player.live_score = Some(score);
                 room.last_activity = now;
-                (room.participant_ids(), false)
+                (room.participant_ids(), true)
             }
         };
-        if !duplicate {
+        if recorded {
             self.router.deliver(
                 &participants,
                 MultiplayerEvent::ScoreUpdated {
@@ -263,7 +267,7 @@ impl MultiplayerService {
                 },
             );
         }
-        Ok(())
+        Ok(recorded)
     }
 
     /// Mark the actor's play as finished. Playing phase only. When no
