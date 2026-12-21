@@ -47,9 +47,16 @@ impl TestServer {
         ));
         let presence = Arc::new(PresenceService::new());
         let signalr = SignalrState::new(Arc::new(MetadataRegistry::new()));
+        let multiplayer = Arc::new(nagoya_multiplayer::MultiplayerService::new(
+            storage.clone(),
+            storage.clone(),
+            Arc::new(nagoya_multiplayer::MultiplayerRouter::new()),
+            nagoya_multiplayer::MultiplayerConfig::default(),
+        ));
         let state = Arc::new(
             LazerGatewayState::new(accounts, sessions, presence, Duration::from_secs(3600))
-                .with_signalr(Arc::new(signalr)),
+                .with_signalr(Arc::new(signalr))
+                .with_multiplayer(multiplayer),
         );
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -283,13 +290,23 @@ async fn negotiate_requires_auth_and_issues_single_use_tokens() {
     .await;
     assert_eq!(response.status, 401);
 
-    // Unimplemented hubs answer honestly (spectator is implemented for
-    // replay upload since v0.4.3; multiplayer/referee remain 404).
+    // Implemented hubs negotiate successfully (metadata, spectator since
+    // v0.4.3, multiplayer since v0.7.0); only the referee hub remains
+    // an honest 404.
     let access = server.login("alice", "hunter2").await;
     let response = http_request(
         server.addr,
         "POST",
         "/signalr/multiplayer/negotiate?negotiateVersion=1",
+        &[("Authorization", &format!("Bearer {access}"))],
+        &[],
+    )
+    .await;
+    assert_eq!(response.status, 200);
+    let response = http_request(
+        server.addr,
+        "POST",
+        "/signalr/referee/negotiate?negotiateVersion=1",
         &[("Authorization", &format!("Bearer {access}"))],
         &[],
     )

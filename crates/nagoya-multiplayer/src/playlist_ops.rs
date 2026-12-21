@@ -464,6 +464,44 @@ impl MultiplayerService {
         Ok(())
     }
 
+    /// Report beatmap availability in any phase (the lazer
+    /// `ChangeBeatmapAvailability` flow, which also runs during the
+    /// countdown/load flow where the stable idle-only operation does
+    /// not apply). Unlike [`MultiplayerService::set_beatmap_available`]
+    /// this does not reset readiness. Participant only.
+    pub async fn report_beatmap_available(
+        &self,
+        actor: UserId,
+        room_id: RoomId,
+        has_beatmap: bool,
+        now: Timestamp,
+    ) -> Result<(), MultiplayerError> {
+        self.load_user(actor).await?;
+        let (participants, slot) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(room) = inner.rooms.get_mut(&room_id) else {
+                return Err(MultiplayerError::NotFound);
+            };
+            let Some(slot) = room.slot_of(actor) else {
+                return Err(MultiplayerError::NotInRoom);
+            };
+            let Some(player) = room.player_mut(actor) else {
+                return Err(MultiplayerError::NotInRoom);
+            };
+            if player.has_beatmap == has_beatmap {
+                return Ok(());
+            }
+            player.has_beatmap = has_beatmap;
+            room.last_activity = now;
+            (room.participant_ids(), slot)
+        };
+        self.router.deliver(
+            &participants,
+            MultiplayerEvent::SlotUpdated { room_id, slot },
+        );
+        Ok(())
+    }
+
     // --- rolls ------------------------------------------------------------
 
     /// Roll a random number in the room. Any participant may roll; the
