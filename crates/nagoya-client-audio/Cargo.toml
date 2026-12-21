@@ -8,3 +8,5 @@ rust-version.workspace = true
 
 [dependencies]
 nagoya-client-platform = { path = "../nagoya-client-platform" }
+cpal = "0.18"
+thiserror.workspace = true

@@ -55,7 +55,14 @@
 //! sample-accurate scheduler).
 
 mod correlation;
+pub mod engine;
 mod scheduler;
+pub mod wav;
 
 pub use correlation::{ClockCorrelation, CorrelationSegment};
+pub use engine::{
+    playback_request, AudioChannel, AudioClock, AudioEngine, AudioError, AudioMixer,
+    MixerTelemetry, PlaybackRequest,
+};
 pub use scheduler::{HitsoundCommand, SampleFrameScheduler, TriggerKind};
+pub use wav::{decode_wav, decode_wav_shared, encode_wav_i16, PcmBuffer, WavError, WavLimits};
