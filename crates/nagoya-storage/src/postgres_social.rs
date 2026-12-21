@@ -114,6 +114,29 @@ fn is_unique_violation(e: &sqlx::Error) -> bool {
     )
 }
 
+
+fn map_notification_row(
+    row: &sqlx::postgres::PgRow,
+) -> Result<nagoya_social::Notification, StorageError> {
+    let invalid = |msg: String| StorageError::Other(format!("invalid notification row: {msg}"));
+    let id: i64 = row.try_get("id").map_err(err)?;
+    let user_id: i32 = row.try_get("user_id").map_err(err)?;
+    let source_user_id: Option<i32> = row.try_get("source_user_id").map_err(err)?;
+    Ok(nagoya_social::Notification {
+        id: nagoya_social::NotificationId(
+            u64::try_from(id).map_err(|_| invalid("negative id".to_owned()))?,
+        ),
+        user_id: UserId::new(user_id).ok_or_else(|| invalid("invalid user_id".to_owned()))?,
+        name: row.try_get("name").map_err(err)?,
+        object_type: row.try_get("object_type").map_err(err)?,
+        object_id: row.try_get("object_id").map_err(err)?,
+        source_user_id: source_user_id.and_then(UserId::new),
+        details: row.try_get("details").map_err(err)?,
+        is_read: row.try_get("is_read").map_err(err)?,
+        created_at: Timestamp::from_unix(row.try_get("created_at").map_err(err)?),
+    })
+}
+
 #[async_trait]
 impl SocialRepository for PostgresStorage {
     async fn add_friend(
@@ -819,4 +842,95 @@ impl SocialRepository for PostgresStorage {
                 .map_err(err)?;
         Ok(result.rows_affected())
     }
+    // --- notifications (v0.6.0) ---
+
+    async fn add_notification(
+        &self,
+        new: &nagoya_social::NewNotification,
+    ) -> Result<nagoya_social::Notification, StorageError> {
+        let row = sqlx::query(
+            "INSERT INTO notifications
+                 (user_id, name, object_type, object_id, source_user_id, details, is_read, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7)
+             RETURNING id, user_id, name, object_type, object_id, source_user_id, details, is_read, created_at",
+        )
+        .bind(new.user_id.get())
+        .bind(&new.name)
+        .bind(&new.object_type)
+        .bind(new.object_id)
+        .bind(new.source_user_id.map(|u| u.get()))
+        .bind(&new.details)
+        .bind(new.created_at.unix())
+        .fetch_one(self.pool())
+        .await
+        .map_err(err)?;
+        map_notification_row(&row)
+    }
+
+    async fn list_notifications(
+        &self,
+        user_id: UserId,
+        limit: u32,
+        unread_only: bool,
+    ) -> Result<Vec<nagoya_social::Notification>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT id, user_id, name, object_type, object_id, source_user_id, details, is_read, created_at
+             FROM notifications
+             WHERE user_id = $1 AND ($2::BOOLEAN = FALSE OR is_read = FALSE)
+             ORDER BY id DESC
+             LIMIT $3",
+        )
+        .bind(user_id.get())
+        .bind(unread_only)
+        .bind(i64::from(limit))
+        .fetch_all(self.pool())
+        .await
+        .map_err(err)?;
+        rows.iter().map(map_notification_row).collect()
+    }
+
+    async fn unread_notification_count(&self, user_id: UserId) -> Result<u64, StorageError> {
+        let row = sqlx::query(
+            "SELECT COUNT(*) AS n FROM notifications WHERE user_id = $1 AND is_read = FALSE",
+        )
+        .bind(user_id.get())
+        .fetch_one(self.pool())
+        .await
+        .map_err(err)?;
+        let n: i64 = row.try_get("n").map_err(err)?;
+        Ok(n as u64)
+    }
+
+    async fn mark_notifications_read(
+        &self,
+        user_id: UserId,
+        ids: &[nagoya_social::NotificationId],
+    ) -> Result<u64, StorageError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let id_list: Vec<i64> = ids.iter().map(|id| id.0 as i64).collect();
+        let result = sqlx::query(
+            "UPDATE notifications SET is_read = TRUE
+             WHERE user_id = $1 AND is_read = FALSE AND id = ANY($2)",
+        )
+        .bind(user_id.get())
+        .bind(&id_list)
+        .execute(self.pool())
+        .await
+        .map_err(err)?;
+        Ok(result.rows_affected())
+    }
+
+    async fn mark_all_notifications_read(&self, user_id: UserId) -> Result<u64, StorageError> {
+        let result = sqlx::query(
+            "UPDATE notifications SET is_read = TRUE WHERE user_id = $1 AND is_read = FALSE",
+        )
+        .bind(user_id.get())
+        .execute(self.pool())
+        .await
+        .map_err(err)?;
+        Ok(result.rows_affected())
+    }
 }
+
