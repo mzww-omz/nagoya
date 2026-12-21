@@ -21,6 +21,15 @@ gameplay, verification, and an implementation roadmap.
 > [client skin conformance report](../../verification/client-skin-conformance.md)
 > records partial actual Stable/Lazer observations; same-fixture Nagoya
 > S2/S3 conformance remains pending.
+>
+> **Phase II (2026-12-21, branch `research/stable-skinning-phase2`):**
+> REA binary evidence is indexed in `binary-evidence-index.md`; the
+> normative compatibility contract is `skinning.md` §16; Phase II
+> runtime probes (macOS/Wine host-specific) are in
+> `client-skin-conformance.md` §7; new original specs are
+> `interaction-feedback.md` and `perceptual-performance.md`; culture
+> preservation/independence is governed by
+> [ADR-0017](../../adr/0017-culture-preservation-and-independent-design.md).
 
 ## Documents
 
@@ -39,12 +48,15 @@ gameplay, verification, and an implementation roadmap.
 | [skin-compatibility.md](skin-compatibility.md) | Skin conformance | Feature/evidence matrix (SK-F01…SK-F94), unresolved stable questions, profiles, independent expected traces, acceptance thresholds, and actual-client comparison method |
 | [skin-resource-catalog.md](skin-resource-catalog.md) | Skin resource catalog (2026-12-20) | Authoritative element catalog: all four rulesets (47/32/18/33 elements), Interface (161), Sounds (107), 104 skin.ini keys with wiki/reference/nagoya default comparison, fallback contracts (F-1…F-32), UNKNOWN/CONFLICTING register |
 | [skin-behavioral-tests.md](skin-behavioral-tests.md) | Skin test procedures (2026-12-20) | Reproducible headless conformance procedures (BT-C00…C17) and differential actual-client procedures (BT-D01…D15) with the `tools/client-lab/scripts/skin-lab.py` synthetic fixture toolkit |
-| [skin-implementation-gap-analysis.md](skin-implementation-gap-analysis.md) | Skin implementation audit (2026-12-20) | Discrepancies between the current `nagoya-client-skin`/`render`/`beatmap`/`audio` code and research findings (GAP-P01…P16, GAP-R01…R20, GAP-V01…V04, GAP-A01…A02, GAP-S01) with evidence, proposed changes, regression tests, priorities |
+| [skin-implementation-gap-analysis.md](skin-implementation-gap-analysis.md) | Skin implementation audit (2026-12-20; Phase II update 2026-12-21) | Discrepancies between the current `nagoya-client-skin`/`render`/`beatmap`/`audio` code and research findings (GAP-P01…P20, GAP-R01…R22, GAP-V01…V04, GAP-A01…A02, GAP-S01, GAP-I01…I03) with evidence, proposed changes, regression tests, priorities |
 | [skin-screen-coverage.md](skin-screen-coverage.md) | Full-client screen coverage (2026-12-20) | Per-screen legacy customization surface: startup, main menu, song select, gameplay ×4, pause/fail, ranking/results, replay, multiplayer, settings/skin selection, global overlays — every element filename with evidence class and verification procedure |
 | [skin-screen-compatibility-matrix.md](skin-screen-compatibility-matrix.md) | Screen support matrix (2026-12-20) | 53-row supported/partial/unsupported/unverified matrix vs the current implementation, with stable verification status and an 11-step macOS lab roadmap |
 | [ux-behavior.md](ux-behavior.md) | UX behavior research (2026-12-20) | Observable interaction characteristics: screen lifecycle, input responsiveness, transitions, scrolling, hover feedback, keyboard navigation, loading/error states, audio feedback, replay controls, skin switching; measurement procedures M7–M14 |
 | [stable-assembly-inspection.md](stable-assembly-inspection.md) | Stable binary inspection (2026-12-20) | Static metadata inspection of the actual osu!stable assemblies: architecture, protection mechanisms observed (and the resulting no-deobfuscation blocker), INSPECTED-STABLE functional findings (skin class hierarchy, config field names, enum numeric values convergent with the lazer reference), and the reproducible procedure |
-| [motion-system.md](motion-system.md) | Motion system proposal (2026-12-20) | Original configurable motion system [PROPOSED]: independently designed curves, durations, state machines, frame-rate independence, accessibility settings, old-skool/modern profiles sharing one motion core and the shared skin loader/resolver/gameplay/audio stack |
+| [binary-evidence-index.md](binary-evidence-index.md) | Binary evidence index (Phase II, 2026-12-21) | REA evidence IDs, artifact hashes/MVIDs, tool/provider versions, coverage/limitations, BINARY-INSPECTED skin/enum/native-boundary findings, source-of-truth policy and reproduction procedure |
+| [interaction-feedback.md](interaction-feedback.md) | Input and interaction feedback (Phase II, 2026-12-21) | Original Nagoya specification for input pipeline, feedback taxonomy/timing, navigation/search/scroll/modal/loading/error contracts, keyboard/pointer matrix, IT-01…IT-10 tests |
+| [perceptual-performance.md](perceptual-performance.md) | Perceptual performance (Phase II, 2026-12-21) | Measured headless microbenchmarks vs NOT MEASURED end-to-end metrics, 60/120/144/240 Hz budgets, instrumentation and PP-01…PP-08 procedures |
+| [motion-system.md](motion-system.md) | Motion system proposal (2026-12-20; Phase II §11) | Original configurable motion system [PROPOSED]: independently designed curves, durations, state machines, frame-rate independence, accessibility settings, old-skool/modern profiles sharing one motion core and the shared skin loader/resolver/gameplay/audio stack; Phase II adds interruption/cancellation/retargeting/concurrency/inconsistent-timing contracts and MT-11/MT-12 |
 | [gameplay-engine.md](gameplay-engine.md) | Gameplay engineering | Timestamp/clock domains, hit detection, judgement profiles, deterministic scheduling, object lifecycle, hitsounds, replay, mods, session consistency, quantitative targets, and G00–G21 tests |
 | [gameplay-verification.md](gameplay-verification.md) | Gameplay + skin verification | ADR-0006 evidence model, measurable V-metric thresholds, reproducible synthetic/actual-client procedures, stable boundary bracket, uncertainty controls, and milestone exit criteria |
 

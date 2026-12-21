@@ -1347,6 +1347,64 @@ lab evidence lives in `docs/verification/actual-client-report.md`.
 
 ---
 
+## 10. Phase II evidence update (2026-12-21)
+
+Binary metadata evidence acquired with REA (`binary-evidence-index.md`)
+corroborates the catalog and adds field/type detail without recovering
+encrypted strings or code. Stable runtime observations are host-specific
+(macOS/Wine) and do not override binary evidence.
+
+### 10.1 New BINARY-INSPECTED facts relevant to the catalog
+
+- `Skin.AllowTransparentColours` (`bool`) and `SkinOsu.TriangleColours`
+  exist in the stable assembly; their INI key spellings and semantics are
+  **UNKNOWN** (encrypted strings). Catalog §7 does not claim them as
+  documented keys.
+- `SkinOsu.ComboSoundBursts` is a generic collection of integers, not a
+  boolean — corroborates the documented `CustomComboBurstSounds` list type
+  and Nagoya gap GAP-P08.
+- `SkinOsu.Version` is `r8` (double) with a separate `isLatestVersion`
+  flag — corroborates numeric version parsing and the special `latest`
+  semantics.
+- `SkinMania` fields for `ColumnWidth`, `ColumnSpacing`,
+  `ColumnLineWidth`, `LightingNWidth`, `LightingLWidth` are generic
+  collections of floats; `SplitStagesFromSkin`, `flip`, and
+  `noteBodyStyle` are optional-value maps; `Columns`, `imageMap`,
+  `colours` are additional readable fields. This supports the catalog's
+  per-keycount/per-column breadth and flags that these settings are
+  keyed collections rather than flat scalars.
+- `SkinFruits` exposes three colour fields (`ColourHyperDash`,
+  `colourHyperDashAfterImage`, `colourHyperDashFruit`), corroborating the
+  three `[CatchTheBeat]` colour keys; exact optional/alpha behavior is
+  still behavior-level UNKNOWN.
+- Enum members confirmed by REA (`SampleSet`, `ComboBurstStyle`,
+  `ManiaNoteBodyStyle`, `ManiaSpecialStyle`, `SliderStyle`, `LoopTypes`,
+  `Origins`) match the catalog; numeric values remain from the
+  supplementary metadata reader / prior INSPECTED-STABLE record.
+
+### 10.2 Resolution status for catalog UNKNOWN/CONFLICTING items
+
+| Item | Phase II status |
+|---|---|
+| C-5 / U-3 animation timing | Positive integer `AnimationFramerate: 1` with three contiguous frames observed cycling R/G/B at ~0.9 s sampled interval per frame on macOS/Wine (F12). Host-specific; reference `1000/rate` remains REFERENCE; non-positive-rate stable behavior remains UNKNOWN. |
+| C-7 / U-18 combo colour list model | macOS/Wine F10 (Combo2 first, Combo1 duplicate, white hitcircle) showed first-object tint green = slot last-wins model; matches prior macOS Stable F02 observation. Lazer reference appends; stable Windows/contract remains UNKNOWN because strings/parser behavior are not readable in binary. Keep profile-selectable. |
+| C-24 / U-7 inline `//` comments | macOS/Wine F11 (`Combo2: 0,255,0 // comment`) parsed Combo2 (first-object green); reference strips inline comments. Stable contract still recorded as RUNTIME-OBSERVED host-specific; strict profile keeps full-line-only until Windows/binary evidence. |
+| U-13 transparency detection breadth | Palette+tRNS fully transparent hitcircle/approachcircle observed suppressed with no fallback in F13 on macOS/Wine; Nagoya still needs palette/16-bit detection (GAP-R12). |
+| U-14 `.osk` root-folder | Still UNKNOWN; not tested by Phase II runtime probes. |
+| C-1/C-2/C-3/C-4 counts | Remaining documentation inconsistencies fixed in Phase II: Interface = 161 (32 mod icons), Sounds = 107 concrete + 3 templates (110 rows), `[Colours]` = 17 keys, `[Mania]` = 61 keys. |
+| U-19 stable verification | Partial: macOS/Wine F10–F14 executed; audio, mania gameplay, Windows-target differences, and many screen families remain NOT TESTED/BLOCKED. |
+
+### 10.3 Catalog consistency fixes
+
+- `skin-screen-coverage.md` / `skin-screen-compatibility-matrix.md` /
+  `skin-implementation-gap-analysis.md` / `skin-compatibility.md` now use
+  **161 Interface elements (32 mod icons)** and **107 concrete + 3
+  template sounds** consistently with this catalog.
+- No element table rows were removed or downgraded; the Phase II binary
+  findings are additive.
+
+---
+
 *Catalog completeness: §4.1 osu! 47 rows, §4.2 osu!taiko 32 rows, §4.3 osu!catch 18 rows, §4.4
 osu!mania 33 rows, §5 Interface 161 rows, §6 Sounds 110 rows (107 concrete filenames + 3
 templates), §7 104 skin.ini keys. Counts verified by direct count of the pinned wiki pages;

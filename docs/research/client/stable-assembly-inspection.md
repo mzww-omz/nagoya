@@ -302,3 +302,33 @@ mania fixture.
 - `skin-resource-catalog.md` §7: mania key rows gain an
   INSPECTED-STABLE confirmation column note (via this document).
 - All other documents and findings: **unchanged and preserved**.
+
+---
+
+## 10. Phase II REA corroboration (2026-12-21)
+
+REA (`rea-dotnet-static` v1 / `rea-analysis-view` v1) was used as the
+primary binary evidence tool on the same `osu!.exe` SHA-256
+(`512b7f90…`), confirming the metadata counts and adding field/type
+detail. Full evidence IDs, coverage and limitations are in
+`binary-evidence-index.md`.
+
+- Confirmed `osu!gameplay.dll` and `osu!seasonal.dll` metadata shapes
+  and that `osu!auth.dll` is not managed (`cli-directory-absent`).
+- Confirmed the four readable skin types and added: `Skin.AllowTransparentColours`,
+  `SkinOsu.TriangleColours`, `SkinOsu.ComboSoundBursts` (generic integer
+  collection), `SkinOsu.Version` (`r8`) + `isLatestVersion`,
+  `SkinFruits` three colour fields, and `SkinMania` map/optional fields
+  (`SplitStagesFromSkin`, `Columns`, `imageMap`, `colours`, `flip`,
+  `noteBodyStyle`, plus generic float collections for widths/spacings).
+- Selected skin-type methods load **zero** `#US` string literals in REA's
+  decoded view; all literal filenames/extensions/config keys remain
+  unavailable without prohibited circumvention.
+- `inspect_managed_native_boundaries` listed 29 ModuleRefs including
+  BASS, FFmpeg 51-series, SDL2 and platform graphics declarations;
+  declarations only, not runtime proof.
+- ILSpy was not available in this session; the committed stdlib metadata
+  reader remained the supplementary tool for enum constant values.
+- **Source-of-truth policy:** readable binary metadata is the contract
+  source; macOS/Wine runtime observations are host-specific corroboration
+  and are not generalized to the Windows target.

@@ -362,6 +362,152 @@ def generate(out: Path) -> dict:
         )
     )
 
+    # ------------------------------------------------------------------
+    # Phase II (2026-12-21) diagnostic fixtures — original synthesized
+    # assets only. Each isolates one previously unresolved contract.
+    # ------------------------------------------------------------------
+
+    # F10: combo colour list model (slot last-wins vs append-in-file-order).
+    # File order is Combo2, Combo1, duplicate Combo1. Slot model yields
+    # [yellow, green] -> first-hit index 1 = green; append model yields
+    # [green, red, yellow] -> index 1 = red. White hitcircle is tinted.
+    combo_dup = {
+        "skin.ini": (
+            "Name: F10 Combo Order\nVersion: 2.0\n"
+            "[Colours]\n"
+            "Combo2: 0,255,0\n"
+            "Combo1: 255,0,0\n"
+            "Combo1: 255,255,0\n"
+        ).encode(),
+        "cursor.png": solid("cursor", 32, (255, 0, 255, 255)),
+        "hitcircle.png": disc(128, (255, 255, 255, 255)),
+        "hitcircleoverlay.png": transparent_png(128),
+        "approachcircle.png": transparent_png(128),
+        "default-0.png": transparent_png(64),
+    }
+    manifest.append(
+        write_fixture(
+            out,
+            "F10-combo-dup-order",
+            "Out-of-order Combo2/Combo1 plus duplicate Combo1; white hitcircle for tint probing.",
+            combo_dup,
+        )
+    )
+
+    # F11: inline // comment on a colour value. Combo2 is green only if
+    # the trailing comment is stripped; otherwise Combo2 is absent and
+    # the first-hit tint differs (slot/append models both expose this).
+    inline_color = {
+        "skin.ini": (
+            "Name: F11 Inline Colour\nVersion: 2.0\n"
+            "[Colours]\n"
+            "Combo1: 255,0,0\n"
+            "Combo2: 0,255,0 // trailing comment\n"
+            "Combo3: 0,0,255\n"
+        ).encode(),
+        "cursor.png": solid("cursor", 32, (0, 255, 255, 255)),
+        "hitcircle.png": disc(128, (255, 255, 255, 255)),
+        "hitcircleoverlay.png": transparent_png(128),
+        "approachcircle.png": transparent_png(128),
+        "default-0.png": transparent_png(64),
+    }
+    manifest.append(
+        write_fixture(
+            out,
+            "F11-inline-color",
+            "Inline // comment on Combo2 value; white hitcircle exposes whether Combo2 parsed.",
+            inline_color,
+        )
+    )
+
+    def bar(color: tuple[int, int, int]) -> bytes:
+        im = Image.new("RGB", (400, 20), color)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return buf.getvalue()
+
+    # F12: contiguous 3-frame scorebar animation at integer rate 1 fps.
+    anim_timing = {
+        "skin.ini": (
+            "Name: F12 Animation Timing\nVersion: 2.0\n"
+            "[General]\nAnimationFramerate: 1\n"
+        ).encode(),
+        "cursor.png": solid("cursor", 32, (128, 0, 255, 255)),
+        "scorebar-bg.png": transparent_bar(),
+        "scorebar-colour-0.png": bar((255, 0, 0)),
+        "scorebar-colour-1.png": bar((0, 255, 0)),
+        "scorebar-colour-2.png": bar((0, 0, 255)),
+    }
+    manifest.append(
+        write_fixture(
+            out,
+            "F12-animation-timing",
+            "Scorebar 3-frame red/green/blue animation with integer AnimationFramerate: 1 (1 s/frame reference).",
+            anim_timing,
+        )
+    )
+
+    # F13: palette PNG with tRNS alpha 0 for hitcircle (transparent
+    # suppression encoded in palette+tRNS rather than RGBA).
+    def palette_transparent_png(size: int = 128) -> bytes:
+        im = Image.new("P", (size, size), 0)
+        im.putpalette([255, 0, 0, 0, 255, 0] + [0, 0, 0] * 254)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG", transparency=0)
+        return buf.getvalue()
+
+    palette_transparent = {
+        "skin.ini": "Name: F13 Palette Transparent\nVersion: 2.0\n".encode(),
+        "cursor.png": solid("cursor", 32, (255, 255, 0, 255)),
+        "hitcircle.png": palette_transparent_png(128),
+        "hitcircleoverlay.png": transparent_png(128),
+        "approachcircle.png": palette_transparent_png(128),
+        "default-0.png": transparent_png(64),
+    }
+    manifest.append(
+        write_fixture(
+            out,
+            "F13-palette-transparent",
+            "Palette+tRNS fully transparent hitcircle/approachcircle; yellow cursor.",
+            palette_transparent,
+        )
+    )
+
+    # F14: reload base and updated packages (identical filenames, distinct
+    # marker colours). Used to test Ctrl+Alt+Shift+S reload scope.
+    reload_base = {
+        "skin.ini": "Name: F14 Reload\nVersion: 2.0\n".encode(),
+        "cursor.png": solid("cursor", 32, (255, 0, 0, 255)),
+        "hitcircle.png": disc(128, (255, 255, 255, 255)),
+        "hitcircleoverlay.png": transparent_png(128),
+        "approachcircle.png": transparent_png(128),
+        "default-0.png": transparent_png(64),
+    }
+    reload_updated = {
+        "skin.ini": "Name: F14 Reload Updated\nVersion: 2.0\n".encode(),
+        "cursor.png": solid("cursor", 32, (0, 255, 0, 255)),
+        "hitcircle.png": disc(128, (0, 255, 255, 255)),
+        "hitcircleoverlay.png": transparent_png(128),
+        "approachcircle.png": transparent_png(128),
+        "default-0.png": transparent_png(64),
+    }
+    manifest.append(
+        write_fixture(
+            out,
+            "F14-reload-base",
+            "Reload base: red cursor, white hitcircle.",
+            reload_base,
+        )
+    )
+    manifest.append(
+        write_fixture(
+            out,
+            "F14-reload-updated",
+            "Reload updated: green cursor, cyan hitcircle (same filenames as F14-reload-base).",
+            reload_updated,
+        )
+    )
+
     summary = {
         "generator": "tools/client-lab/scripts/make-skin-fixtures.py",
         "recipe": "deterministic synthesized PNG/WAV; no external assets",

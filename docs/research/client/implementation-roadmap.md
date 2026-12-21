@@ -663,3 +663,83 @@ The nagoya! client v0.1.0 is successful when:
    and skin OPEN items can be closed with authorized actual-client fixtures?
    Track them in `gameplay-verification.md` §8 and
    `skin-compatibility.md` §3 rather than assuming an answer.
+
+---
+
+## 11. Phase II prioritized implementation roadmap (2026-12-21)
+
+Derived from `skinning.md` §16, `skin-implementation-gap-analysis.md`,
+`interaction-feedback.md`, `motion-system.md` §11 and
+`perceptual-performance.md`. Priorities: **P0** existing content
+compatibility failure; **P1** major presentation/interaction issue;
+**P2** uncommon/edge case; **P3** optional modernization. Each item
+preserves the crate boundaries of ADR-0015/ADR-0017.
+
+### 11.1 P0 — compatibility correctness
+
+1. **Skin config defaults/types** (GAP-P04, P06, P07, P08, P11/P19,
+   P12): fix `HitCircleOverlap` default (-2), `AnimationFramerate`
+   timing semantics, combo colour list profiles, `CustomComboBurstSounds`
+   collection, full `[Mania]` key set with keyed/optional model and
+   coordinate transforms. Tests: extend F00–F09 conformance; profile
+   matrix; golden mania transforms.
+2. **Registry breadth + metadata** (GAP-R01–R05, R20, R22): full
+   catalog tables (47/32/18/33 gameplay + 161 Interface + 107 concrete
+   sounds), per-element origin/anchor/blend/size/version/timing/loop
+   metadata, correct pippidon/catcher names, cursor family, animation
+   timing classes and separators. Tests: catalog-coverage assertions +
+   F02/F04/F12/F15–F17 fixtures.
+3. **Sample lookup parity** (GAP-R07): `taiko-` prefix, `Gameplay/`
+   prefix/basename fallback, custom-bank filtering, layered suppression,
+   loop metadata; tests with marker tones.
+4. **Beatmap-local skin provider** (GAP-R14): `.osu`-based config,
+   disabled HD/version/mania config, offset-inclusive combo index,
+   independent skin/colour/hitsound switches; real `.osz` fixtures.
+
+### 11.2 P1 — presentation/interaction quality
+
+5. **Cache-backed resolution** (GAP-R21/R18): encoded/decoded/plan
+   caches keyed by package hash/generation; remove per-lookup PNG
+   decode from hot path; benchmark before/after (current 1024² lookup
+   ~0.73 ms MEASURED).
+6. **Motion core** (GAP-I01, `motion-system.md` §11): implement
+   `MotionCore`/curves/state machines/config/accessibility with MT-01…MT-12
+   headless tests; keep chrome motion separate from skin timing.
+7. **Interaction feedback router** (GAP-I02, `interaction-feedback.md`):
+   typed feedback events, press/release/focus/repeat/deferral rules,
+   pending indicator, loading/error states; IT-01…IT-10 tests.
+8. **Backend instrumentation/perceptual targets** (GAP-I03,
+   `perceptual-performance.md`): frame-time histogram, input telemetry,
+   texture-upload timing, audio lateness/underrun/drift counters,
+   PP-01…PP-08 procedures; establish 60/120/144/240 Hz budgets on
+   reference hosts.
+
+### 11.3 P2 — edge cases and robustness
+
+9. Profile-selected parsing divergences (GAP-P01–P05, P13, P16):
+   explicit `strict` / `legacy-public` / `lazer-reference` /
+   `stable-compat` selection; never silently blend.
+10. Resolution edge cases (GAP-R09–R13, R15–R17): case fallback,
+    root-folder policy, interlaced/palette/16-bit PNG, jpg formats,
+    spinner style gates, slider coherence rules.
+11. `AllowTransparentColours` (GAP-P17) after evidence; palette/16-bit
+    transparency detection (GAP-R12, macOS/Wine F13 corroboration).
+
+### 11.4 P3 — optional modernization / deferred
+
+12. `TriangleColours`/unknown stable maps as diagnostics (GAP-P18);
+    reload shortcut UI + M12 reload-scope matrix (GAP-S01, F14
+    inconclusive); interface sound wiring; theme/skin selection UI;
+    accessibility shortcut editor.
+
+### 11.5 Verification gates
+
+- Headless conformance suite (existing 218 tests across skin/render/
+  input/audio) extended with new fixture families and property tests.
+- REA/binary evidence index updated when new metadata is acquired; no
+  decompilation/asset extraction.
+- Actual-client procedures executed per `skin-behavioral-tests.md` §4
+  and classified PASS/FAIL/BLOCKED/NOT TESTED; macOS/Wine observations
+  remain host-specific, Windows target/readable binary evidence remains
+  source of truth.
+- No proprietary assets or copied code committed (ADR-0017).

@@ -155,3 +155,81 @@ packages installed into Stable. `MANIFEST.json` in the git-ignored
   report, the fixture generator
   (`tools/client-lab/scripts/make-skin-fixtures.py`) and its documented
   hashes are committed.
+
+---
+
+## 7. Phase II diagnostic probes (2026-12-21, macOS/Wine host-specific)
+
+Scope: five additional original synthetic fixtures (`F10`–`F14`, generated
+by the committed `make-skin-fixtures.py`, recipe in `skinning.md` §13)
+run against the actual Stable client on the macOS laboratory host
+(`Stable40` build `b20261118.1`, `osu!.exe` SHA-256
+`512b7f90…37f37e6`, Whisky 4.8.11 / Wine 11.19, macOS 27.2.1 arm64,
+1470×956 logical window, guest mode, `HighResolution=0`,
+`UseSkinCursor=1`).
+
+**Host-specific evidence policy.** These are **RUNTIME-OBSERVED** results
+on a Wine/macOS host. The mission owner confirmed that fine-grained
+stable behavior can differ from the Windows target; readable
+reverse-engineered binary evidence (`binary-evidence-index.md`) is the
+source of truth where available. None of the results below is promoted
+to a universal Windows-stable contract.
+
+### 7.1 Fixture hashes (committed generator; same `.osk` byte identity)
+
+| Fixture | Purpose | `.osk` SHA-256 |
+|---|---|---|
+| `F10-combo-dup-order` | Out-of-order `Combo2`/`Combo1` + duplicate `Combo1`; white hitcircle for tint probing | `8e70e6d398277bc12f306dcbbe7b7af27a0a82f0fc06134c4f2dac5d3db56184` |
+| `F11-inline-color` | `Combo2: 0,255,0 // trailing comment`; white hitcircle | `e8fadda59b53b0d641323efae6032e665a1d4d7cc700bed2f3dbd9601e323a6a` |
+| `F12-animation-timing` | Scorebar 3-frame R/G/B contiguous animation; `AnimationFramerate: 1` | `336eea7c81c35398ec72dd3954f03793893a37973c325ea7df5fe3075958cc3e` |
+| `F13-palette-transparent` | Palette+tRNS fully transparent hitcircle/approachcircle; yellow cursor | `c862cde55bbe5638ef3b4a3859001328f89095a37d35e1c25478fd1d23b28fc1` |
+| `F14-reload-base` | Reload base: red cursor, white hitcircle | `317ce2f1d1eeeb1601b644f5dc1b4701d6bd42021da949f93e1d81b0a3418cdd` |
+| `F14-reload-updated` | Same filenames: green cursor, cyan hitcircle | `cff2c9a656208c368214b84627f52ad37403f9de42d0cd807c6ac8e842d2332b` |
+
+Generator command: `python3 tools/client-lab/scripts/make-skin-fixtures.py`
+(18 fixtures total; deterministic bytes; no external assets). Raw
+captures/logs are under `tools/client-lab/work/macos/logs/skin-phase2-*`
+and `experiments/*-skin-phase2-*` (git-ignored).
+
+### 7.2 Procedure
+
+Committed driver:
+`python3 tools/client-lab/macos/skin_phase2_probe.py <fixture> --tag <tag>
+--seconds <n> --interval <s> [--reload-updated <fixture>]`.
+
+It installs the fixture as a normal folder under the lab prefix `Skins/`,
+selects it via configuration (`Skin`, `HighResolution`, `UseSkinCursor`),
+launches the actual client through `lab.py` without requiring login,
+imports/uses the synthetic `9201` beatmap through the client's normal
+file-argument path, enters song select, selects `Nagoya Lab Replay`,
+captures parked-cursor frames and timestamped gameplay frames, and for
+`--reload-updated` overwrites the same skin folder and sends
+`Ctrl+Alt+Shift+S` at song select. No client binary, validation or
+integrity check was modified.
+
+Procedure notes: stable song-select search filters when the query is
+committed with Return; the driver selects the map panel directly first
+and only falls back to search. All observations are from captured
+window frames (pixel classification) and OCR.
+
+### 7.3 Results
+
+| Fixture / assertion | Result | Observed logical outcome | Evidence class / limitation |
+|---|---|---|---|
+| **F10** duplicate/out-of-order combo colour model | **PASS** (observation) | First hit circle (combo number 1) rendered **green** `(0,255,0)`, consistent with slot model `[Combo1 last-wins=yellow, Combo2=green]` and first-object combo index 1 selecting green; append model `[green, red, yellow]` would select red. | RUNTIME-OBSERVED macOS/Wine. Matches prior macOS Stable F02 and conflicts with lazer append reference. Stable Windows contract remains UNKNOWN; strict/legacy/lazer profiles stay selectable. |
+| **F11** inline `//` comment on colour value | **PASS** (observation) | `Combo2: 0,255,0 // trailing comment` parsed (first hit circle green), i.e. inline comment stripped before value parse. | RUNTIME-OBSERVED macOS/Wine; matches REFERENCE `LegacyDecoder.StripComments`. Stable contract still UNKNOWN until Windows/binary evidence. |
+| **F12** integer `AnimationFramerate: 1` timing | **PASS** (timing observation) | Scorebar-colour cycled R→G→B→R… with ~0.88–0.90 s sampled duration per frame at 0.1 s capture cadence (~1 s per frame expected from `1000/rate`). Three contiguous frames looped; no gap. | RUNTIME-OBSERVED macOS/Wine; capture cadence 0.1 s, not millisecond-precise. Non-positive/absent rate semantics NOT TESTED; per-element exceptions remain REFERENCE/UNKNOWN. |
+| **F13** palette+tRNS transparent suppression | **PASS** | Fully transparent palette+tRNS hitcircle/approachcircle produced no circle and no fallback classic circle; cursor rendered. | RUNTIME-OBSERVED macOS/Wine. Confirms documented suppression extends to palette+tRNS on this host; Nagoya implementation still lacks detection (GAP-R12). |
+| **F14** skin reload via `Ctrl+Alt+Shift+S` at song select | **BLOCKED / INCONCLUSIVE** | Folder files were replaced (cursor red→green, hitcircle white→cyan) and the chord was delivered (`keycode 1` with Control+Option+Shift); parked cursor remained **red** before and after; no visible reload. | RUNTIME-OBSERVED negative on macOS/Wine; cannot distinguish host/chord delivery from stable reload caching/deferral. Do not conclude Windows behavior. Reload scope remains UNKNOWN (M12). |
+| **Audio / mania / other screens** | **NOT TESTED / BLOCKED** | No calibrated audio capture; no mania map driven; broader screen families not run. | Standing limitations §6. |
+
+### 7.4 Evidence retention and limits
+
+- Captures, logs and `result.json` remain git-ignored; this report commits
+  only fixture recipes, hashes, procedures and classifications.
+- Frame classification used pure-colour pixel counts in the central
+  playfield and scorebar regions; marker colours are synthesized and
+  distinct.
+- macOS/Wine observations are not used to close OPEN items as universal
+  stable facts. They refine host-specific behavior and corroborate
+  reference/binary metadata where aligned.
