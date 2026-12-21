@@ -1,5 +1,16 @@
 //! `GET /api/v2/users/lookup/` and `GET /api/v2/users/?ids[]=…` —
-//! authenticated user lookup (v0.4.3).
+//! authenticated user lookup (v0.4.3), plus the v0.5.0 in-app
+//! experience endpoints:
+//!
+//! - `GET /api/v2/users/{user}/{mode?}` — the user profile
+//!   (`GetUserRequest`: id or `@username`/`key=username` lookup,
+//!   optional ruleset; response carries `statistics` and
+//!   `statistics_rulesets` from real stored data).
+//! - `GET /api/v2/search?mode=user&query=…` — user search
+//!   (`SearchUsersRequest`).
+//! - `GET /api/v2/users/{user}/scores/{type}` — best / recent /
+//!   firsts / pinned score listings (`GetUserScoresRequest`,
+//!   offset+limit pagination, `include_fails`).
 //!
 //! Contract evidence: ppy/osu @ `88a1332`
 //! `osu.Game/Online/API/Requests/LookupUsersRequest.cs`
@@ -14,7 +25,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::{RawQuery, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use nagoya_auth::SessionToken;
@@ -158,6 +169,349 @@ pub async fn lookup_users(
         });
     }
     (StatusCode::OK, axum::Json(UsersResponse { users })).into_response()
+}
+
+/// Resolve the profile lookup segment: a numeric id, an
+/// `@`-prefixed username, or a plain username when `key=username`
+/// (ppy/osu `GetUserRequest` `LookupType`; osu-web
+/// `FindForProfilePage::find`).
+fn resolve_lookup(segment: &str, key: Option<&str>) -> Result<LookupKey, Response> {
+    if let Some(name) = segment.strip_prefix('@') {
+        return Ok(LookupKey::Username(name.to_owned()));
+    }
+    if key == Some("username") {
+        return Ok(LookupKey::Username(segment.to_owned()));
+    }
+    if key == Some("id") {
+        return segment
+            .parse::<i32>()
+            .ok()
+            .and_then(UserId::new)
+            .map(LookupKey::Id)
+            .ok_or_else(|| error_response(StatusCode::NOT_FOUND, "user not found"));
+    }
+    // No key: id lookup first, then username (osu-web behavior).
+    if let Ok(id) = segment.parse::<i32>() {
+        if let Some(user_id) = UserId::new(id) {
+            return Ok(LookupKey::Id(user_id));
+        }
+    }
+    Ok(LookupKey::Username(segment.to_owned()))
+}
+
+enum LookupKey {
+    Id(UserId),
+    Username(String),
+}
+
+fn error_response(status: StatusCode, message: &str) -> Response {
+    (status, axum::Json(serde_json::json!({ "error": message }))).into_response()
+}
+
+/// Find the profile user, enforcing the restricted policy (restricted
+/// accounts are treated as nonexistent — 404, never 403).
+async fn find_profile_user(
+    state: &LazerGatewayState,
+    key: &LookupKey,
+) -> Result<nagoya_domain::User, Response> {
+    let stored = match key {
+        LookupKey::Id(id) => state.accounts.find_user(*id).await.ok().flatten(),
+        LookupKey::Username(name) => state
+            .accounts
+            .find_user_by_username(name)
+            .await
+            .ok()
+            .flatten(),
+    };
+    match stored {
+        Some(user) if !user.restricted => Ok(user),
+        _ => Err(error_response(StatusCode::NOT_FOUND, "user not found")),
+    }
+}
+
+/// `GET /api/v2/users/{user}` — the user profile (v0.5.0).
+pub async fn get_user(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(lookup): Path<String>,
+    RawQuery(raw): RawQuery,
+) -> Response {
+    profile_response(state, &lookup, None, raw.as_deref()).await
+}
+
+/// `GET /api/v2/users/{user}/{mode}` — the user profile for a ruleset.
+pub async fn get_user_with_mode(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path((lookup, mode)): Path<(String, String)>,
+    RawQuery(raw): RawQuery,
+) -> Response {
+    profile_response(state, &lookup, Some(&mode), raw.as_deref()).await
+}
+
+/// The shared profile implementation (v0.5.0).
+///
+/// Contract: ppy/osu @ `88a1332` `GetUserRequest`
+/// (`users/{Lookup}/{Ruleset?.ShortName}?key=…`) and `APIUser`;
+/// ppy/osu-web @ `110e9d0` `UsersController@show` (UserExtended with
+/// `statistics` + `statistics_rulesets` includes). Nagoya honors the
+/// field subset backed by real stored data; unset fields are omitted.
+/// Public endpoint (osu-web profiles are public); restricted accounts
+/// answer 404.
+async fn profile_response(
+    state: Arc<LazerGatewayState>,
+    lookup: &str,
+    mode: Option<&str>,
+    raw_query: Option<&str>,
+) -> Response {
+    let ruleset = match mode {
+        None => None,
+        Some(mode) => match crate::models::ruleset_from_short_name(mode) {
+            Some(ruleset) => Some(ruleset),
+            None => return error_response(StatusCode::NOT_FOUND, "unknown ruleset"),
+        },
+    };
+    let key_param = raw_query.and_then(|raw| {
+        raw.split('&').find_map(|pair| {
+            let (k, v) = pair.split_once('=')?;
+            (k == "key").then(|| v.to_owned())
+        })
+    });
+    let key = match resolve_lookup(lookup, key_param.as_deref()) {
+        Ok(key) => key,
+        Err(response) => return response,
+    };
+    let user = match find_profile_user(&state, &key).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+
+    let mut body = crate::models::user_compact_json(&state, &user);
+    // Statistics for the requested ruleset (default osu) and the
+    // ruleset-keyed map — both from real stored PlayerStatistics.
+    let default_ruleset = ruleset.unwrap_or(nagoya_domain::Ruleset::Osu);
+    if let Some(ranking) = state.ranking.as_ref() {
+        if let Ok(Some(stats)) = ranking
+            .player_statistics(
+                user.id,
+                default_ruleset,
+                nagoya_domain::RankingCategory::Vanilla,
+                nagoya_domain::RankingPartition::Lazer,
+            )
+            .await
+        {
+            body["statistics"] = crate::models::statistics_json(&stats);
+        }
+    }
+    body["statistics_rulesets"] = crate::models::statistics_rulesets_json(&state, user.id).await;
+    // The pinned count the profile page reads, from real pin rows.
+    body["scores_pinned_count"] = serde_json::json!(count_pinned(&state, user.id).await);
+    (StatusCode::OK, axum::Json(body)).into_response()
+}
+
+/// The number of the user's pinned scores (all rulesets; the profile
+/// count is not ruleset-filtered on osu-web either).
+async fn count_pinned(state: &LazerGatewayState, user_id: UserId) -> u64 {
+    let Some(ranking) = state.ranking.as_ref() else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for ruleset in nagoya_domain::Ruleset::ALL {
+        let query = nagoya_core::UserScoresQuery {
+            user_id,
+            ruleset,
+            category: nagoya_domain::RankingCategory::Vanilla,
+            partition: nagoya_domain::RankingPartition::Lazer,
+            kind: nagoya_core::UserScoreKind::Pinned,
+            include_fails: false,
+            page: nagoya_ranking::PageRequest {
+                offset: 0,
+                limit: 1,
+            },
+        };
+        if let Ok(page) = ranking.user_scores(&query).await {
+            total += page.total;
+        }
+    }
+    total
+}
+
+/// `GET /api/v2/search?mode=user&query=…` — user search (v0.5.0).
+///
+/// Contract: ppy/osu @ `88a1332` `SearchUsersRequest` (`Target =>
+/// "search"`, parameters `mode=user`, `query`) and
+/// `SearchUsersResponse` (`total` + `user.data`); ppy/osu-web @
+/// `110e9d0` `HomeController@search` → `AllSearch::toJson`
+/// (`{user: {data, total}}`). Both shapes are emitted. Other search
+/// modes (beatmapset, artist_track, …) are not honored — they answer
+/// an honest empty result for the requested mode rather than data
+/// that was not searched.
+pub async fn search(
+    State(state): State<Arc<LazerGatewayState>>,
+    RawQuery(raw): RawQuery,
+) -> Response {
+    let mut mode = String::new();
+    let mut query = String::new();
+    let mut page: u32 = 1;
+    for pair in raw.as_deref().unwrap_or("").split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        match key {
+            "mode" => mode = value.to_owned(),
+            "query" => query = value.to_owned(),
+            "page" => page = value.parse().unwrap_or(1),
+            _ => {}
+        }
+    }
+    if mode != "user" {
+        // Only the user mode is honored; anything else gets an honest
+        // empty result set for that mode.
+        let mut body = serde_json::Map::new();
+        body.insert("total".to_owned(), serde_json::json!(0));
+        body.insert(mode, serde_json::json!({ "data": [], "total": 0 }));
+        return (StatusCode::OK, axum::Json(body)).into_response();
+    }
+    let limit = 50u32;
+    let offset = page.saturating_sub(1).saturating_mul(limit);
+    let (users, total) = match state.accounts.search_users(&query, limit, offset).await {
+        Ok(result) => result,
+        Err(err) => {
+            debug!(%err, "user search failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let data: Vec<serde_json::Value> = users
+        .iter()
+        .map(|user| crate::models::user_compact_json(&state, user))
+        .collect();
+    (
+        StatusCode::OK,
+        axum::Json(serde_json::json!({
+            "total": total,
+            "user": { "data": data, "total": total },
+        })),
+    )
+        .into_response()
+}
+
+/// Query parameters of `GET /api/v2/users/{user}/scores/{type}`
+/// (ppy/osu `GetUserScoresRequest` + `PaginatedAPIRequest`:
+/// `mode`, `offset`, `limit`; osu-web `include_fails`).
+#[derive(Debug, serde::Deserialize)]
+pub struct UserScoresParams {
+    mode: Option<String>,
+    offset: Option<u32>,
+    limit: Option<u32>,
+    include_fails: Option<String>,
+}
+
+/// `GET /api/v2/users/{user}/scores/{type}` — the per-user score
+/// listings (v0.5.0): `best`, `recent`, `firsts`, `pinned`.
+///
+/// Contract: ppy/osu @ `88a1332` `GetUserScoresRequest`
+/// (`users/{userId}/scores/{type}`, `ScoreType` enum) returning a bare
+/// JSON array of `SoloScoreInfo`; ppy/osu-web @ `110e9d0`
+/// `UsersController@scores` (`json_collection` of `ScoreTransformer`
+/// with `beatmap`, `beatmapset`, `user` includes). Listings are
+/// computed from real stored scores in the (ruleset, Vanilla, Lazer)
+/// bucket — the same bucket the leaderboards use; empty lists are
+/// returned only when the user truthfully has no matching scores.
+/// Public endpoint (profiles are public); restricted users answer 404.
+pub async fn get_user_scores(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path((lookup, kind)): Path<(String, String)>,
+    axum::extract::Query(params): axum::extract::Query<UserScoresParams>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    let key_param = raw.as_deref().and_then(|raw| {
+        raw.split('&').find_map(|pair| {
+            let (k, v) = pair.split_once('=')?;
+            (k == "key").then(|| v.to_owned())
+        })
+    });
+    let key = match resolve_lookup(&lookup, key_param.as_deref()) {
+        Ok(key) => key,
+        Err(response) => return response,
+    };
+    let user = match find_profile_user(&state, &key).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(kind) = nagoya_core::UserScoreKind::parse(&kind) else {
+        return error_response(StatusCode::NOT_FOUND, "unknown score type");
+    };
+    let ruleset = match params.mode.as_deref() {
+        None => nagoya_domain::Ruleset::Osu,
+        Some(mode) => match crate::models::ruleset_from_short_name(mode) {
+            Some(ruleset) => ruleset,
+            None => return error_response(StatusCode::NOT_FOUND, "unknown ruleset"),
+        },
+    };
+    let Some(ranking) = state.ranking.as_ref() else {
+        return error_response(StatusCode::NOT_FOUND, "rankings are not configured");
+    };
+    let limit = params.limit.unwrap_or(50).clamp(1, 100);
+    let page_request = match nagoya_ranking::PageRequest::new(params.offset.unwrap_or(0), limit) {
+        Ok(page) => page,
+        Err(_) => return error_response(StatusCode::BAD_REQUEST, "invalid pagination"),
+    };
+    let include_fails = params.include_fails.as_deref() == Some("1")
+        || params.include_fails.as_deref() == Some("true");
+    let query = nagoya_core::UserScoresQuery {
+        user_id: user.id,
+        ruleset,
+        category: nagoya_domain::RankingCategory::Vanilla,
+        partition: nagoya_domain::RankingPartition::Lazer,
+        kind,
+        include_fails,
+        page: page_request,
+    };
+    let page = match ranking.user_scores(&query).await {
+        Ok(page) => page,
+        Err(err) => {
+            debug!(%err, "user scores query failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    // The viewer's pin state is honored when the caller looks at their
+    // own listing; the endpoint is public, so resolve the optional
+    // bearer token without requiring it.
+    let viewer = optional_viewer(&state, &headers).await;
+    let mut items = Vec::with_capacity(page.items.len());
+    for score in &page.items {
+        items.push(
+            crate::models::score_json(
+                &state,
+                score,
+                &crate::models::ScoreJsonOptions {
+                    position: None,
+                    viewer,
+                    include_beatmap: true,
+                    include_beatmapset: true,
+                },
+            )
+            .await,
+        );
+    }
+    (StatusCode::OK, axum::Json(items)).into_response()
+}
+
+/// Resolve the optional bearer token of a public endpoint to its
+/// user id (no authentication required; invalid tokens are treated as
+/// anonymous rather than rejected).
+pub(crate) async fn optional_viewer(
+    state: &LazerGatewayState,
+    headers: &HeaderMap,
+) -> Option<UserId> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .and_then(SessionToken::parse)?;
+    match state.sessions.resolve(&token).await {
+        Ok(Some(session)) => Some(session.user_id),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

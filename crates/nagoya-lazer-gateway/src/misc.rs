@@ -185,6 +185,22 @@ pub async fn news() -> Response {
         .into_response()
 }
 
+/// `GET /api/v2/rooms` — the multiplayer room listing (v0.5.0).
+///
+/// Contract: ppy/osu-web @ `110e9d0`
+/// `Multiplayer\RoomsController@index` (`Route::apiResource('rooms',
+/// ...['only' => ['index', ...]])`), which returns a bare JSON array
+/// of rooms at the current API version. Nagoya has no multiplayer
+/// implementation (the SignalR multiplayer hub answers an honest 404,
+/// docs/protocol/lazer.md), so the truthful listing is empty — no
+/// rooms exist. Authentication is required like osu-web's API group.
+pub async fn rooms(State(state): State<Arc<LazerGatewayState>>, headers: HeaderMap) -> Response {
+    if let Err(response) = crate::chat::authenticate(&state, &headers).await {
+        return response;
+    }
+    (StatusCode::OK, axum::Json(Vec::<()>::new())).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

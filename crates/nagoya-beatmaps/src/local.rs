@@ -754,6 +754,11 @@ impl BeatmapSetProvider for LocalDirectoryProvider {
                         return false;
                     }
                 }
+                if let Some(set_ids) = &query.set_ids {
+                    if !set_ids.contains(&set.beatmapset_id) {
+                        return false;
+                    }
+                }
                 needle.is_empty()
                     || set.title.to_ascii_lowercase().contains(&needle)
                     || set.artist.to_ascii_lowercase().contains(&needle)
@@ -780,11 +785,39 @@ impl BeatmapSetProvider for LocalDirectoryProvider {
 
     async fn download(&self, id: BeatmapsetId) -> Result<Vec<u8>, BeatmapLookupError> {
         let entry = self.set_entry(id)?;
+        // Checksum verification (v0.5.0): every difficulty .osu file is
+        // re-hashed at serve time and compared against the checksum the
+        // metadata advertises. Content that no longer matches its
+        // advertised checksum is never served — the client verifies
+        // these checksums after download, and serving mismatched bytes
+        // would fail that verification (or worse, silently corrupt
+        // imports).
+        let expected_md5: HashMap<&str, &str> = entry
+            .metadata
+            .beatmaps
+            .iter()
+            .filter_map(|beatmap| {
+                entry
+                    .osu_files
+                    .get(&beatmap.beatmap_id)
+                    .and_then(|path| path.file_name())
+                    .and_then(|name| name.to_str())
+                    .map(|name| (name, beatmap.md5.as_str()))
+            })
+            .collect();
         let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(entry.archive_files.len());
         let mut total: usize = 0;
         for (name, path) in &entry.archive_files {
             let bytes =
                 std::fs::read(path).map_err(|e| BeatmapLookupError::Unavailable(e.to_string()))?;
+            if let Some(expected) = expected_md5.get(name.as_str()) {
+                let actual = hex_digest(&bytes);
+                if actual != *expected {
+                    return Err(BeatmapLookupError::Unavailable(format!(
+                        "checksum mismatch for {name}: metadata advertises {expected}, file hashes to {actual}"
+                    )));
+                }
+            }
             total += bytes.len();
             if total > MAX_ARCHIVE_BYTES {
                 return Err(BeatmapLookupError::Unavailable(
@@ -935,6 +968,7 @@ mod tests {
                 ruleset: None,
                 statuses: None,
                 featured_artist: None,
+                set_ids: None,
                 limit: 50,
                 offset: 0,
             }))
@@ -948,6 +982,7 @@ mod tests {
                 ruleset: Some(Ruleset::Osu),
                 statuses: None,
                 featured_artist: None,
+                set_ids: None,
                 limit: 50,
                 offset: 0,
             }))
@@ -960,6 +995,7 @@ mod tests {
                 ruleset: Some(Ruleset::Mania),
                 statuses: None,
                 featured_artist: None,
+                set_ids: None,
                 limit: 50,
                 offset: 0,
             }))

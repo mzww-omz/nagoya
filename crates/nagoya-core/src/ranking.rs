@@ -17,7 +17,7 @@ use nagoya_ranking::{
 };
 use thiserror::Error;
 
-use crate::ports::{ScoreRepository, StorageError};
+use crate::ports::{GlobalRankingSort, ScoreRepository, StorageError, UserScoresQuery};
 
 /// Ranking query failures.
 #[derive(Debug, Error)]
@@ -155,6 +155,80 @@ impl RankingService {
             .scores
             .global_ranking(ruleset, category, partition, page)
             .await?)
+    }
+
+    /// The global ranking within a bucket with an explicit sort column
+    /// (v0.5.0, lazer rankings endpoint).
+    pub async fn global_ranking_sorted(
+        &self,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+        sort: GlobalRankingSort,
+        page: PageRequest,
+    ) -> Result<Page<PlayerStatistics>, RankingError> {
+        if !category.supports(ruleset) {
+            return Err(RankingError::UnsupportedCategory { category, ruleset });
+        }
+        Ok(self
+            .scores
+            .global_ranking_sorted(ruleset, category, partition, sort, page)
+            .await?)
+    }
+
+    /// A per-user score listing (v0.5.0): best / recent / firsts /
+    /// pinned over the score repository.
+    pub async fn user_scores(&self, query: &UserScoresQuery) -> Result<Page<Score>, RankingError> {
+        if !query.category.supports(query.ruleset) {
+            return Err(RankingError::UnsupportedCategory {
+                category: query.category,
+                ruleset: query.ruleset,
+            });
+        }
+        Ok(self.scores.user_scores(query).await?)
+    }
+
+    /// Pin or unpin a score for its owner (v0.5.0). Returns `Ok(false)`
+    /// when the score does not exist or belongs to another user — the
+    /// repository enforces the ownership check.
+    pub async fn set_score_pinned(
+        &self,
+        user_id: UserId,
+        score_id: nagoya_domain::ScoreId,
+        pinned: bool,
+    ) -> Result<bool, RankingError> {
+        Ok(self
+            .scores
+            .set_score_pinned(user_id, score_id, pinned)
+            .await?)
+    }
+
+    /// Whether the user has pinned the score (v0.5.0).
+    pub async fn score_pinned(
+        &self,
+        user_id: UserId,
+        score_id: nagoya_domain::ScoreId,
+    ) -> Result<bool, RankingError> {
+        Ok(self.scores.score_pinned(user_id, score_id).await?)
+    }
+
+    /// The 1-based leaderboard position of a competitive score
+    /// (v0.5.0, score details `rank_global`); `Ok(None)` when the
+    /// score is unknown or not competitive.
+    pub async fn score_position(
+        &self,
+        score_id: nagoya_domain::ScoreId,
+    ) -> Result<Option<u32>, RankingError> {
+        Ok(self.scores.score_position(score_id).await?)
+    }
+
+    /// Look up a stored score by ID (v0.5.0, score details and pin
+    /// endpoints).
+    pub async fn find_score(
+        &self,
+        score_id: nagoya_domain::ScoreId,
+    ) -> Result<Option<Score>, RankingError> {
+        Ok(self.scores.find_score(score_id).await?)
     }
 
     /// Rebuild every statistics row of a bucket from the stored scores

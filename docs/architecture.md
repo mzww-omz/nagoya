@@ -19,10 +19,13 @@ nagoya-server          executable: wiring, CLI, lifecycle (owns all deps)
  │    ├── nagoya-legacy-crypto  narrow client for the isolated legacy
  │    │                      Rijndael-256 helper (v0.4.3, ADR-0013)
  │    ├── nagoya-beatmaps    beatmap metadata/file providers, cache, retry
+ │    │                      + priority provider chain (v0.5.0)
  │    ├── nagoya-scoring     submission domain + validation, incl. lazer
  │    │                      judgement-weight accuracy recomputation (v0.4.1)
  │    ├── replays module     ReplayService + ReplayBlobStore port (v0.4.1,
  │    │                      ADR-0011) — transport-independent replay storage
+ │    ├── favourites module  FavouriteService + FavouriteRepository port
+ │    │                      (v0.5.0) — per-user beatmapset marks
  │    ├── nagoya-performance pp/difficulty calculation (pinned rosu-pp)
  │    ├── nagoya-ranking     ordering, pagination, aggregation (pure logic)
  │    ├── score token port   ScoreTokenRepository (v0.4.1, ADR-0010) —

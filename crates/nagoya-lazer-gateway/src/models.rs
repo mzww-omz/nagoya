@@ -1,0 +1,220 @@
+//! Shared API v2 JSON builders (v0.5.0).
+//!
+//! The honored field subsets follow the same evidence discipline as the
+//! rest of the gateway: contracts per ppy/osu @ `88a1332` response
+//! models (`APIUser`, `UserStatistics`, `SoloScoreInfo`) and ppy/osu-web
+//! @ `110e9d0` transformers (`UserCompactTransformer`,
+//! `UserStatisticsTransformer`, `ScoreTransformer`). Fields Nagoya
+//! cannot honor honestly are **omitted** (the client's Newtonsoft
+//! deserializer defaults them) — never fabricated.
+
+use nagoya_domain::{PlayerStatistics, Ruleset, Score, User, UserId};
+use serde_json::{json, Value};
+
+use crate::me::unix_to_iso;
+use crate::oauth::LazerGatewayState;
+
+/// The lazer ruleset short name (`mode` parameter values).
+pub(crate) fn ruleset_short_name(ruleset: Ruleset) -> &'static str {
+    match ruleset {
+        Ruleset::Osu => "osu",
+        Ruleset::Taiko => "taiko",
+        Ruleset::Catch => "fruits",
+        Ruleset::Mania => "mania",
+    }
+}
+
+pub(crate) fn ruleset_from_short_name(name: &str) -> Option<Ruleset> {
+    Ruleset::from_lazer_short_name(name)
+}
+
+/// The compact `APIUser` subset (`UserCompactTransformer` honors plus
+/// the identity fields the pinned client reads). `country`, `cover`,
+/// `team` and `last_visit` are emitted as explicit nulls exactly like
+/// the v0.4.0 leaderboard user include (actual-client verified); fields
+/// with no honest value are omitted.
+pub(crate) fn user_compact_json(state: &LazerGatewayState, user: &User) -> Value {
+    let is_supporter = user
+        .privileges
+        .contains(nagoya_domain::ClientPrivileges::SUPPORTER);
+    json!({
+        "id": user.id.get(),
+        "username": user.username.as_str(),
+        "join_date": format!("{}+00:00", unix_to_iso(user.created_at.unix())),
+        "avatar_url": format!("https://a.ppy.sh/{}", user.id.get()),
+        "is_active": true,
+        "is_bot": false,
+        "is_deleted": false,
+        "is_online": state.presence.get(user.id).is_some(),
+        "is_supporter": is_supporter,
+        "support_level": if is_supporter { 1 } else { 0 },
+        "pm_friends_only": false,
+        "profile_colour": Value::Null,
+        "last_visit": Value::Null,
+        "country": Value::Null,
+        "cover": { "custom_url": Value::Null, "url": Value::Null, "id": Value::Null },
+        "team": Value::Null,
+    })
+}
+
+/// The `UserStatistics` subset Nagoya can honor from stored
+/// `PlayerStatistics` (`UserStatisticsTransformer`). Hit counts,
+/// level, play time, grade counts and combo maxima are **not stored**
+/// by Nagoya and are omitted — emitting zeros would fabricate
+/// statistics (project requirements §8).
+pub(crate) fn statistics_json(stats: &PlayerStatistics) -> Value {
+    let accuracy = stats.weighted_accuracy;
+    json!({
+        "global_rank": stats.global_rank,
+        "pp": stats.weighted_pp,
+        "ranked_score": stats.ranked_score,
+        // osu-web scale: hit_accuracy is 0-100, accuracy is 0-1.
+        "hit_accuracy": accuracy,
+        "accuracy": accuracy / 100.0,
+        "play_count": stats.play_count,
+        "total_score": stats.total_score,
+        "is_ranked": stats.global_rank.is_some(),
+    })
+}
+
+/// A ruleset-keyed statistics map (`statistics_rulesets`), honored for
+/// the rulesets with stored statistics.
+pub(crate) async fn statistics_rulesets_json(
+    state: &LazerGatewayState,
+    user_id: nagoya_domain::UserId,
+) -> Value {
+    let Some(ranking) = state.ranking.as_ref() else {
+        return json!({});
+    };
+    let mut map = serde_json::Map::new();
+    for ruleset in Ruleset::ALL {
+        if let Ok(Some(stats)) = ranking
+            .player_statistics(
+                user_id,
+                ruleset,
+                nagoya_domain::RankingCategory::Vanilla,
+                nagoya_domain::RankingPartition::Lazer,
+            )
+            .await
+        {
+            map.insert(
+                ruleset_short_name(ruleset).to_owned(),
+                statistics_json(&stats),
+            );
+        }
+    }
+    Value::Object(map)
+}
+
+/// Options for [`score_json`] (v0.5.0).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ScoreJsonOptions {
+    /// 1-based leaderboard position, when the score is rendered in a
+    /// leaderboard context.
+    pub position: Option<u32>,
+    /// The authenticated viewer; pin state is honored for the viewer's
+    /// own scores (`current_user_attributes.pin`).
+    pub viewer: Option<UserId>,
+    /// Include the `beatmap` object (profile score listings).
+    pub include_beatmap: bool,
+    /// Include the `beatmapset` object (profile score listings).
+    pub include_beatmapset: bool,
+}
+
+/// A score object in the **current** (x-api-version ≥ 20220705)
+/// format — the shape the pinned client deserializes
+/// (`SoloScoreInfo`/`MultiplayerScore`). Shared by the leaderboard,
+/// profile score listings and score details endpoints (v0.5.0).
+///
+/// Includes the provider cannot resolve are omitted (honest absence),
+/// never fabricated.
+pub(crate) async fn score_json(
+    state: &LazerGatewayState,
+    score: &Score,
+    options: &ScoreJsonOptions,
+) -> Value {
+    let mods: Vec<Value> = match &score.mods {
+        nagoya_domain::ModConfiguration::Lazer { acronyms } => {
+            acronyms.iter().map(|a| json!({ "acronym": a })).collect()
+        }
+        nagoya_domain::ModConfiguration::Stable { legacy_bits } => {
+            vec![json!({ "acronym": format!("legacy:{legacy_bits:#x}") })]
+        }
+    };
+    // Pin state: honored only for the viewer's own scores; anyone else
+    // sees null exactly like osu-web's current_user_attributes.
+    let pin = match options.viewer {
+        Some(viewer) if viewer == score.user_id => match state.ranking.as_ref() {
+            Some(ranking) => ranking
+                .score_pinned(viewer, score.id)
+                .await
+                .ok()
+                .map(|pinned| json!(pinned))
+                .unwrap_or(Value::Null),
+            None => Value::Null,
+        },
+        _ => Value::Null,
+    };
+    let mut body = json!({
+        "id": score.id.0,
+        "user_id": score.user_id.get(),
+        "beatmap_id": score.beatmap_id.get(),
+        "ruleset_id": score.ruleset.stable_mode_byte(),
+        "accuracy": score.accuracy_percent / 100.0,
+        "max_combo": score.client_max_combo,
+        "total_score": score.client_total_score,
+        "mods": mods,
+        "statistics": crate::scores::statistics_response(score),
+        "passed": score.passed,
+        "rank": score.grade.as_lazer_str(),
+        "ranked": score.competitive,
+        "preserve": false,
+        "processed": true,
+        "type": "solo",
+        "has_replay": score.replay.is_some(),
+        "replay": score.replay.is_some(),
+        "is_perfect_combo": score.perfect,
+        "legacy_perfect": score.perfect,
+        "started_at": format!("{}+00:00", unix_to_iso(score.submitted_at.unix())),
+        "ended_at": format!("{}+00:00", unix_to_iso(score.submitted_at.unix())),
+        "current_user_attributes": { "pin": pin },
+        "position": options.position,
+    });
+    if let Some(perf) = &score.performance {
+        body["pp"] = json!(perf.pp);
+    }
+    // The `user` include (leaderboard and profile listings).
+    if let Ok(Some(user)) = state.accounts.find_user(score.user_id).await {
+        body["user"] = user_compact_json(state, &user);
+    }
+    // Optional beatmap/beatmapset includes (profile score listings,
+    // score details). Provider failures omit the include honestly.
+    if options.include_beatmap {
+        if let Some(provider) = state.beatmaps.as_ref() {
+            if let Ok(metadata) = provider.beatmap_by_id(score.beatmap_id).await {
+                body["beatmap"] = crate::beatmaps::beatmap_json(&metadata);
+            }
+        }
+    }
+    if options.include_beatmapset {
+        if let Ok(metadata) = provider_set_by_beatmap(state, score).await {
+            body["beatmapset"] = crate::beatmaps::beatmap_set_json(&metadata);
+        }
+    }
+    body
+}
+
+/// Resolve the beatmapset of a score through the metadata provider
+/// (the set id lives on the beatmap metadata).
+async fn provider_set_by_beatmap(
+    state: &LazerGatewayState,
+    score: &Score,
+) -> Result<nagoya_domain::BeatmapSetMetadata, ()> {
+    let provider = state.beatmaps.as_ref().ok_or(())?;
+    let metadata = provider
+        .beatmap_by_id(score.beatmap_id)
+        .await
+        .map_err(|_| ())?;
+    let sets = state.beatmap_sets.as_ref().ok_or(())?;
+    sets.set_by_id(metadata.beatmapset_id).await.map_err(|_| ())
+}

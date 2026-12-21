@@ -6,8 +6,8 @@
 use async_trait::async_trait;
 use nagoya_auth::TokenDigest;
 use nagoya_domain::{
-    BeatmapId, ClientKind, CredentialKind, PlayerSession, Ruleset, ScoreId, SessionId,
-    SessionState, Timestamp, User, UserId,
+    BeatmapId, BeatmapsetId, ClientKind, CredentialKind, PlayerSession, RankingCategory,
+    RankingPartition, Ruleset, ScoreId, SessionId, SessionState, Timestamp, User, UserId,
 };
 use thiserror::Error;
 
@@ -69,6 +69,20 @@ pub trait UserRepository: Send + Sync {
 
     /// Find a user by ID.
     async fn find_user_by_id(&self, id: UserId) -> Result<Option<StoredUser>, StorageError>;
+
+    /// Search users by a case-insensitive username substring (lazer
+    /// `SearchUsersRequest`, v0.5.0). Returns the matching users and the
+    /// total number of matches (before pagination). Ordering is
+    /// deterministic: exact match first, then prefix matches, then
+    /// remaining substring matches, each group by username ascending
+    /// (case-insensitive) and user ID. Restricted accounts are excluded
+    /// by the adapter (they are treated as nonexistent, project policy).
+    async fn search_users(
+        &self,
+        query: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<(Vec<User>, u64), StorageError>;
 }
 
 /// Persistence port for player sessions.
@@ -213,6 +227,72 @@ pub trait ReplayBlobStore: Send + Sync {
     async fn delete_replay(&self, key: &str) -> Result<bool, StorageError>;
 }
 
+/// The kind of a per-user score listing (lazer `ScoreType`,
+/// `GetUserScoresRequest`; osu-web `UsersController@scores`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserScoreKind {
+    /// The user's best competitive score per beatmap, best first
+    /// (osu-web `best`).
+    Best,
+    /// The user's most recent scores, newest first (osu-web `recent`).
+    Recent,
+    /// The user's best score per beatmap where that score currently
+    /// holds leaderboard position 1 (osu-web `firsts`).
+    Firsts,
+    /// The user's pinned scores in pin display order (osu-web `pinned`).
+    Pinned,
+}
+
+impl UserScoreKind {
+    /// Parse the lazer wire name (`best`, `recent`, `firsts`, `pinned`).
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "best" => Some(Self::Best),
+            "recent" => Some(Self::Recent),
+            "firsts" => Some(Self::Firsts),
+            "pinned" => Some(Self::Pinned),
+            _ => None,
+        }
+    }
+}
+
+/// A per-user score listing query (v0.5.0).
+#[derive(Debug, Clone, Copy)]
+pub struct UserScoresQuery {
+    pub user_id: UserId,
+    pub ruleset: Ruleset,
+    pub category: RankingCategory,
+    pub partition: RankingPartition,
+    pub kind: UserScoreKind,
+    /// Include failed (not passed) scores (lazer `include_fails`).
+    /// Only meaningful for [`UserScoreKind::Recent`]; the other kinds
+    /// are competitive-only by definition.
+    pub include_fails: bool,
+    pub page: nagoya_ranking::PageRequest,
+}
+
+/// The sort column of a global ranking listing (v0.5.0; osu-web
+/// `RankingController@index` `sort` parameter: `performance` orders by
+/// pp, `score` by ranked score).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlobalRankingSort {
+    /// Weighted pp descending, ties by user ID (osu-web `performance`).
+    Performance,
+    /// Ranked score descending, ties by user ID (osu-web `score`).
+    Score,
+}
+
+impl GlobalRankingSort {
+    /// Parse the osu-web sort name.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "performance" => Some(Self::Performance),
+            "score" => Some(Self::Score),
+            _ => None,
+        }
+    }
+}
+
 /// Persistence port for scores, leaderboards and player statistics.
 ///
 /// `record_submission` is the transactional boundary: the score insert
@@ -301,6 +381,31 @@ pub trait ScoreRepository: Send + Sync {
         page: nagoya_ranking::PageRequest,
     ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, StorageError>;
 
+    /// The global ranking within a bucket with an explicit sort column
+    /// (v0.5.0, lazer `GET /api/v2/rankings/{mode}/{type}`). Both sorts
+    /// consider players with a weighted pp total (mirroring osu-web's
+    /// `rank_score > 0` filter); the default implementation supports
+    /// only [`GlobalRankingSort::Performance`] through
+    /// [`ScoreRepository::global_ranking`].
+    async fn global_ranking_sorted(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        sort: GlobalRankingSort,
+        page: nagoya_ranking::PageRequest,
+    ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, StorageError> {
+        match sort {
+            GlobalRankingSort::Performance => {
+                self.global_ranking(ruleset, category, partition, page)
+                    .await
+            }
+            GlobalRankingSort::Score => Err(StorageError::Other(
+                "score-sorted global ranking is not supported by this adapter".to_owned(),
+            )),
+        }
+    }
+
     /// All user IDs with at least one accepted score in a bucket
     /// (input to full-ranking recalculation), sorted ascending.
     async fn users_with_scores(
@@ -349,6 +454,86 @@ pub trait ScoreRepository: Send + Sync {
         &self,
         score_id: nagoya_domain::ScoreId,
     ) -> Result<bool, StorageError>;
+
+    /// A per-user score listing (v0.5.0): best / recent / firsts /
+    /// pinned, paginated, deterministically ordered. Semantics per
+    /// [`UserScoreKind`]; `Best`/`Firsts`/`Pinned` consider competitive
+    /// scores only, `Recent` considers all accepted scores of the user
+    /// in the bucket (failed ones only when `include_fails`).
+    async fn user_scores(
+        &self,
+        query: &UserScoresQuery,
+    ) -> Result<nagoya_ranking::Page<nagoya_domain::Score>, StorageError>;
+
+    /// Pin or unpin a score for a user (v0.5.0, lazer
+    /// `PUT/DELETE /api/v2/score-pins/{score}`). Authorization: only the
+    /// score's owner may pin it — the adapter verifies the (user, score)
+    /// pair and returns `Ok(false)` when the score does not exist or
+    /// belongs to another user. Pinning is idempotent.
+    async fn set_score_pinned(
+        &self,
+        user_id: UserId,
+        score_id: nagoya_domain::ScoreId,
+        pinned: bool,
+    ) -> Result<bool, StorageError>;
+
+    /// Whether the user has pinned the score (v0.5.0; feeds
+    /// `current_user_attributes.pin` in score JSON).
+    async fn score_pinned(
+        &self,
+        user_id: UserId,
+        score_id: nagoya_domain::ScoreId,
+    ) -> Result<bool, StorageError>;
+
+    /// The 1-based position of a competitive score on its own beatmap
+    /// leaderboard (v0.5.0; feeds `rank_global` in score details).
+    /// Returns `Ok(None)` when the score does not exist or is not
+    /// competitive (unranked scores have no leaderboard position).
+    async fn score_position(
+        &self,
+        score_id: nagoya_domain::ScoreId,
+    ) -> Result<Option<u32>, StorageError>;
+}
+
+/// Persistence port for beatmapset favourites (v0.5.0).
+///
+/// Favourites are per-user marks on beatmapset IDs; the beatmap content
+/// itself comes from the configured providers, so this port stores only
+/// the (user, set) relationship. Adapters: in-memory and PostgreSQL
+/// (migration 0011).
+#[async_trait]
+pub trait FavouriteRepository: Send + Sync {
+    /// Mark or unmark a beatmapset as favoured by the user. Idempotent.
+    async fn set_favourite(
+        &self,
+        user_id: UserId,
+        set_id: BeatmapsetId,
+        favourite: bool,
+    ) -> Result<(), StorageError>;
+
+    /// Whether the user has favoured the beatmapset.
+    async fn is_favourite(
+        &self,
+        user_id: UserId,
+        set_id: BeatmapsetId,
+    ) -> Result<bool, StorageError>;
+
+    /// All beatmapset IDs the user has favoured, ascending (input to
+    /// the `s=favourites` search filter and `has_favourited`).
+    async fn favourite_set_ids(&self, user_id: UserId) -> Result<Vec<BeatmapsetId>, StorageError>;
+
+    /// The user's favoured beatmapset IDs, oldest-favourited first,
+    /// paginated (lazer `GET /api/v2/me/beatmapset-favourites` is
+    /// unpaginated; the page port bounds operator-facing listings).
+    async fn favourites_page(
+        &self,
+        user_id: UserId,
+        page: nagoya_ranking::PageRequest,
+    ) -> Result<nagoya_ranking::Page<BeatmapsetId>, StorageError>;
+
+    /// The number of users that favoured a beatmapset (feeds
+    /// `favourite_count` in set JSON).
+    async fn favourite_count(&self, set_id: BeatmapsetId) -> Result<u64, StorageError>;
 }
 
 /// The lifecycle state of a pending score submission token.
