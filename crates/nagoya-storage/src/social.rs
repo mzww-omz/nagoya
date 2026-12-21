@@ -663,6 +663,18 @@ impl SocialRepository for MemoryStorage {
         new: &nagoya_social::NewNotification,
     ) -> Result<nagoya_social::Notification, StorageError> {
         let mut inner = lock(self);
+        // Idempotent creation: a retry with the same (recipient, key)
+        // returns the originally stored notification.
+        if let Some(key) = &new.idempotency_key {
+            if let Some(existing) = inner
+                .social
+                .notification_id_by_idempotency_key
+                .get(&(new.user_id.get(), key.clone()))
+                .and_then(|id| inner.social.notifications_by_id.get(id))
+            {
+                return Ok(existing.clone());
+            }
+        }
         let id = inner.social.next_notification_id;
         inner.social.next_notification_id = inner
             .social
@@ -690,6 +702,12 @@ impl SocialRepository for MemoryStorage {
             .entry(new.user_id.get())
             .or_default()
             .push(id);
+        if let Some(key) = &new.idempotency_key {
+            inner
+                .social
+                .notification_id_by_idempotency_key
+                .insert((new.user_id.get(), key.clone()), id);
+        }
         Ok(notification)
     }
 

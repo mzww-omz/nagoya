@@ -1016,6 +1016,7 @@ async fn notifications_persist_list_and_acknowledge() {
             object_id: Some(42),
             source_user_id: Some(f.bob),
             details: "{\"room_name\":\"test\"}".to_owned(),
+            idempotency_key: None,
             created_at: at,
         })
         .await
@@ -1029,6 +1030,7 @@ async fn notifications_persist_list_and_acknowledge() {
             object_id: Some(7),
             source_user_id: None,
             details: "{}".to_owned(),
+            idempotency_key: None,
             created_at: at,
         })
         .await
@@ -1135,6 +1137,7 @@ async fn notifications_reject_invalid_input_and_restricted_recipients() {
         object_id: None,
         source_user_id: None,
         details: details.to_owned(),
+        idempotency_key: None,
         created_at: at,
     };
 
@@ -1168,3 +1171,81 @@ async fn notifications_reject_invalid_input_and_restricted_recipients() {
         Err(SocialError::NotFound)
     ));
 }
+
+#[tokio::test]
+async fn notification_creation_is_idempotent_on_the_caller_key() {
+    let f = Fixture::new().await;
+    let at = nagoya_domain::Timestamp::from_unix(1_000_000);
+    let base = |user_id: UserId, key: Option<&str>| nagoya_social::NewNotification {
+        user_id,
+        name: "room_invite".to_owned(),
+        object_type: None,
+        object_id: None,
+        source_user_id: None,
+        details: "{}".to_owned(),
+        idempotency_key: key.map(str::to_owned),
+        created_at: at,
+    };
+
+    // A retry with the same (recipient, key) returns the original row
+    // instead of duplicating it.
+    let first = f
+        .social
+        .notify_user(&base(f.alice, Some("invite-42")))
+        .await
+        .unwrap();
+    let retry = f
+        .social
+        .notify_user(&base(f.alice, Some("invite-42")))
+        .await
+        .unwrap();
+    assert_eq!(retry.id, first.id);
+    assert_eq!(
+        f.social
+            .list_notifications(f.alice, 10, false)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Uniqueness is recipient-scoped: the same key for another user
+    // creates a separate notification.
+    let other = f
+        .social
+        .notify_user(&base(f.bob, Some("invite-42")))
+        .await
+        .unwrap();
+    assert_ne!(other.id, first.id);
+
+    // A different key creates a new row; callers that pass no key keep
+    // the original (duplicating) behavior.
+    let second = f
+        .social
+        .notify_user(&base(f.alice, Some("invite-43")))
+        .await
+        .unwrap();
+    assert_ne!(second.id, first.id);
+    f.social.notify_user(&base(f.alice, None)).await.unwrap();
+    f.social.notify_user(&base(f.alice, None)).await.unwrap();
+    assert_eq!(
+        f.social
+            .list_notifications(f.alice, 10, false)
+            .await
+            .unwrap()
+            .len(),
+        4
+    );
+
+    // The key itself is bounded.
+    assert!(matches!(
+        f.social.notify_user(&base(f.alice, Some(""))).await,
+        Err(SocialError::Forbidden(_))
+    ));
+    let long = "x".repeat(129);
+    assert!(matches!(
+        f.social.notify_user(&base(f.alice, Some(&long))).await,
+        Err(SocialError::Forbidden(_))
+    ));
+}
+
