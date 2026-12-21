@@ -171,7 +171,8 @@ pub enum Readiness {
     Failed,
     /// Skipped the play.
     Skipped,
-    /// Did not have the beatmap when the match started.
+    /// No beatmap: reported while idle (the slot shows the no-map
+    /// status), or did not have the beatmap when the match started.
     NoMap,
 }
 

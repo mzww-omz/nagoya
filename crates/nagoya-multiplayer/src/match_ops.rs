@@ -301,9 +301,12 @@ impl MultiplayerService {
     }
 
     /// Report having no beatmap. While idle this clears beatmap
-    /// availability; during play the slot becomes `NoMap` (terminal).
-    /// Any other phase rejects the report, and a rejected report never
-    /// mutates state (validation happens before mutation).
+    /// availability and marks the slot `NoMap` so gateways serialize
+    /// the no-map status byte (community-verified bancho.py
+    /// `MatchNoBeatmap` sets the slot status to no-map); during play
+    /// the slot becomes `NoMap` (terminal). Any other phase rejects
+    /// the report, and a rejected report never mutates state
+    /// (validation happens before mutation).
     pub async fn player_no_map(
         &self,
         actor: UserId,
@@ -325,7 +328,11 @@ impl MultiplayerService {
                         return Err(MultiplayerError::NotInRoom);
                     };
                     player.has_beatmap = false;
-                    player.readiness = Readiness::NotReady;
+                    // No-map readiness while idle: gateways serialize
+                    // the no-map status byte (16), matching the
+                    // community-verified reference where the no-beatmap
+                    // packet sets the slot status to no-map.
+                    player.readiness = Readiness::NoMap;
                     room.last_activity = now;
                     (room.participant_ids(), slot, false)
                 }
