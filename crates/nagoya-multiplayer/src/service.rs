@@ -86,6 +86,10 @@ pub struct MultiplayerConfig {
     /// Invite rate limit: bucket capacity / refill per second.
     pub invite_capacity: u32,
     pub invite_refill_per_sec: f64,
+    /// Maximum tracked rate-limit buckets across all users and kinds;
+    /// the least-recently-used bucket is evicted beyond this bound
+    /// (bounded resource consumption).
+    pub max_rate_limit_buckets: usize,
 }
 
 impl Default for MultiplayerConfig {
@@ -107,6 +111,7 @@ impl Default for MultiplayerConfig {
             chat_refill_per_sec: 5.0,
             invite_capacity: 10,
             invite_refill_per_sec: 0.5,
+            max_rate_limit_buckets: 4096,
         }
     }
 }
@@ -239,6 +244,30 @@ impl TokenBucket {
     }
 }
 
+/// Insert-or-get a rate-limit bucket, evicting the least-recently-used
+/// entry when the map is at its bound (bounded resource consumption;
+/// an evicted user simply starts over with a fresh bucket, which never
+/// weakens the limit for tracked users).
+fn bucket_for<'a>(
+    buckets: &'a mut HashMap<(UserId, BucketKind), TokenBucket>,
+    key: (UserId, BucketKind),
+    capacity: u32,
+    max_entries: usize,
+) -> &'a mut TokenBucket {
+    if !buckets.contains_key(&key) && buckets.len() >= max_entries {
+        if let Some(oldest) = buckets
+            .iter()
+            .min_by_key(|(_, bucket)| bucket.last_refill)
+            .map(|(key, _)| *key)
+        {
+            buckets.remove(&oldest);
+        }
+    }
+    buckets
+        .entry(key)
+        .or_insert_with(|| TokenBucket::new(capacity))
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Inner {
     pub(crate) rooms: HashMap<RoomId, MultiplayerRoom>,
@@ -333,9 +362,12 @@ impl MultiplayerService {
             ),
         };
         let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
-        let bucket = buckets
-            .entry((user_id, kind))
-            .or_insert_with(|| TokenBucket::new(capacity));
+        let bucket = bucket_for(
+            &mut buckets,
+            (user_id, kind),
+            capacity,
+            self.config.max_rate_limit_buckets,
+        );
         bucket
             .try_consume(capacity, refill)
             .map_err(MultiplayerError::RateLimited)
@@ -1464,5 +1496,40 @@ impl MultiplayerService {
             },
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bucket_idle_for(seconds: u64) -> TokenBucket {
+        TokenBucket {
+            tokens: 0.0,
+            last_refill: Instant::now() - std::time::Duration::from_secs(seconds),
+        }
+    }
+
+    #[test]
+    fn rate_limit_buckets_are_bounded_with_lru_eviction() {
+        let alice = UserId::new(1).unwrap();
+        let bob = UserId::new(2).unwrap();
+        let carol = UserId::new(3).unwrap();
+        let mut buckets: HashMap<(UserId, BucketKind), TokenBucket> = HashMap::new();
+        buckets.insert((alice, BucketKind::Create), bucket_idle_for(30));
+        buckets.insert((bob, BucketKind::Create), bucket_idle_for(20));
+
+        // At the bound (2): inserting a new key evicts the
+        // least-recently-used bucket (alice's).
+        let _ = bucket_for(&mut buckets, (carol, BucketKind::Create), 5, 2);
+        assert_eq!(buckets.len(), 2);
+        assert!(!buckets.contains_key(&(alice, BucketKind::Create)));
+        assert!(buckets.contains_key(&(bob, BucketKind::Create)));
+        assert!(buckets.contains_key(&(carol, BucketKind::Create)));
+
+        // Existing keys are never evicted.
+        let _ = bucket_for(&mut buckets, (bob, BucketKind::Create), 5, 2);
+        assert_eq!(buckets.len(), 2);
+        assert!(buckets.contains_key(&(bob, BucketKind::Create)));
     }
 }
