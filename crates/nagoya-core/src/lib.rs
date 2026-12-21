@@ -15,6 +15,7 @@
 //! is never duplicated between gateways.
 
 mod accounts;
+mod favourites;
 mod presence;
 mod ranking;
 mod replays;
@@ -24,10 +25,12 @@ mod sessions;
 pub mod ports;
 
 pub use accounts::{AccountService, AuthError, AuthRateLimit, RegisterError};
+pub use favourites::{FavouriteError, FavouriteService};
 pub use ports::{
-    NewScoreToken, NewSession, NewUser, ReplayBlobStore, ScoreRecord, ScoreRepository, ScoreToken,
-    ScoreTokenRepository, ScoreTokenState, ScoreTotals, SessionRepository, StatsUpdate,
-    StorageError, StoredReplay, StoredUser, TokenConsumeResult, UserRepository,
+    FavouriteRepository, GlobalRankingSort, NewScoreToken, NewSession, NewUser, ReplayBlobStore,
+    ScoreRecord, ScoreRepository, ScoreToken, ScoreTokenRepository, ScoreTokenState, ScoreTotals,
+    SessionRepository, StatsUpdate, StorageError, StoredReplay, StoredUser, TokenConsumeResult,
+    UserRepository, UserScoreKind, UserScoresQuery,
 };
 pub use presence::{PresenceEvent, PresenceService, StatusCommand, MAXQUEUED_EVENTS};
 pub use ranking::{LeaderboardEntry, RankingError, RankingService, RecalculateReport};

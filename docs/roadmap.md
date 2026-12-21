@@ -354,6 +354,51 @@ soak follow-up.
       ADRs 0005/0013/0014, roadmap, CHANGELOG, README, security,
       development, verification report; quality gates green.
 
+## Milestone 12 — Lazer In-App Experience (v0.5.0 branch `feat/v0.5.0-in-app`)
+
+Status: **implementation complete on `feat/v0.5.0-in-app`; integration-tested
+(synthetic client + live PostgreSQL); actual-client verification NOT TESTED
+on this branch** (macOS laboratory checklist:
+`docs/research/lazer/in-app-audit.md` §7). Full capability matrix:
+`docs/research/lazer/in-app-audit.md`.
+
+- [x] Comprehensive in-app capability audit (43 capabilities, upstream
+      files/symbols, contracts, auth, persistence, status).
+- [x] User profiles (`GET /api/v2/users/{user}/{mode?}`) with real stored
+      statistics + statistics_rulesets; id/username/@ lookup; restricted
+      → 404.
+- [x] User search (`GET /api/v2/search?mode=user`) with deterministic
+      ordering and restricted exclusion.
+- [x] Per-user score listings (best/recent/firsts/pinned) with
+      offset+limit pagination and include_fails, over real stored scores.
+- [x] Global rankings (`GET /api/v2/rankings/{mode}/{performance,score}`)
+      with page + cursor pagination; country/variant filters fail closed
+      (no country data stored).
+- [x] Score details (`GET /api/v2/scores/{id}`) with real rank_global and
+      user/beatmap/beatmapset includes.
+- [x] Score pins (`PUT/DELETE /api/v2/score-pins/{id}`), owner-enforced,
+      idempotent; migration 0011 `score_pins`.
+- [x] Beatmapset favourites (POST favourites, GET my favourites,
+      `s=favourites` search filter, has_favourited/favourite_count);
+      migration 0011 `beatmapset_favourites`; `FavouriteService` +
+      `FavouriteRepository` port (memory + PostgreSQL).
+- [x] Beatmap provider chain (`ProviderChain`): priority-ordered
+      interchangeable providers, timeout handling, bounded downloads,
+      capability discovery, graceful failure; `NAGOYA_BEATMAP_PROVIDERS`
+      operator configuration; serve-time MD5 re-verification in the local
+      provider.
+- [x] Multiplayer room discovery: honest empty `GET /api/v2/rooms`.
+- [x] Tests: 8 HTTP integration scenarios, 7 storage tests (incl. live
+      PostgreSQL), 6 provider-chain unit tests; all existing suites
+      preserved.
+- [ ] Actual-client verification of the new journeys (profile → best
+      scores → pin; rankings → profile; favourites; score details) —
+      NOT TESTED on this branch; macOS laboratory checklist prepared.
+- [ ] Notifications store (list honestly empty today), news publishing,
+      country rankings, rank history, comments/ratings/kudosu/spotlights/
+      teams — investigated, not implemented (no data model); documented
+      gaps.
+
 ## Later milestones (not part of v0.4.2)
 
 - Bancho TCP transport (port 13381-style listener).

@@ -77,6 +77,10 @@ pub struct LazerGatewayState {
     /// Replay service (v0.4.1); `None` disables replay download
     /// (`GET /api/v2/scores/{id}/download` responds 404).
     pub replays: Option<Arc<nagoya_core::ReplayService>>,
+    /// Favourites service (v0.5.0); `None` disables the favourite
+    /// endpoints and the `s=favourites` search filter (404 / fail
+    /// closed).
+    pub favourites: Option<Arc<nagoya_core::FavouriteService>>,
 }
 
 impl LazerGatewayState {
@@ -106,6 +110,7 @@ impl LazerGatewayState {
             ranking: None,
             beatmaps: None,
             replays: None,
+            favourites: None,
         }
     }
 
@@ -128,6 +133,13 @@ impl LazerGatewayState {
     /// Attach the replay service (v0.4.1).
     pub fn with_replays(mut self, replays: Arc<nagoya_core::ReplayService>) -> Self {
         self.replays = Some(replays);
+        self
+    }
+
+    /// Attach the favourites service (v0.5.0; enables the favourite
+    /// endpoints and the `s=favourites` search filter).
+    pub fn with_favourites(mut self, favourites: Arc<nagoya_core::FavouriteService>) -> Self {
+        self.favourites = Some(favourites);
         self
     }
 

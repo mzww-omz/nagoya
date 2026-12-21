@@ -657,6 +657,140 @@ pub async fn download_replay_endpoint(
     }
 }
 
+/// `GET /api/v2/scores/{score}` — score details (v0.5.0).
+///
+/// Contract: ppy/osu-web @ `110e9d0` `ScoresController@show`
+/// (`Route::get('{score}', 'ScoresController@show')`) returning the
+/// `ScoreTransformer` item with `beatmap`, `beatmapset`, `user` and
+/// `rank_global` includes; ppy/osu @ `88a1332` `SoloScoreInfo` shape
+/// (the current x-api-version format, shared with the leaderboard).
+/// Authentication is required (osu-web scopes the query to visible
+/// users); restricted owners' scores answer 404 (treated as
+/// nonexistent). `rank_global` is the score's real leaderboard
+/// position; replay availability reflects stored replay metadata only.
+pub async fn get_score_endpoint(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(score_id): Path<u64>,
+    headers: HeaderMap,
+) -> Response {
+    let viewer = match authenticate(&state, &headers).await {
+        Ok(user_id) => user_id,
+        Err(response) => return response,
+    };
+    let score_id = ScoreId(score_id);
+    let Some(ranking) = state.ranking.as_ref() else {
+        return error_response(StatusCode::NOT_FOUND, "rankings are not configured");
+    };
+    let score = match ranking.find_score(score_id).await {
+        Ok(Some(score)) => score,
+        Ok(None) => return error_response(StatusCode::NOT_FOUND, "score not found"),
+        Err(err) => {
+            debug!(%err, "score lookup failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    // Visibility: restricted owners are treated as nonexistent.
+    match state.accounts.find_user(score.user_id).await {
+        Ok(Some(user)) if !user.restricted => {}
+        _ => return error_response(StatusCode::NOT_FOUND, "score not found"),
+    }
+
+    let position = match ranking.score_position(score_id).await {
+        Ok(position) => position,
+        Err(err) => {
+            debug!(%err, "score position query failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let mut body = crate::models::score_json(
+        &state,
+        &score,
+        &crate::models::ScoreJsonOptions {
+            position,
+            viewer: Some(viewer),
+            include_beatmap: true,
+            include_beatmapset: true,
+        },
+    )
+    .await;
+    // `rank_global` include (osu-web ScoresController@show).
+    body["rank_global"] = json!(position);
+    (StatusCode::OK, Json(body)).into_response()
+}
+
+/// `PUT /api/v2/score-pins/{score}` — pin a score to the caller's
+/// profile (v0.5.0).
+///
+/// Contract: ppy/osu-web @ `110e9d0` `ScorePinsController@store`
+/// (`Route::put('/', 'ScorePinsController@store')` under
+/// `score-pins/{score}`): 422 when the score does not exist, 403 when
+/// the caller does not own it (`priv_check('ScorePin', ...)`), 204 No
+/// Content on success. Pinning is idempotent.
+pub async fn pin_score_endpoint(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(score_id): Path<u64>,
+    headers: HeaderMap,
+) -> Response {
+    set_pin(state, score_id, &headers, true).await
+}
+
+/// `DELETE /api/v2/score-pins/{score}` — unpin a score (v0.5.0).
+///
+/// Contract: ppy/osu-web @ `110e9d0` `ScorePinsController@destroy`:
+/// 204 No Content; the delete is scoped to the caller's own pins, so
+/// unpinning a score the caller never pinned is a no-op 204.
+pub async fn unpin_score_endpoint(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(score_id): Path<u64>,
+    headers: HeaderMap,
+) -> Response {
+    set_pin(state, score_id, &headers, false).await
+}
+
+/// The shared pin/unpin implementation.
+async fn set_pin(
+    state: Arc<LazerGatewayState>,
+    score_id: u64,
+    headers: &HeaderMap,
+    pinned: bool,
+) -> Response {
+    let user_id = match authenticate(&state, headers).await {
+        Ok(user_id) => user_id,
+        Err(response) => return response,
+    };
+    let Some(ranking) = state.ranking.as_ref() else {
+        return error_response(StatusCode::NOT_FOUND, "rankings are not configured");
+    };
+    let score_id = ScoreId(score_id);
+    // Distinguish unknown score (422) from foreign score (403), like
+    // osu-web's store.
+    let owner = match ranking.find_score(score_id).await {
+        Ok(Some(score)) => Some(score.user_id),
+        Ok(None) => None,
+        Err(err) => {
+            debug!(%err, "score lookup failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let Some(owner) = owner else {
+        return error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "specified score couldn't be found",
+        );
+    };
+    if pinned && owner != user_id {
+        return error_response(StatusCode::FORBIDDEN, "cannot pin another user's score");
+    }
+    match ranking.set_score_pinned(user_id, score_id, pinned).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => error_response(StatusCode::FORBIDDEN, "cannot pin another user's score"),
+        Err(err) => {
+            debug!(%err, "pin update failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
