@@ -350,6 +350,13 @@ impl Storage {
         }
     }
 
+    fn favourite_repository(&self) -> Arc<dyn nagoya_core::FavouriteRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
     fn beatmap_cache(&self) -> Arc<dyn nagoya_beatmaps::BeatmapCache> {
         match self {
             Self::Memory(_) => Arc::new(MemoryBeatmapCache::new()),
@@ -983,6 +990,25 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             Err(_) => None,
         };
 
+    // Favourites service (v0.5.0): per-user beatmapset marks, enabled
+    // when a beatmapset provider exists (set existence is validated
+    // against it). Shared by the lazer favourite endpoints and the
+    // `s=favourites` search filter.
+    let favourite_service: Option<Arc<nagoya_core::FavouriteService>> = match &beatmap_sets {
+        Some(sets) => {
+            info!("beatmapset favourites enabled");
+            Some(Arc::new(nagoya_core::FavouriteService::new(
+                storage.favourite_repository(),
+                storage.user_repository(),
+                sets.clone(),
+            )))
+        }
+        None => {
+            info!("no beatmapset provider: favourites disabled");
+            None
+        }
+    };
+
     // Isolated legacy cipher provider (v0.4.3, ADR-0005): stable score
     // submission is enabled only when the Bouncy Castle helper binary is
     // configured and present; otherwise the endpoint answers honest 404.
@@ -1154,6 +1180,10 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         let state = state.with_ranking(ranking_service);
         let state = match &replay_service {
             Some(replays) => state.with_replays(replays.clone()),
+            None => state,
+        };
+        let state = match &favourite_service {
+            Some(favourites) => state.with_favourites(favourites.clone()),
             None => state,
         };
         let state = match beatmap_sets {

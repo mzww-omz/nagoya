@@ -29,9 +29,11 @@ mod chat;
 mod clients;
 mod me;
 mod misc;
+mod models;
 mod notifications_ws;
 mod oauth;
 mod params;
+mod rankings;
 pub mod scores;
 pub mod signalr;
 mod users;
@@ -73,6 +75,36 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         .route("/api/v2/users/lookup/", get(users::lookup_users))
         .route("/api/v2/users", get(users::lookup_users))
         .route("/api/v2/users/", get(users::lookup_users))
+        // User profiles, search and per-user score listings (v0.5.0).
+        // Contracts per ppy/osu @ 88a1332 GetUserRequest /
+        // SearchUsersRequest / GetUserScoresRequest and ppy/osu-web @
+        // 110e9d0 UsersController@show/@scores, HomeController@search.
+        // Static segments (lookup) take priority over {user}.
+        .route("/api/v2/users/{user}", get(users::get_user))
+        .route("/api/v2/users/{user}/{mode}", get(users::get_user_with_mode))
+        .route(
+            "/api/v2/users/{user}/scores/{score_type}",
+            get(users::get_user_scores),
+        )
+        .route("/api/v2/search", get(users::search))
+        // Global rankings (v0.5.0): GetRankingsRequest target
+        // `rankings/{mode}/{type}`; performance/score honored over real
+        // stored statistics, other types answer an honest 404.
+        .route(
+            "/api/v2/rankings/{mode}/{ranking_type}",
+            get(rankings::get_rankings),
+        )
+        // Score details and score pins (v0.5.0): osu-web
+        // ScoresController@show and ScorePinsController@store/destroy.
+        .route("/api/v2/scores/{score_id}", get(scores::get_score_endpoint))
+        .route(
+            "/api/v2/score-pins/{score_id}",
+            axum::routing::put(scores::pin_score_endpoint)
+                .delete(scores::unpin_score_endpoint),
+        )
+        // Multiplayer room discovery (v0.5.0): honest empty listing —
+        // Nagoya has no multiplayer rooms.
+        .route("/api/v2/rooms", get(misc::rooms))
         // Requested by the actual lazer client before login; contract per
         // ppy/osu @ 88a1332 GetSeasonalBackgroundsRequest/APISeasonalBackgrounds.
         .route(
@@ -114,6 +146,18 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         .route(
             "/api/v2/beatmapsets/{set_id}/download",
             get(beatmaps::download_beatmapset),
+        )
+        // Beatmapset favourites (v0.5.0): PostBeatmapFavouriteRequest
+        // target `beatmapsets/{id}/favourites` and
+        // GetMyFavouriteBeatmapSetsRequest target
+        // `me/beatmapset-favourites`.
+        .route(
+            "/api/v2/beatmapsets/{set_id}/favourites",
+            post(beatmaps::post_favourite),
+        )
+        .route(
+            "/api/v2/me/beatmapset-favourites",
+            get(beatmaps::get_my_favourites),
         )
         .route(
             "/api/v2/beatmaps/{beatmap_id}/scores",

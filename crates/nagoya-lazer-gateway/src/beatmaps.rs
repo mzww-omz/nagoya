@@ -42,8 +42,8 @@ use axum::Json;
 use nagoya_beatmaps::{BeatmapLookupError, BeatmapSearchQuery, BeatmapSetProvider};
 use nagoya_core::RankingService;
 use nagoya_domain::{
-    BeatmapId, BeatmapSetMetadata, BeatmapStatus, BeatmapsetId, ModConfiguration, RankingCategory,
-    RankingPartition, Ruleset, Score,
+    BeatmapId, BeatmapSetMetadata, BeatmapStatus, BeatmapsetId, RankingCategory,
+    RankingPartition, Ruleset,
 };
 use nagoya_ranking::PageRequest;
 use serde::Deserialize;
@@ -124,7 +124,7 @@ fn status_string(status: BeatmapStatus) -> &'static str {
 /// A difficulty object (`BeatmapTransformer` subset Nagoya honors).
 /// `checksum` is the MD5 of the .osu file — the client verifies the
 /// downloaded files against it.
-fn beatmap_json(beatmap: &nagoya_domain::BeatmapMetadata) -> Value {
+pub(crate) fn beatmap_json(beatmap: &nagoya_domain::BeatmapMetadata) -> Value {
     let body = json!({
         "id": beatmap.beatmap_id.get(),
         "beatmapset_id": beatmap.beatmapset_id.get(),
@@ -168,7 +168,21 @@ fn beatmap_json(beatmap: &nagoya_domain::BeatmapMetadata) -> Value {
 /// context and the show context emit the same honored subset; fields
 /// Nagoya cannot honor (covers, ratings, hype, nominations, …) are
 /// omitted and default client-side.
-fn beatmap_set_json(set: &BeatmapSetMetadata) -> Value {
+///
+/// `has_favourited`/`favourite_count` reflect the authenticated
+/// viewer's real favourite state when the favourites service is
+/// attached (v0.5.0); without a viewer they are honest defaults
+/// (false/0 — an anonymous caller has no favourites).
+pub(crate) fn beatmap_set_json(set: &BeatmapSetMetadata) -> Value {
+    beatmap_set_json_with_favourite(set, false, 0)
+}
+
+/// [`beatmap_set_json`] with explicit favourite state (v0.5.0).
+pub(crate) fn beatmap_set_json_with_favourite(
+    set: &BeatmapSetMetadata,
+    has_favourited: bool,
+    favourite_count: u64,
+) -> Value {
     let beatmaps: Vec<Value> = set
         .beatmaps
         .iter()
@@ -201,12 +215,12 @@ fn beatmap_set_json(set: &BeatmapSetMetadata) -> Value {
         "nsfw": false,
         "spotlight": false,
         "play_count": 0,
-        "favourite_count": 0,
+        "favourite_count": favourite_count,
         "is_scoreable": set.is_ranked_like(),
         "beatmaps": beatmaps,
         "converts": [],
         "availability": { "download_disabled": false, "more_information": Value::Null },
-        "has_favourited": false,
+        "has_favourited": has_favourited,
     });
     // Non-nullable value types on the client (AuthorID int,
     // Submitted DateTimeOffset) must be omitted — not null — when
@@ -268,6 +282,7 @@ fn cursor_offset(raw_query: Option<&str>) -> usize {
 pub async fn search_beatmapsets(
     State(state): State<Arc<LazerGatewayState>>,
     axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
+    headers: HeaderMap,
 ) -> Response {
     let params: SearchParams = match raw_query.as_deref() {
         Some(raw) => match serde_urlencoded::from_str(raw) {
@@ -310,6 +325,7 @@ pub async fn search_beatmapsets(
     // claims content matches a filter that was not applied.
     let mut statuses: Option<Vec<BeatmapStatus>> = None;
     let mut featured_artist: Option<bool> = None;
+    let mut favourites_filter = false;
     let mut unsupported = params.g.is_some()
         || params.l.is_some()
         || params.e.is_some()
@@ -337,8 +353,12 @@ pub async fn search_beatmapsets(
         Some("pending") => statuses = Some(vec![BeatmapStatus::Pending, BeatmapStatus::Wip]),
         Some("wip") => statuses = Some(vec![BeatmapStatus::Wip]),
         Some("graveyard") => statuses = Some(vec![BeatmapStatus::Graveyard]),
-        // Favourites and other user-specific categories do not exist
-        // in Nagoya v0.4.0: no set can match them honestly.
+        // Favourites are honored from the caller's real favourite marks
+        // (v0.5.0); without an authenticated viewer the filter cannot
+        // be evaluated and fails closed (empty result).
+        Some("favourites") => {
+            favourites_filter = true;
+        }
         Some(_) => unsupported = true,
     }
 
@@ -389,11 +409,51 @@ pub async fn search_beatmapsets(
     };
     let offset = cursor_offset(raw_query.as_deref());
 
+    // The optional viewer (search is public): favourite state is
+    // honored when a valid bearer token is present, without requiring
+    // authentication.
+    let viewer = crate::users::optional_viewer(&state, &headers).await;
+    // Resolve the favourites filter to explicit set IDs (v0.5.0).
+    // Without an authenticated viewer or favourites service the
+    // filter cannot be evaluated: fail closed with an empty result.
+    let mut set_ids: Option<Vec<BeatmapsetId>> = None;
+    let mut viewer_favourites: Option<Vec<BeatmapsetId>> = None;
+    if let (Some(viewer), Some(favourites)) = (viewer, state.favourites.as_ref()) {
+        match favourites.favourite_set_ids(viewer).await {
+            Ok(ids) => {
+                if favourites_filter {
+                    set_ids = Some(ids.clone());
+                }
+                viewer_favourites = Some(ids);
+            }
+            Err(err) => {
+                debug!(%err, "favourite lookup failed");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        }
+    } else if favourites_filter {
+        debug!("favourites search filter without an authenticated viewer; failing closed");
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "beatmapsets": [],
+                "total": 0,
+                "cursor": Value::Null,
+                "cursor_string": Value::Null,
+                "search": { "sort": params.sort },
+                "recommended_difficulty": Value::Null,
+                "error": Value::Null,
+            })),
+        )
+            .into_response();
+    }
+
     let query = BeatmapSearchQuery {
         query: params.q.unwrap_or_default(),
         ruleset,
         statuses,
         featured_artist,
+        set_ids,
         limit: 50,
         offset,
     };
@@ -402,7 +462,10 @@ pub async fn search_beatmapsets(
         Err(err) => return lookup_error(err),
     };
 
-    let body: Vec<Value> = result.sets.iter().map(beatmap_set_json).collect();
+    let mut body = Vec::with_capacity(result.sets.len());
+    for set in &result.sets {
+        body.push(set_json_for_viewer(&state, set, viewer_favourites.as_deref()).await);
+    }
     // Cursor pagination: the client echoes cursor properties back as
     // `cursor[<key>]` query parameters (`WebRequestExtensions.AddCursor`).
     let next_offset = offset + body.len();
@@ -431,6 +494,7 @@ pub async fn search_beatmapsets(
 pub async fn get_beatmapset(
     State(state): State<Arc<LazerGatewayState>>,
     Path(set_id): Path<u64>,
+    headers: HeaderMap,
 ) -> Response {
     let (sets, _) = match beatmap_services(&state) {
         Ok(services) => services,
@@ -439,10 +503,42 @@ pub async fn get_beatmapset(
     let Some(set_id) = BeatmapsetId::new(set_id) else {
         return error_response(StatusCode::NOT_FOUND, "beatmapset not found");
     };
+    let viewer = crate::users::optional_viewer(&state, &headers).await;
+    let viewer_favourites = match (viewer, state.favourites.as_ref()) {
+        (Some(viewer), Some(favourites)) => favourites.favourite_set_ids(viewer).await.ok(),
+        _ => None,
+    };
     match sets.set_by_id(set_id).await {
-        Ok(set) => (StatusCode::OK, Json(beatmap_set_json(&set))).into_response(),
+        Ok(set) => {
+            let body =
+                set_json_for_viewer(&state, &set, viewer_favourites.as_deref()).await;
+            (StatusCode::OK, Json(body)).into_response()
+        }
         Err(err) => lookup_error(err),
     }
+}
+
+/// Render a beatmapset with the viewer's real favourite state
+/// (v0.5.0): `has_favourited` from the viewer's favourite marks and
+/// `favourite_count` from stored favourite rows. Without favourite
+/// marks the honest defaults apply (false / 0 — no favourite data
+/// exists for the caller).
+async fn set_json_for_viewer(
+    state: &LazerGatewayState,
+    set: &BeatmapSetMetadata,
+    viewer_favourites: Option<&[BeatmapsetId]>,
+) -> Value {
+    let has_favourited = viewer_favourites
+        .map(|ids| ids.contains(&set.beatmapset_id))
+        .unwrap_or(false);
+    let favourite_count = match state.favourites.as_ref() {
+        Some(favourites) => favourites
+            .favourite_count(set.beatmapset_id)
+            .await
+            .unwrap_or(0),
+        None => 0,
+    };
+    beatmap_set_json_with_favourite(set, has_favourited, favourite_count)
 }
 
 /// Query parameters for `GET /api/v2/beatmaps/lookup`
@@ -708,7 +804,19 @@ pub async fn get_beatmap_scores(
 
     let mut scores_json = Vec::with_capacity(page.items.len());
     for entry in &page.items {
-        scores_json.push(score_json(&state, &entry.score, Some(entry.position)).await);
+        scores_json.push(
+            crate::models::score_json(
+                &state,
+                &entry.score,
+                &crate::models::ScoreJsonOptions {
+                    position: Some(entry.position),
+                    viewer: Some(user_id),
+                    include_beatmap: false,
+                    include_beatmapset: false,
+                },
+            )
+            .await,
+        );
     }
 
     // The caller's personal best with its position (`user_score`).
@@ -730,7 +838,17 @@ pub async fn get_beatmap_scores(
                 .map(|entry| entry.position);
             Some(json!({
                 "position": position,
-                "score": score_json(&state, &best, position).await,
+                "score": crate::models::score_json(
+                    &state,
+                    &best,
+                    &crate::models::ScoreJsonOptions {
+                        position,
+                        viewer: Some(user_id),
+                        include_beatmap: false,
+                        include_beatmapset: false,
+                    },
+                )
+                .await,
             }))
         }
         Ok(None) => None,
@@ -750,69 +868,94 @@ pub async fn get_beatmap_scores(
     (StatusCode::OK, Json(body)).into_response()
 }
 
-/// A score object in the **current** (x-api-version ≥ 20220705)
-/// format — the shape the pinned client deserializes
-/// (`SoloScoreInfo`/`MultiplayerScore`).
-async fn score_json(state: &LazerGatewayState, score: &Score, position: Option<u32>) -> Value {
-    let mods: Vec<Value> = match &score.mods {
-        ModConfiguration::Lazer { acronyms } => {
-            acronyms.iter().map(|a| json!({ "acronym": a })).collect()
-        }
-        ModConfiguration::Stable { legacy_bits } => {
-            vec![json!({ "acronym": format!("legacy:{legacy_bits:#x}") })]
+
+/// `POST /api/v2/beatmapsets/{id}/favourites` — favourite or
+/// unfavourite a beatmapset (v0.5.0).
+///
+/// Contract: ppy/osu @ `88a1332` `PostBeatmapFavouriteRequest`
+/// (`Target => $"beatmapsets/{id}/favourites"`, POST parameter
+/// `action=favourite|unfavourite`); ppy/osu-web @ `110e9d0`
+/// `Beatmapsets\FavouritesController@store` (auth required; unknown
+/// set → 404 via `Beatmapset::findOrFail`; response
+/// `{favourite_count}`). The action parameter arrives in any honored
+/// content type (the pinned client sends multipart/form-data).
+pub async fn post_favourite(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(set_id): Path<u64>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let user_id = match crate::scores::authenticate(&state, &headers).await {
+        Ok(user_id) => user_id,
+        Err(response) => return response,
+    };
+    let Some(favourites) = state.favourites.as_ref() else {
+        return error_response(StatusCode::NOT_FOUND, "favourites are not configured");
+    };
+    let params = crate::params::body_params(&headers, body).await;
+    let favourite = match params.get("action").map(String::as_str) {
+        Some("favourite") => true,
+        Some("unfavourite") => false,
+        _ => {
+            return error_response(StatusCode::BAD_REQUEST, "invalid action");
         }
     };
-    let mut body = json!({
-        "id": score.id.0,
-        "user_id": score.user_id.get(),
-        "beatmap_id": score.beatmap_id.get(),
-        "ruleset_id": score.ruleset.stable_mode_byte(),
-        "accuracy": score.accuracy_percent / 100.0,
-        "max_combo": score.client_max_combo,
-        "total_score": score.client_total_score,
-        "mods": mods,
-        "statistics": crate::scores::statistics_response(score),
-        "passed": score.passed,
-        "rank": score.grade.as_lazer_str(),
-        "ranked": score.competitive,
-        "preserve": false,
-        "processed": true,
-        "type": "solo",
-        "has_replay": score.replay.is_some(),
-        "replay": score.replay.is_some(),
-        "is_perfect_combo": score.perfect,
-        "legacy_perfect": score.perfect,
-        "started_at": format!("{}+00:00", crate::me::unix_to_iso(score.submitted_at.unix())),
-        "ended_at": format!("{}+00:00", crate::me::unix_to_iso(score.submitted_at.unix())),
-        "current_user_attributes": { "pin": Value::Null },
-        "position": position,
-    });
-    if let Some(perf) = &score.performance {
-        body["pp"] = json!(perf.pp);
+    let Some(set_id) = BeatmapsetId::new(set_id) else {
+        return error_response(StatusCode::NOT_FOUND, "beatmapset not found");
+    };
+    match favourites.set_favourite(user_id, set_id, favourite).await {
+        Ok(count) => (
+            StatusCode::OK,
+            Json(json!({ "favourite_count": count })),
+        )
+            .into_response(),
+        Err(nagoya_core::FavouriteError::UnknownUser) => {
+            error_response(StatusCode::NOT_FOUND, "user not found")
+        }
+        Err(nagoya_core::FavouriteError::UnknownBeatmapset) => {
+            error_response(StatusCode::NOT_FOUND, "beatmapset not found")
+        }
+        Err(nagoya_core::FavouriteError::ProviderUnavailable(message)) => {
+            debug!(%message, "beatmapset provider unavailable for favourite");
+            error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "beatmap provider unavailable",
+            )
+        }
+        Err(err) => {
+            debug!(%err, "favourite update failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     }
-    // The `user` include the leaderboard requests
-    // (`BeatmapsController@scores` includes user, user.country,
-    // user.cover, user.team). Nagoya honors the compact subset;
-    // country/team/cover are omitted (no geolocation or team data).
-    if let Ok(Some(user)) = state.accounts.find_user(score.user_id).await {
-        body["user"] = json!({
-            "id": user.id.get(),
-            "username": user.username.as_str(),
-            "avatar_url": format!("https://a.ppy.sh/{}", user.id.get()),
-            "is_active": true,
-            "is_bot": false,
-            "is_deleted": false,
-            "is_online": state.presence.get(user.id).is_some(),
-            "is_supporter": user
-                .privileges
-                .contains(nagoya_domain::ClientPrivileges::SUPPORTER),
-            "pm_friends_only": false,
-            "profile_colour": Value::Null,
-            "last_visit": Value::Null,
-            "country": Value::Null,
-            "cover": { "custom_url": Value::Null, "url": Value::Null, "id": Value::Null },
-            "team": Value::Null,
-        });
+}
+
+/// `GET /api/v2/me/beatmapset-favourites` — the caller's favourite
+/// beatmapset IDs (v0.5.0).
+///
+/// Contract: ppy/osu @ `88a1332` `GetMyFavouriteBeatmapSetsRequest`
+/// (`Target => "me/beatmapset-favourites"`); ppy/osu-web @ `110e9d0`
+/// `Account\BeatmapsetFavouritesController@index` (auth required;
+/// response `{beatmapset_ids: [...]}`). The list reflects the caller's
+/// real stored favourite marks.
+pub async fn get_my_favourites(
+    State(state): State<Arc<LazerGatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    let user_id = match crate::scores::authenticate(&state, &headers).await {
+        Ok(user_id) => user_id,
+        Err(response) => return response,
+    };
+    let Some(favourites) = state.favourites.as_ref() else {
+        return error_response(StatusCode::NOT_FOUND, "favourites are not configured");
+    };
+    match favourites.favourite_set_ids(user_id).await {
+        Ok(ids) => {
+            let ids: Vec<u64> = ids.iter().map(|id| id.get()).collect();
+            (StatusCode::OK, Json(json!({ "beatmapset_ids": ids }))).into_response()
+        }
+        Err(err) => {
+            debug!(%err, "favourite listing failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     }
-    body
 }
