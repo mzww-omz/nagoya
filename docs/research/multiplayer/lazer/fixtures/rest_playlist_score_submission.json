@@ -1,0 +1,28 @@
+{
+  "accuracy": 0.975,
+  "max_combo": 120,
+  "maximum_statistics": {
+    "great": 120,
+    "ok": 3,
+    "meh": 1,
+    "miss": 2
+  },
+  "mods": [
+    {
+      "acronym": "NF"
+    },
+    {
+      "acronym": "HD"
+    }
+  ],
+  "passed": true,
+  "rank": "S",
+  "statistics": {
+    "great": 117,
+    "ok": 3,
+    "meh": 1,
+    "miss": 2
+  },
+  "total_score": 912345,
+  "total_score_without_mods": 880000
+}

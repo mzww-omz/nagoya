@@ -1,0 +1,67 @@
+{
+  "id": 6161,
+  "user_id": 101,
+  "playlist_item_id": 9100,
+  "room_id": 4242,
+  "solo_score_id": 6161,
+  "classic_total_score": 912345,
+  "preserve": true,
+  "processed": false,
+  "ranked": true,
+  "beatmap_id": 9001,
+  "best_id": null,
+  "rank": "S",
+  "type": "solo_score",
+  "accuracy": 0.975,
+  "build_id": null,
+  "ended_at": "2026-12-21T10:17:00+00:00",
+  "has_replay": false,
+  "is_perfect_combo": false,
+  "legacy_perfect": false,
+  "legacy_score_id": null,
+  "legacy_total_score": null,
+  "max_combo": 120,
+  "passed": true,
+  "pp": 0,
+  "ruleset_id": 0,
+  "started_at": "2026-12-21T10:15:00+00:00",
+  "total_score": 912345,
+  "replay": false,
+  "maximum_statistics": {
+    "great": 120,
+    "ok": 3,
+    "meh": 1,
+    "miss": 2
+  },
+  "mods": [
+    {
+      "acronym": "NF"
+    },
+    {
+      "acronym": "HD"
+    }
+  ],
+  "statistics": {
+    "great": 117,
+    "ok": 3,
+    "meh": 1,
+    "miss": 2
+  },
+  "total_score_without_mods": 880000,
+  "user": {
+    "id": 101,
+    "username": "labalpha",
+    "country_code": "JP"
+  },
+  "position": 1,
+  "scores_around": {
+    "higher": {
+      "scores": [],
+      "cursor": {}
+    },
+    "lower": {
+      "scores": [],
+      "cursor": {}
+    }
+  }
+}
