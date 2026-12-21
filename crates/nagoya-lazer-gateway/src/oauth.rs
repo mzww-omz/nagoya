@@ -169,7 +169,10 @@ impl LazerGatewayState {
 
     /// Attach the multiplayer service (enables the room endpoints,
     /// v0.6.0).
-    pub fn with_multiplayer(mut self, multiplayer: Arc<nagoya_multiplayer::MultiplayerService>) -> Self {
+    pub fn with_multiplayer(
+        mut self,
+        multiplayer: Arc<nagoya_multiplayer::MultiplayerService>,
+    ) -> Self {
         self.multiplayer = Some(multiplayer);
         self
     }

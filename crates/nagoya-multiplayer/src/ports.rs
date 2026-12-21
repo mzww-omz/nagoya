@@ -10,8 +10,8 @@
 use async_trait::async_trait;
 use nagoya_core::StorageError;
 use nagoya_domain::{
-    BeatmapId, MatchResult, MatchScoreEntry, RoomChatMessage, RoomId, Ruleset, TeamMode,
-    Timestamp, UserId, WinCondition,
+    BeatmapId, MatchResult, MatchScoreEntry, RoomChatMessage, RoomId, Ruleset, TeamMode, Timestamp,
+    UserId, WinCondition,
 };
 
 /// The data required to persist a match result. The ID is assigned by
@@ -46,10 +46,7 @@ pub trait MultiplayerRepository: Send + Sync {
     /// Persist a match result together with its score entries,
     /// atomically (one transaction). The result ID is assigned by the
     /// adapter.
-    async fn record_match_result(
-        &self,
-        new: &NewMatchResult,
-    ) -> Result<MatchResult, StorageError>;
+    async fn record_match_result(&self, new: &NewMatchResult) -> Result<MatchResult, StorageError>;
 
     /// Find a match result by ID, with its entries ordered by placement.
     async fn find_match_result(&self, id: u64) -> Result<Option<MatchResult>, StorageError>;

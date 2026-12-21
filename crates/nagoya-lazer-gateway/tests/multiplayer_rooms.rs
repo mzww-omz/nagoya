@@ -23,9 +23,7 @@ use std::time::Duration;
 use nagoya_core::{AccountService, AuthRateLimit, PresenceService, SessionService};
 use nagoya_domain::{CredentialKind, RoomSettings, Ruleset, TeamMode, Timestamp, UserId};
 use nagoya_lazer_gateway::{router as lazer_router, LazerGatewayState};
-use nagoya_multiplayer::{
-    MultiplayerConfig, MultiplayerRouter, MultiplayerService,
-};
+use nagoya_multiplayer::{MultiplayerConfig, MultiplayerRouter, MultiplayerService};
 use nagoya_social::{MessageRouter, SocialConfig, SocialService};
 use nagoya_storage::MemoryStorage;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -259,7 +257,10 @@ async fn room_listing_and_details_follow_the_client_contract() {
     assert_eq!(room_json["status"].as_str(), Some("idle"));
     assert_eq!(room_json["max_participants"].as_u64(), Some(16));
     assert_eq!(room_json["participant_count"].as_u64(), Some(2));
-    assert_eq!(room_json["host"]["id"].as_i64(), Some(i64::from(alice.get())));
+    assert_eq!(
+        room_json["host"]["id"].as_i64(),
+        Some(i64::from(alice.get()))
+    );
     assert_eq!(room_json["host"]["username"].as_str(), Some("alice"));
     assert!(room_json["starts_at"].as_str().unwrap_or("").contains('T'));
     assert_eq!(room_json["playlist"].as_array().map(Vec::len), Some(0));
@@ -357,7 +358,9 @@ async fn room_filters_honor_ruleset_and_fail_closed() {
 
     // status filter: no room is playing, so status=playing is empty and
     // status=idle lists both.
-    let response = server.get("/api/v2/rooms?status=playing", Some(&token)).await;
+    let response = server
+        .get("/api/v2/rooms?status=playing", Some(&token))
+        .await;
     assert_eq!(response.json().as_array().map(Vec::len), Some(0));
     let response = server.get("/api/v2/rooms?status=idle", Some(&token)).await;
     assert_eq!(response.json().as_array().map(Vec::len), Some(2));
@@ -377,20 +380,22 @@ async fn notifications_bundle_and_acknowledgment() {
     // service (the composition root wires invites to notifications).
     let notification = server
         .social
-        .notify_user(
-            alice,
-            "room_invite",
-            Some("room"),
-            Some(42),
-            Some(bob),
-            "{\"room_name\":\"lounge\"}",
-            t(0),
-        )
+        .notify_user(&nagoya_social::NewNotification {
+            user_id: alice,
+            name: "room_invite".to_owned(),
+            object_type: Some("room".to_owned()),
+            object_id: Some(42),
+            source_user_id: Some(bob),
+            details: "{\"room_name\":\"lounge\"}".to_owned(),
+            created_at: t(0),
+        })
         .await
         .unwrap();
 
     // Bundle: notifications + unread_count, no-store cache header.
-    let response = server.get("/api/v2/notifications", Some(&alice_token)).await;
+    let response = server
+        .get("/api/v2/notifications", Some(&alice_token))
+        .await;
     assert_eq!(response.status, 200);
     let bundle = response.json();
     assert_eq!(bundle["has_more"].as_bool(), Some(false));
@@ -417,7 +422,10 @@ async fn notifications_bundle_and_acknowledgment() {
         )
         .await;
     assert_eq!(response.status, 204, "{}", response.body);
-    let bundle = server.get("/api/v2/notifications", Some(&alice_token)).await.json();
+    let bundle = server
+        .get("/api/v2/notifications", Some(&alice_token))
+        .await
+        .json();
     assert_eq!(bundle["unread_count"].as_u64(), Some(0));
     assert_eq!(bundle["notifications"][0]["is_read"].as_bool(), Some(true));
 
@@ -441,20 +449,34 @@ async fn notifications_bundle_and_acknowledgment() {
         )
         .await;
     assert_eq!(response.status, 204);
-    let bundle = server.get("/api/v2/notifications", Some(&alice_token)).await.json();
+    let bundle = server
+        .get("/api/v2/notifications", Some(&alice_token))
+        .await
+        .json();
     assert_eq!(bundle["unread_count"].as_u64(), Some(0)); // already read
 
     // Mark-all with an empty body.
     server
         .social
-        .notify_user(alice, "report_resolved", None, None, None, "{}", t(1))
+        .notify_user(&nagoya_social::NewNotification {
+            user_id: alice,
+            name: "report_resolved".to_owned(),
+            object_type: None,
+            object_id: None,
+            source_user_id: None,
+            details: "{}".to_owned(),
+            created_at: t(1),
+        })
         .await
         .unwrap();
     let response = server
         .post_json("/api/v2/notifications/mark-read", &alice_token, "")
         .await;
     assert_eq!(response.status, 204);
-    let bundle = server.get("/api/v2/notifications", Some(&alice_token)).await.json();
+    let bundle = server
+        .get("/api/v2/notifications", Some(&alice_token))
+        .await
+        .json();
     assert_eq!(bundle["unread_count"].as_u64(), Some(0));
 }
 

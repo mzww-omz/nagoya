@@ -29,7 +29,9 @@ fn invalid(msg: String) -> StorageError {
 
 fn mods_to_row(mods: &ModConfiguration) -> (&'static str, i64, String) {
     match mods {
-        ModConfiguration::Stable { legacy_bits } => ("stable", i64::from(*legacy_bits), String::new()),
+        ModConfiguration::Stable { legacy_bits } => {
+            ("stable", i64::from(*legacy_bits), String::new())
+        }
         ModConfiguration::Lazer { acronyms } => ("lazer", 0, acronyms.join(",")),
     }
 }
@@ -59,7 +61,9 @@ fn map_result_row(row: &sqlx::postgres::PgRow) -> Result<MatchResult, StorageErr
     let beatmap_id: Option<i64> = row.try_get("beatmap_id").map_err(err)?;
     Ok(MatchResult {
         id: u64::try_from(id).map_err(|_| invalid("negative id".to_owned()))?,
-        room_id: RoomId(u64::try_from(room_id).map_err(|_| invalid("negative room_id".to_owned()))?),
+        room_id: RoomId(
+            u64::try_from(room_id).map_err(|_| invalid("negative room_id".to_owned()))?,
+        ),
         room_name: row.try_get("room_name").map_err(err)?,
         ruleset: Ruleset::from_lazer_short_name(&ruleset_str)
             .ok_or_else(|| invalid(format!("unknown ruleset {ruleset_str}")))?,
@@ -90,9 +94,11 @@ fn map_entry_row(row: &sqlx::postgres::PgRow) -> Result<MatchScoreEntry, Storage
     let misses: Option<i32> = row.try_get("misses").map_err(err)?;
     let score = match (total_score, accuracy, max_combo, combo, misses) {
         (Some(total), Some(acc), Some(max_c), Some(cur_c), Some(miss)) => Some(SlotScore {
-            total_score: u64::try_from(total).map_err(|_| invalid("negative total_score".to_owned()))?,
+            total_score: u64::try_from(total)
+                .map_err(|_| invalid("negative total_score".to_owned()))?,
             accuracy: acc,
-            max_combo: u32::try_from(max_c).map_err(|_| invalid("negative max_combo".to_owned()))?,
+            max_combo: u32::try_from(max_c)
+                .map_err(|_| invalid("negative max_combo".to_owned()))?,
             combo: u32::try_from(cur_c).map_err(|_| invalid("negative combo".to_owned()))?,
             misses: u32::try_from(miss).map_err(|_| invalid("negative misses".to_owned()))?,
         }),
@@ -102,8 +108,7 @@ fn map_entry_row(row: &sqlx::postgres::PgRow) -> Result<MatchScoreEntry, Storage
     Ok(MatchScoreEntry {
         user_id: UserId::new(user_id).ok_or_else(|| invalid("invalid user_id".to_owned()))?,
         slot: u8::try_from(slot).map_err(|_| invalid("bad slot".to_owned()))?,
-        team: Team::parse(&team_str)
-            .ok_or_else(|| invalid(format!("unknown team {team_str}")))?,
+        team: Team::parse(&team_str).ok_or_else(|| invalid(format!("unknown team {team_str}")))?,
         mods: mods_from_row(&mods_kind, mods_bits, &mods_acronyms)?,
         score,
         readiness: Readiness::parse(&readiness_str)
@@ -118,7 +123,9 @@ fn map_chat_row(row: &sqlx::postgres::PgRow) -> Result<RoomChatMessage, StorageE
     let sender_id: i32 = row.try_get("sender_id").map_err(err)?;
     Ok(RoomChatMessage {
         id: u64::try_from(id).map_err(|_| invalid("negative id".to_owned()))?,
-        room_id: RoomId(u64::try_from(room_id).map_err(|_| invalid("negative room_id".to_owned()))?),
+        room_id: RoomId(
+            u64::try_from(room_id).map_err(|_| invalid("negative room_id".to_owned()))?,
+        ),
         sender_id: UserId::new(sender_id).ok_or_else(|| invalid("invalid sender_id".to_owned()))?,
         content: row.try_get("content").map_err(err)?,
         sent_at: Timestamp::from_unix(row.try_get("sent_at").map_err(err)?),
@@ -146,10 +153,7 @@ async fn load_entries(
 
 #[async_trait]
 impl MultiplayerRepository for PostgresStorage {
-    async fn record_match_result(
-        &self,
-        new: &NewMatchResult,
-    ) -> Result<MatchResult, StorageError> {
+    async fn record_match_result(&self, new: &NewMatchResult) -> Result<MatchResult, StorageError> {
         let mut tx = self.pool().begin().await.map_err(err)?;
         let ruleset = new.ruleset.lazer_short_name();
         let team_mode = new.team_mode.as_str();
@@ -245,14 +249,13 @@ impl MultiplayerRepository for PostgresStorage {
         room_id: RoomId,
         limit: u32,
     ) -> Result<Vec<MatchResult>, StorageError> {
-        let rows = sqlx::query(
-            "SELECT * FROM match_results WHERE room_id = $1 ORDER BY id DESC LIMIT $2",
-        )
-        .bind(room_id.0 as i64)
-        .bind(i64::from(limit))
-        .fetch_all(self.pool())
-        .await
-        .map_err(err)?;
+        let rows =
+            sqlx::query("SELECT * FROM match_results WHERE room_id = $1 ORDER BY id DESC LIMIT $2")
+                .bind(room_id.0 as i64)
+                .bind(i64::from(limit))
+                .fetch_all(self.pool())
+                .await
+                .map_err(err)?;
         let mut results = Vec::with_capacity(rows.len());
         for row in &rows {
             let mut result = map_result_row(row)?;

@@ -114,7 +114,6 @@ fn is_unique_violation(e: &sqlx::Error) -> bool {
     )
 }
 
-
 fn map_notification_row(
     row: &sqlx::postgres::PgRow,
 ) -> Result<nagoya_social::Notification, StorageError> {
@@ -933,4 +932,3 @@ impl SocialRepository for PostgresStorage {
         Ok(result.rows_affected())
     }
 }
-

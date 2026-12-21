@@ -41,6 +41,6 @@ pub use service::{
 };
 pub use types::{
     Block, ChannelId, ChannelKind, ChannelMembership, ChatMessage, Friendship, MessageId,
-    ModerationAction, ModerationActionId, ModerationActionKind, Mute, Notification,
-    NotificationId, Report, ReportId, ReportStatus, Silence, SocialChannel,
+    ModerationAction, ModerationActionId, ModerationActionKind, Mute, Notification, NotificationId,
+    Report, ReportId, ReportStatus, Silence, SocialChannel,
 };

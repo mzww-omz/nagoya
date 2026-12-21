@@ -1387,48 +1387,30 @@ impl SocialService {
     /// composition root; gateways never expose arbitrary notification
     /// creation to clients. The recipient must exist and not be
     /// restricted (restricted users are treated as nonexistent).
-    pub async fn notify_user(
-        &self,
-        user_id: UserId,
-        name: &str,
-        object_type: Option<&str>,
-        object_id: Option<i64>,
-        source_user_id: Option<UserId>,
-        details: &str,
-        at: Timestamp,
-    ) -> Result<Notification, SocialError> {
+    pub async fn notify_user(&self, new: &NewNotification) -> Result<Notification, SocialError> {
         // Recipient must exist and not be restricted (restricted users
         // are treated as nonexistent by all social features).
-        match self.users.find_user_by_id(user_id).await? {
+        match self.users.find_user_by_id(new.user_id).await? {
             Some(stored) if !stored.user.restricted => {}
             _ => return Err(SocialError::NotFound),
         }
         // The source must also exist (restricted or unknown sources are
         // treated as nonexistent and omitted).
-        let source_user_id = match source_user_id {
-            Some(source) if self.users.find_user_by_id(source).await?.is_some() => Some(source),
-            _ => None,
-        };
-        if name.is_empty() || name.chars().count() > 64 {
+        let mut new = new.clone();
+        if let Some(source) = new.source_user_id {
+            if self.users.find_user_by_id(source).await?.is_none() {
+                new.source_user_id = None;
+            }
+        }
+        if new.name.is_empty() || new.name.chars().count() > 64 {
             return Err(SocialError::Forbidden(
                 "notification name must be 1..=64 characters".to_owned(),
             ));
         }
-        if details.len() > 4096 {
+        if new.details.len() > 4096 {
             return Err(SocialError::TooLong { max: 4096 });
         }
-        Ok(self
-            .repo
-            .add_notification(&NewNotification {
-                user_id,
-                name: name.to_owned(),
-                object_type: object_type.map(str::to_owned),
-                object_id,
-                source_user_id,
-                details: details.to_owned(),
-                created_at: at,
-            })
-            .await?)
+        Ok(self.repo.add_notification(&new).await?)
     }
 
     /// A user's notifications, newest first. Users only ever see their

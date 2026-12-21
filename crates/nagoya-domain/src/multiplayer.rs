@@ -425,7 +425,10 @@ impl std::fmt::Display for RoomSettingsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::BadNameLength { max, actual } => {
-                write!(f, "room name length {actual} outside allowed range 1..={max}")
+                write!(
+                    f,
+                    "room name length {actual} outside allowed range 1..={max}"
+                )
             }
             Self::BadPasswordLength { max, actual } => write!(
                 f,
@@ -771,10 +774,7 @@ mod tests {
             ..good
         };
         assert!(!over.validate());
-        let bad_combo = SlotScore {
-            combo: 600,
-            ..good
-        };
+        let bad_combo = SlotScore { combo: 600, ..good };
         assert!(!bad_combo.validate());
     }
 

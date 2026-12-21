@@ -43,7 +43,9 @@ impl MultiplayerService {
                 return Err(MultiplayerError::NoBeatmapSelected);
             }
             if room.player_count() == 0 {
-                return Err(MultiplayerError::InvalidTransition("cannot start an empty room"));
+                return Err(MultiplayerError::InvalidTransition(
+                    "cannot start an empty room",
+                ));
             }
             if self.config.require_all_ready && !room.all_ready() {
                 return Err(MultiplayerError::PlayersNotReady);
@@ -60,10 +62,7 @@ impl MultiplayerService {
         };
         self.router.deliver(
             &participants,
-            MultiplayerEvent::MatchCountdownStarted {
-                room_id,
-                starts_at,
-            },
+            MultiplayerEvent::MatchCountdownStarted { room_id, starts_at },
         );
         Ok(starts_at)
     }
@@ -329,8 +328,10 @@ impl MultiplayerService {
             let participants = room.participant_ids();
             (participants, slot, in_play)
         };
-        self.router
-            .deliver(&participants, MultiplayerEvent::SlotUpdated { room_id, slot });
+        self.router.deliver(
+            &participants,
+            MultiplayerEvent::SlotUpdated { room_id, slot },
+        );
         if in_play {
             self.router.deliver(
                 &participants,
@@ -428,10 +429,8 @@ impl MultiplayerService {
             inner.pending_results.remove(&room_id);
             (participants, snapshot)
         };
-        self.router.deliver(
-            &participants,
-            MultiplayerEvent::ReturnedToLobby { room_id },
-        );
+        self.router
+            .deliver(&participants, MultiplayerEvent::ReturnedToLobby { room_id });
         self.router.deliver(
             &participants,
             MultiplayerEvent::RoomUpdated {
@@ -630,8 +629,10 @@ impl MultiplayerService {
             let participants = room.participant_ids();
             (room_id, participants, new_host, slot)
         };
-        self.router
-            .deliver(&participants, MultiplayerEvent::SlotUpdated { room_id, slot });
+        self.router.deliver(
+            &participants,
+            MultiplayerEvent::SlotUpdated { room_id, slot },
+        );
         if let Some(new_host) = new_host {
             self.router.deliver(
                 &participants,
@@ -675,8 +676,10 @@ impl MultiplayerService {
             let participants = room.participant_ids();
             (room_id, participants, slot)
         };
-        self.router
-            .deliver(&participants, MultiplayerEvent::SlotUpdated { room_id, slot });
+        self.router.deliver(
+            &participants,
+            MultiplayerEvent::SlotUpdated { room_id, slot },
+        );
         Ok(())
     }
 
@@ -747,8 +750,7 @@ impl MultiplayerService {
                 match action {
                     Action::CloseRoom => {
                         let (participants, name) = {
-                            let mut inner =
-                                self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                             let Some(room) = inner.rooms.get(&room_id) else {
                                 continue;
                             };
@@ -769,10 +771,8 @@ impl MultiplayerService {
                                 name: name.clone(),
                             },
                         );
-                        self.router.deliver_lobby(MultiplayerEvent::RoomClosed {
-                            room_id,
-                            name,
-                        });
+                        self.router
+                            .deliver_lobby(MultiplayerEvent::RoomClosed { room_id, name });
                         report.closed_rooms += 1;
                     }
                     Action::RemovePlayer(user_id) => {
@@ -808,8 +808,7 @@ impl MultiplayerService {
             match self.repo.record_match_result(&new_result).await {
                 Ok(result) => {
                     let participants = {
-                        let mut inner =
-                            self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                         inner.pending_results.remove(&room_id);
                         inner
                             .rooms

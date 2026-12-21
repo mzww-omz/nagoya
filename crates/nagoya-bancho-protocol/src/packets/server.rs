@@ -11,7 +11,9 @@ use crate::limits::{DecodeLimits, EncodeLimits};
 use crate::packet_id::ServerPacketId;
 use crate::primitive::{Reader, Writer};
 
-use super::types::{ChannelInfo, LoginReply, Message, ScoreFrame, UserPresence, UserStats, WireMatch};
+use super::types::{
+    ChannelInfo, LoginReply, Message, ScoreFrame, UserPresence, UserStats, WireMatch,
+};
 
 /// A decoded or to-be-encoded server packet.
 #[derive(Debug, Clone, PartialEq)]
@@ -301,9 +303,7 @@ pub fn decode_server_packet(
             let message = Message::decode(&mut r)?;
             ServerPacket::TargetIsSilenced(message.recipient)
         }
-        Some(ServerPacketId::UpdateMatch) => {
-            ServerPacket::UpdateMatch(WireMatch::decode(&mut r)?)
-        }
+        Some(ServerPacketId::UpdateMatch) => ServerPacket::UpdateMatch(WireMatch::decode(&mut r)?),
         Some(ServerPacketId::NewMatch) => ServerPacket::NewMatch(WireMatch::decode(&mut r)?),
         Some(ServerPacketId::DisposeMatch) => ServerPacket::DisposeMatch(r.read_i32()?),
         Some(ServerPacketId::MatchJoinSuccess) => {
@@ -311,9 +311,7 @@ pub fn decode_server_packet(
         }
         Some(ServerPacketId::MatchJoinFail) => ServerPacket::MatchJoinFail,
         Some(ServerPacketId::AllPlayersLoaded) => ServerPacket::AllPlayersLoaded,
-        Some(ServerPacketId::MatchStart) => {
-            ServerPacket::MatchStart(WireMatch::decode(&mut r)?)
-        }
+        Some(ServerPacketId::MatchStart) => ServerPacket::MatchStart(WireMatch::decode(&mut r)?),
         Some(ServerPacketId::MatchScoreUpdate) => {
             ServerPacket::MatchScoreUpdate(ScoreFrame::decode(&mut r)?)
         }
@@ -322,12 +320,8 @@ pub fn decode_server_packet(
         Some(ServerPacketId::MatchPlayerFailed) => ServerPacket::MatchPlayerFailed(r.read_i32()?),
         Some(ServerPacketId::MatchComplete) => ServerPacket::MatchComplete,
         Some(ServerPacketId::MatchSkip) => ServerPacket::MatchSkip,
-        Some(ServerPacketId::MatchPlayerSkipped) => {
-            ServerPacket::MatchPlayerSkipped(r.read_i32()?)
-        }
-        Some(ServerPacketId::MatchInvite) => {
-            ServerPacket::MatchInvite(Message::decode(&mut r)?)
-        }
+        Some(ServerPacketId::MatchPlayerSkipped) => ServerPacket::MatchPlayerSkipped(r.read_i32()?),
+        Some(ServerPacketId::MatchInvite) => ServerPacket::MatchInvite(Message::decode(&mut r)?),
         Some(ServerPacketId::MatchChangePassword) => {
             ServerPacket::MatchChangePassword(r.read_string()?)
         }

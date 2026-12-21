@@ -132,8 +132,7 @@ pub async fn notifications(
             is_read: n.is_read,
             // details is a JSON object in the client model; fall back
             // to an empty object for malformed stored text.
-            details: serde_json::from_str(&n.details)
-                .unwrap_or_else(|_| serde_json::json!({})),
+            details: serde_json::from_str(&n.details).unwrap_or_else(|_| serde_json::json!({})),
         })
         .collect();
 
