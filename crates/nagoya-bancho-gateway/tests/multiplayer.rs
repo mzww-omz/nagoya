@@ -475,7 +475,9 @@ async fn score_frame_burst_relays_each_frame_distinctly() {
     bob.login("bob").await;
 
     let packets = alice
-        .poll(&[ClientPacket::CreateMatch(create_match_payload("burst room"))])
+        .poll(&[ClientPacket::CreateMatch(create_match_payload(
+            "burst room",
+        ))])
         .await;
     let m = packets
         .iter()
@@ -607,7 +609,9 @@ async fn no_map_status_byte_over_the_wire() {
     bob.login("bob").await;
 
     let packets = alice
-        .poll(&[ClientPacket::CreateMatch(create_match_payload("nomap room"))])
+        .poll(&[ClientPacket::CreateMatch(create_match_payload(
+            "nomap room",
+        ))])
         .await;
     let m = packets
         .iter()

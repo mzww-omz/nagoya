@@ -1127,11 +1127,20 @@ mod tests {
                 MultiplayerConfig::default(),
             ));
             let state = Arc::new(
-                BanchoGatewayState::new(accounts, sessions, presence, BanchoGatewayConfig::default())
-                    .with_multiplayer(multiplayer.clone()),
+                BanchoGatewayState::new(
+                    accounts,
+                    sessions,
+                    presence,
+                    BanchoGatewayConfig::default(),
+                )
+                .with_multiplayer(multiplayer.clone()),
             );
             let room = multiplayer
-                .create_room(user.id, RoomSettings::new("prune".to_owned()), Timestamp::now())
+                .create_room(
+                    user.id,
+                    RoomSettings::new("prune".to_owned()),
+                    Timestamp::now(),
+                )
                 .await
                 .unwrap();
             let session_id = SessionId(42);
