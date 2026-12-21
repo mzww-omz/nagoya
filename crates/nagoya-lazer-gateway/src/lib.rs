@@ -34,6 +34,7 @@ mod notifications_ws;
 mod oauth;
 mod params;
 mod rankings;
+mod rooms;
 pub mod scores;
 pub mod signalr;
 mod users;
@@ -109,9 +110,14 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/score-pins/{score_id}",
             axum::routing::put(scores::pin_score_endpoint).delete(scores::unpin_score_endpoint),
         )
-        // Multiplayer room discovery (v0.5.0): honest empty listing —
-        // Nagoya has no multiplayer rooms.
-        .route("/api/v2/rooms", get(misc::rooms))
+        // Multiplayer room discovery and details (v0.6.0), backed by
+        // the shared multiplayer service. Contracts per ppy/osu-web @
+        // 110e9d0 RoomsController@index/@show and ppy/osu @ 88a1332
+        // GetRoomsRequest/GetRoomRequest/Room (docs/protocol/
+        // multiplayer.md). The realtime SignalR /multiplayer hub
+        // remains an honest 404 (not implemented).
+        .route("/api/v2/rooms", get(rooms::list_rooms))
+        .route("/api/v2/rooms/{room_id}", get(rooms::get_room))
         // Requested by the actual lazer client before login; contract per
         // ppy/osu @ 88a1332 GetSeasonalBackgroundsRequest/APISeasonalBackgrounds.
         .route(
@@ -130,6 +136,10 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // ChatAckRequest and ppy/osu-web @ 110e9d0
         // NotificationsController.
         .route("/api/v2/notifications", get(misc::notifications))
+        .route(
+            "/api/v2/notifications/mark-read",
+            post(misc::mark_notifications_read),
+        )
         .route("/api/v2/chat/ack", post(misc::chat_ack))
         // The realtime socket the actual client connects to the URL
         // advertised as notification_endpoint (observed 2026-12-19).
