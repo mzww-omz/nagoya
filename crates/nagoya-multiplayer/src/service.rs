@@ -396,6 +396,7 @@ impl MultiplayerService {
         room.countdown = None;
         room.started_at = None;
         room.forfeited.clear();
+        room.loading_released = false;
     }
 
     /// Reset all slots when the beatmap changes: readiness, beatmap
@@ -790,6 +791,15 @@ impl MultiplayerService {
         // is retained on the room until finalization).
         if forfeited {
             outcome.match_result = self.try_finalize(room_id, now).await?;
+            // A departure may leave every remaining playing slot
+            // loaded: re-evaluate the loading barrier so survivors
+            // are not left waiting on the departed player.
+            if let Some(participants) = self.release_loading_barrier_if_met(room_id) {
+                self.router.deliver(
+                    &participants,
+                    MultiplayerEvent::AllPlayersLoaded { room_id },
+                );
+            }
         }
         Ok(outcome)
     }
@@ -1180,7 +1190,9 @@ impl MultiplayerService {
 
     /// Mark the actor's client as having finished loading the beatmap.
     /// Playing phase only. When every playing slot has loaded, an
-    /// `AllPlayersLoaded` event is delivered.
+    /// `AllPlayersLoaded` event is delivered — once per round (a
+    /// per-round released flag guards against duplicate release on
+    /// repeated load reports).
     pub async fn set_loaded(
         &self,
         actor: UserId,
@@ -1188,7 +1200,7 @@ impl MultiplayerService {
         now: Timestamp,
     ) -> Result<(), MultiplayerError> {
         self.load_user(actor).await?;
-        let (participants, slot, all_loaded) = {
+        let (participants, slot, release) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room) = inner.rooms.get_mut(&room_id) else {
                 return Err(MultiplayerError::NotFound);
@@ -1215,20 +1227,51 @@ impl MultiplayerService {
                 .players()
                 .iter()
                 .all(|(_, p)| p.readiness != Readiness::Playing || p.loaded);
+            let release = all_loaded && !room.loading_released;
+            if release {
+                room.loading_released = true;
+            }
             let participants = room.participant_ids();
-            (participants, slot, all_loaded)
+            (participants, slot, release)
         };
         self.router.deliver(
             &participants,
             MultiplayerEvent::SlotUpdated { room_id, slot },
         );
-        if all_loaded {
+        if release {
             self.router.deliver(
                 &participants,
                 MultiplayerEvent::AllPlayersLoaded { room_id },
             );
         }
         Ok(())
+    }
+
+    /// Re-evaluate the loading barrier after a departure (leave, kick
+    /// or disconnect cleanup): when every remaining playing slot has
+    /// loaded, release `AllPlayersLoaded` once for the round so the
+    /// survivors are not left waiting on a departed player. Returns
+    /// the participants to notify when the barrier was newly met.
+    pub(crate) fn release_loading_barrier_if_met(&self, room_id: RoomId) -> Option<Vec<UserId>> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(room) = inner.rooms.get_mut(&room_id) else {
+            return None;
+        };
+        if room.phase != MatchPhase::Playing || room.loading_released {
+            return None;
+        }
+        let players = room.players();
+        let any_playing = players
+            .iter()
+            .any(|(_, p)| p.readiness == Readiness::Playing);
+        let all_loaded = players
+            .iter()
+            .all(|(_, p)| p.readiness != Readiness::Playing || p.loaded);
+        if !any_playing || !all_loaded {
+            return None;
+        }
+        room.loading_released = true;
+        Some(room.participant_ids())
     }
 
     // --- settings ------------------------------------------------------

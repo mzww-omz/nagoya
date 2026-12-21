@@ -129,6 +129,8 @@ impl MultiplayerService {
             room.phase = MatchPhase::Playing;
             room.started_at = Some(now);
             room.countdown = None;
+            // A new round: the loading barrier has not been released.
+            room.loading_released = false;
             // Non-freemod rooms enforce the required mods on every slot.
             let required = room.settings.required_mods.clone();
             let freemod = room.settings.freemod;

@@ -478,6 +478,11 @@ pub struct MultiplayerRoom {
     /// `Failed` with their last live score) when the match finalizes.
     /// Cleared on abort, return-to-lobby and beatmap changes.
     pub forfeited: Vec<(SlotIndex, PlayerSlot)>,
+    /// Whether the loading barrier (`AllPlayersLoaded`) was already
+    /// released for the current round. Guards against duplicate
+    /// release on repeated load reports; reset when a new round
+    /// begins and when the room returns to idle.
+    pub loading_released: bool,
 }
 
 /// Countdown bookkeeping for a started match.
@@ -507,6 +512,7 @@ impl MultiplayerRoom {
             last_activity: at,
             empty_since: None,
             forfeited: Vec::new(),
+            loading_released: false,
         }
     }
 
