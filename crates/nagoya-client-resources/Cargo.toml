@@ -16,4 +16,5 @@ crc32fast = "1"
 # Cross-validation only: the bounded reader/writer is implemented in
 # this crate on top of flate2 so that security limits are enforced
 # during parsing; the zip crate validates interoperability in tests.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+# 9.0.5 is the minimum patched release for the RustSec findings in CI.
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
