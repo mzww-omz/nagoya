@@ -1327,3 +1327,66 @@ async fn notification_retention_prune_keeps_the_newest() {
     );
 }
 
+#[tokio::test]
+async fn notifications_treat_restricted_users_as_nonexistent() {
+    let f = Fixture::new().await;
+    let at = nagoya_domain::Timestamp::from_unix(1_000_000);
+    let base = |user_id: UserId, source: Option<UserId>| nagoya_social::NewNotification {
+        user_id,
+        name: "room_invite".to_owned(),
+        object_type: None,
+        object_id: None,
+        source_user_id: source,
+        details: "{}".to_owned(),
+        idempotency_key: None,
+        created_at: at,
+    };
+
+    // A notification stored while carol was still unrestricted.
+    let n = f
+        .social
+        .notify_user(&base(f.carol, Some(f.bob)))
+        .await
+        .unwrap();
+
+    // Once restricted, carol is treated as nonexistent (ADR-0008) by
+    // every notification read/ack path.
+    nagoya_social::SocialRepository::set_user_restricted(&*f.storage, f.carol, true)
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.social.list_notifications(f.carol, 10, false).await,
+        Err(SocialError::NotFound)
+    ));
+    assert!(matches!(
+        f.social.unread_notification_count(f.carol).await,
+        Err(SocialError::NotFound)
+    ));
+    assert!(matches!(
+        f.social.mark_notifications_read(f.carol, &[n.id]).await,
+        Err(SocialError::NotFound)
+    ));
+    assert!(matches!(
+        f.social.mark_all_notifications_read(f.carol).await,
+        Err(SocialError::NotFound)
+    ));
+    // The stored row itself is untouched (still unread).
+    assert_eq!(
+        nagoya_social::SocialRepository::unread_notification_count(&*f.storage, f.carol)
+            .await
+            .unwrap(),
+        1
+    );
+
+    // A restricted source is omitted exactly like an unknown one.
+    nagoya_social::SocialRepository::set_user_restricted(&*f.storage, f.bob, true)
+        .await
+        .unwrap();
+    let created = f
+        .social
+        .notify_user(&base(f.alice, Some(f.bob)))
+        .await
+        .unwrap();
+    assert_eq!(created.source_user_id, None);
+}
+
