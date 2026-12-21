@@ -1,6 +1,6 @@
 [package]
 name = "nagoya-client"
-description = "nagoya! client executable: wiring, CLI and application lifecycle (foundation milestone)"
+description = "nagoya! client executable: original playable desktop client (wiring, UI, lifecycle)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,7 +16,11 @@ nagoya-client-gameplay = { path = "../nagoya-client-gameplay" }
 nagoya-client-skin = { path = "../nagoya-client-skin" }
 nagoya-client-replay = { path = "../nagoya-client-replay" }
 nagoya-client-render = { path = "../nagoya-client-render" }
+nagoya-client-motion = { path = "../nagoya-client-motion" }
 nagoya-domain = { path = "../nagoya-domain" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+winit = "0.30"
 thiserror.workspace = true
 
 [[bin]]

@@ -2136,13 +2136,17 @@ dependencies = [
  "nagoya-client-beatmap",
  "nagoya-client-gameplay",
  "nagoya-client-input",
+ "nagoya-client-motion",
  "nagoya-client-platform",
  "nagoya-client-render",
  "nagoya-client-replay",
  "nagoya-client-resources",
  "nagoya-client-skin",
  "nagoya-domain",
+ "serde",
  "thiserror 2.0.21",
+ "toml",
+ "winit",
 ]
 
 [[package]]
