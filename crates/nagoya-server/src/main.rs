@@ -1004,18 +1004,16 @@ fn build_chain_member(
                         .unwrap_or(3600),
                 );
                 let official = nagoya_beatmaps::OfficialApiProvider::new(client_id, client_secret);
-                let limited =
-                    nagoya_beatmaps::RateLimitedProvider::new(official, 10, 2.0, Duration::from_secs(5));
-                let retrying = nagoya_beatmaps::RetryingProvider::new(
-                    limited,
-                    3,
-                    Duration::from_millis(500),
+                let limited = nagoya_beatmaps::RateLimitedProvider::new(
+                    official,
+                    10,
+                    2.0,
+                    Duration::from_secs(5),
                 );
-                let cached = nagoya_beatmaps::CachingProvider::new(
-                    retrying,
-                    storage.beatmap_cache(),
-                    ttl,
-                );
+                let retrying =
+                    nagoya_beatmaps::RetryingProvider::new(limited, 3, Duration::from_millis(500));
+                let cached =
+                    nagoya_beatmaps::CachingProvider::new(retrying, storage.beatmap_cache(), ttl);
                 let files = nagoya_beatmaps::OfficialApiFileProvider::new();
                 Ok(nagoya_beatmaps::ChainMember::new("official")
                     .with_metadata(Arc::new(cached))
@@ -1032,9 +1030,7 @@ fn build_chain_member(
         "mock" => Ok(nagoya_beatmaps::ChainMember::new("mock")
             .with_metadata(Arc::new(MockProvider::new(Vec::new())))
             .with_files(Arc::new(MockFileProvider::new(Vec::new())))),
-        other => anyhow::bail!(
-            "unknown beatmap provider '{other}' (expected local|official|mock)"
-        ),
+        other => anyhow::bail!("unknown beatmap provider '{other}' (expected local|official|mock)"),
     }
 }
 

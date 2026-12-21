@@ -81,7 +81,10 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // 110e9d0 UsersController@show/@scores, HomeController@search.
         // Static segments (lookup) take priority over {user}.
         .route("/api/v2/users/{user}", get(users::get_user))
-        .route("/api/v2/users/{user}/{mode}", get(users::get_user_with_mode))
+        .route(
+            "/api/v2/users/{user}/{mode}",
+            get(users::get_user_with_mode),
+        )
         .route(
             "/api/v2/users/{user}/scores/{score_type}",
             get(users::get_user_scores),
@@ -99,8 +102,7 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         .route("/api/v2/scores/{score_id}", get(scores::get_score_endpoint))
         .route(
             "/api/v2/score-pins/{score_id}",
-            axum::routing::put(scores::pin_score_endpoint)
-                .delete(scores::unpin_score_endpoint),
+            axum::routing::put(scores::pin_score_endpoint).delete(scores::unpin_score_endpoint),
         )
         // Multiplayer room discovery (v0.5.0): honest empty listing —
         // Nagoya has no multiplayer rooms.

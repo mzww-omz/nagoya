@@ -290,3 +290,111 @@ JSON as top-level `last_read_id`/`last_message_id` and
 sender read. Actual Lazer-authored message 15 persisted sender
 `last_read_message_id=15`; Stable `/web/osu-markasread.php` writes the
 same shared state (integration-tested).
+
+## 7. In-app experience endpoints (v0.5.0)
+
+Full audit with the capability matrix: `docs/research/lazer/in-app-audit.md`.
+All endpoints below are **integration-tested** (synthetic client);
+actual-client verification is NOT TESTED on the v0.5.0 branch.
+
+### User profiles — `GET /api/v2/users/{user}/{mode?}`
+
+Contract: ppy/osu @ `88a1332` `GetUserRequest`
+(`users/{Lookup}/{Ruleset?.ShortName}?key={id|username}`, `@`-prefix
+username) + `APIUser`; ppy/osu-web @ `110e9d0` `UsersController@show`.
+Public; restricted accounts answer 404 (treated as nonexistent). The
+response carries the honored `APIUser` subset plus `statistics` and
+`statistics_rulesets` computed from real stored `PlayerStatistics`
+(Lazer partition, Vanilla category) and `scores_pinned_count` from real
+pin rows. Fields Nagoya does not store (hit counts, level, rank
+history, country) are **omitted** — never fabricated.
+
+### User search — `GET /api/v2/search?mode=user&query=…`
+
+Contract: `SearchUsersRequest` + `SearchUsersResponse`; osu-web
+`HomeController@search` → `AllSearch::toJson` (`{user: {data, total}}`;
+Nagoya also emits the top-level `total`). Deterministic ordering:
+exact match, then prefix, then substring matches, each by username
+(case-insensitive) then ID. Restricted accounts excluded. Empty query
+matches nothing. Other modes answer an honest empty result.
+
+### Per-user score listings — `GET /api/v2/users/{user}/scores/{type}`
+
+Contract: `GetUserScoresRequest` (`ScoreType`: best/firsts/recent/
+pinned) returning a bare JSON array of `SoloScoreInfo`; osu-web
+`UsersController@scores` (`json_collection` with `beatmap`,
+`beatmapset`, `user` includes). Parameters: `mode`, `offset`, `limit`
+(`PaginatedAPIRequest`), `include_fails`. Semantics over the
+(ruleset, Vanilla, Lazer) bucket:
+
+- `best` — the user's best competitive score per beatmap, ordered by
+  the category policy.
+- `recent` — all accepted scores newest first (`submitted_at DESC, id
+  DESC`); failed plays only with `include_fails=1`.
+- `firsts` — the user's best score per beatmap currently at
+  leaderboard position 1.
+- `pinned` — the user's pin rows in display order.
+
+### Global rankings — `GET /api/v2/rankings/{mode}/{type}`
+
+Contract: `GetRankingsRequest` (`rankings/{ruleset}/{type}`, `page`
+parameter; osu-web also reads `cursor[page]`); osu-web
+`RankingController@index` (page size 50, `{ranking, total, cursor:
+{page}}`). `performance` sorts by weighted pp, `score` by ranked
+score; both consider players with a weighted pp total (osu-web's
+`rank_score > 0` filter). `country` (and charts/kudosu/team) answer
+404 — Nagoya stores no country/spotlight/kudosu/team data;
+`?country=`/`filter=`/`variant=` answer 400 (fail closed).
+
+### Score details — `GET /api/v2/scores/{score}`
+
+Contract: osu-web `ScoresController@show` (bearer; visible users
+only — restricted owners answer 404). Response: the current score
+format plus `user`, `beatmap`, `beatmapset` includes (provider
+failures omit the include honestly) and `rank_global` — the score's
+real position on its own beatmap leaderboard.
+
+### Score pins — `PUT/DELETE /api/v2/score-pins/{score}`
+
+Contract: osu-web `ScorePinsController@store`/`@destroy`. `PUT`: 204
+No Content (idempotent), 422 unknown score, 403 foreign score
+(`priv_check('ScorePin', …)`). `DELETE`: 204 scoped to the caller's
+own pins. `current_user_attributes.pin` in score JSON reflects the
+viewer's real pin state for their own scores. Persistence: migration
+0011 `score_pins`.
+
+### Beatmapset favourites
+
+- `POST /api/v2/beatmapsets/{id}/favourites` — contract:
+  `PostBeatmapFavouriteRequest` (POST parameter
+  `action=favourite|unfavourite`, any honored content type); osu-web
+  `Beatmapsets\FavouritesController@store`. Bearer required; unknown
+  set → 404 (validated against the configured provider); invalid
+  action → 400; response `{favourite_count}` from real rows.
+- `GET /api/v2/me/beatmapset-favourites` — contract:
+  `GetMyFavouriteBeatmapSetsRequest`; osu-web
+  `Account\BeatmapsetFavouritesController@index`
+  (`{beatmapset_ids: [...]}`).
+- Search filter `s=favourites` passes the caller's favourite set IDs
+  via `BeatmapSearchQuery::set_ids`; without an authenticated viewer
+  it fails closed (empty result). `has_favourited` /
+  `favourite_count` in set JSON reflect real marks.
+- Persistence: migration 0011 `beatmapset_favourites`; service:
+  `nagoya-core::FavouriteService` (restricted-user policy enforced).
+
+### Multiplayer rooms — `GET /api/v2/rooms`
+
+Contract: osu-web `Multiplayer\RoomsController@index` (bare array at
+the current API version). Bearer required. Nagoya has no multiplayer
+implementation, so the truthful listing is empty; the SignalR
+multiplayer hub remains an honest 404.
+
+### Beatmap provider chain (operator-facing)
+
+`NAGOYA_BEATMAP_PROVIDERS` configures a priority-ordered
+`nagoya_beatmaps::ProviderChain` (members: `local`, `official`,
+`mock`); see `docs/self-hosting.md`. Chain semantics: first `Ok`
+wins; `Unknown` falls through to lower-priority members; any
+`Unavailable` (including per-attempt timeout) wins over `Unknown`
+when no member succeeds. Downloads are bounded; the local provider
+re-verifies difficulty MD5s at serve time.

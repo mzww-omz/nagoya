@@ -150,16 +150,15 @@ impl ProviderChain {
 
     /// The union of all member capabilities.
     pub fn aggregate_capabilities(&self) -> ProviderCapabilities {
-        self.members.iter().fold(
-            ProviderCapabilities::default(),
-            |mut acc, member| {
+        self.members
+            .iter()
+            .fold(ProviderCapabilities::default(), |mut acc, member| {
                 let caps = member.capabilities();
                 acc.metadata |= caps.metadata;
                 acc.files |= caps.files;
                 acc.sets |= caps.sets;
                 acc
-            },
-        )
+            })
     }
 }
 
@@ -447,11 +446,17 @@ mod tests {
             Duration::from_secs(5),
         );
         // Known to the high-priority member: answered there.
-        let found = chain.beatmap_by_id(BeatmapId::new_trusted(1)).await.unwrap();
+        let found = chain
+            .beatmap_by_id(BeatmapId::new_trusted(1))
+            .await
+            .unwrap();
         assert_eq!(found.beatmap_id.get(), 1);
         // Unknown to the high member but known to the low one: the
         // chain continues past Unknown.
-        let found = chain.beatmap_by_id(BeatmapId::new_trusted(2)).await.unwrap();
+        let found = chain
+            .beatmap_by_id(BeatmapId::new_trusted(2))
+            .await
+            .unwrap();
         assert_eq!(found.beatmap_id.get(), 2);
         // Unknown everywhere.
         assert_eq!(
@@ -511,7 +516,10 @@ mod tests {
             Duration::from_millis(50),
         );
         let start = std::time::Instant::now();
-        let found = chain.beatmap_by_id(BeatmapId::new_trusted(7)).await.unwrap();
+        let found = chain
+            .beatmap_by_id(BeatmapId::new_trusted(7))
+            .await
+            .unwrap();
         assert_eq!(found.beatmap_id.get(), 7);
         assert!(
             start.elapsed() < Duration::from_secs(5),
@@ -532,9 +540,8 @@ mod tests {
         let chain = ProviderChain::new(
             vec![
                 member,
-                ChainMember::new("files-only").with_files(Arc::new(
-                    crate::mock::MockFileProvider::new(vec![]),
-                )),
+                ChainMember::new("files-only")
+                    .with_files(Arc::new(crate::mock::MockFileProvider::new(vec![]))),
             ],
             Duration::from_secs(5),
         );

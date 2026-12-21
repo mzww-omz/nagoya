@@ -4,6 +4,75 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — `feat/v0.5.0-in-app` — "Lazer In-App Experience"
+
+Substantial expansion of the server-side functionality available within
+the actual osu!lazer client. All new capabilities are
+**integration-tested** (synthetic client over live HTTP + live
+PostgreSQL); actual-client verification is NOT TESTED on this branch
+(see `docs/research/lazer/in-app-audit.md` §6). Full capability matrix:
+`docs/research/lazer/in-app-audit.md`.
+
+### Added
+
+- **User profiles** — `GET /api/v2/users/{user}/{mode?}` (id,
+  `key=username`, `@username`; public; restricted → 404) with real
+  stored `statistics` + `statistics_rulesets` + `scores_pinned_count`.
+  Fields Nagoya does not store are omitted, never fabricated.
+- **User search** — `GET /api/v2/search?mode=user&query=…` with
+  deterministic exact/prefix/substring ordering, restricted accounts
+  excluded, bounded pagination; unsupported modes answer honest empty
+  results.
+- **Per-user score listings** — `GET /api/v2/users/{user}/scores/{type}`
+  for `best` (one competitive score per beatmap), `recent` (newest
+  first, `include_fails`), `firsts` (currently leaderboard position 1)
+  and `pinned`, with offset+limit pagination over the real
+  (ruleset, Vanilla, Lazer) bucket.
+- **Global rankings** — `GET /api/v2/rankings/{mode}/{type}` for
+  `performance` (weighted pp) and `score` (ranked score) with page +
+  cursor pagination and deterministic ordering; `country` type and
+  country/variant/friend filters fail closed (404/400) — Nagoya stores
+  no country data.
+- **Score details** — `GET /api/v2/scores/{id}` (bearer) with user /
+  beatmap / beatmapset includes and the score's real `rank_global`
+  leaderboard position.
+- **Score pins** — `PUT/DELETE /api/v2/score-pins/{id}` (owner-enforced:
+  204 idempotent success, 422 unknown score, 403 foreign score);
+  `current_user_attributes.pin` honored in all score JSON; migration
+  0011 `score_pins`.
+- **Beatmapset favourites** — `POST /api/v2/beatmapsets/{id}/favourites`
+  (`action=favourite|unfavourite`, set existence validated against the
+  provider), `GET /api/v2/me/beatmapset-favourites`, the `s=favourites`
+  search filter (fails closed without a viewer) and real
+  `has_favourited`/`favourite_count` in set JSON; migration 0011
+  `beatmapset_favourites`; new `nagoya-core::FavouriteService` +
+  `FavouriteRepository` port (memory + PostgreSQL adapters).
+- **Multiplayer room discovery** — `GET /api/v2/rooms` answers an
+  honest empty list (no multiplayer implementation; the SignalR
+  multiplayer hub remains an honest 404).
+- **Beatmap provider chain** — `nagoya_beatmaps::ProviderChain`:
+  priority-ordered interchangeable providers across all three ports,
+  first-Ok-wins with Unknown fall-through, Unavailable (incl.
+  per-attempt timeout) winning over Unknown, bounded downloads and
+  capability discovery; wired via `NAGOYA_BEATMAP_PROVIDERS`
+  (`local|official|mock`, priority order) with
+  `NAGOYA_BEATMAP_PROVIDER_TIMEOUT_SECS` and
+  `NAGOYA_BEATMAP_MAX_ARCHIVE_BYTES`; unset preserves the legacy
+  single-provider mode. The local provider now re-verifies every
+  difficulty MD5 at download time (never serves content failing the
+  client's own checksum verification).
+- **Storage ports** — `UserRepository::search_users`,
+  `ScoreRepository::user_scores` / `set_score_pinned` / `score_pinned`
+  / `score_position` / `global_ranking_sorted`, new `FavouriteRepository`
+  port; `MockSetProvider` for deterministic tests.
+
+### Testing
+
+- 8 HTTP integration scenarios (`nagoya-lazer-gateway/tests/in_app.rs`),
+  7 storage tests incl. live PostgreSQL
+  (`nagoya-storage/tests/in_app_listings.rs`), 6 provider-chain unit
+  tests; all existing suites preserved.
+
 ## [0.4.3] — unreleased (`verify/v0.4.3`; feature branch `feat/v0.4.3` merged to `main`) — "Gameplay Completion & Operational Hardening"
 
 ### Added

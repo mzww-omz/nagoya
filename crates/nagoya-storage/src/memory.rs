@@ -764,11 +764,12 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
         let matches: Vec<nagoya_domain::Score> = match query.kind {
             UserScoreKind::Best | UserScoreKind::Firsts => {
                 // Best competitive score per beatmap.
-                let mut best_by_beatmap: HashMap<
-                    nagoya_domain::BeatmapId,
-                    nagoya_domain::Score,
-                > = HashMap::new();
-                for score in inner.scores_by_id.values().filter(|s| in_bucket(s) && s.competitive)
+                let mut best_by_beatmap: HashMap<nagoya_domain::BeatmapId, nagoya_domain::Score> =
+                    HashMap::new();
+                for score in inner
+                    .scores_by_id
+                    .values()
+                    .filter(|s| in_bucket(s) && s.competitive)
                 {
                     let replace = best_by_beatmap
                         .get(&score.beatmap_id)
@@ -781,8 +782,7 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
                         best_by_beatmap.insert(score.beatmap_id, score.clone());
                     }
                 }
-                let mut bests: Vec<nagoya_domain::Score> =
-                    best_by_beatmap.into_values().collect();
+                let mut bests: Vec<nagoya_domain::Score> = best_by_beatmap.into_values().collect();
                 if query.kind == UserScoreKind::Firsts {
                     // Keep only scores holding leaderboard position 1:
                     // no other competitive score in the bucket beats it.
@@ -884,9 +884,7 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
         score_id: nagoya_domain::ScoreId,
     ) -> Result<bool, StorageError> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(inner
-            .score_pins
-            .contains_key(&(user_id.get(), score_id.0)))
+        Ok(inner.score_pins.contains_key(&(user_id.get(), score_id.0)))
     }
 
     async fn score_position(
@@ -947,7 +945,9 @@ impl nagoya_core::FavouriteRepository for MemoryStorage {
         set_id: nagoya_domain::BeatmapsetId,
     ) -> Result<bool, StorageError> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(inner.favourites.contains_key(&(user_id.get(), set_id.get())))
+        Ok(inner
+            .favourites
+            .contains_key(&(user_id.get(), set_id.get())))
     }
 
     async fn favourite_set_ids(

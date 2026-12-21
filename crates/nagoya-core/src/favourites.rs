@@ -91,9 +91,7 @@ impl FavouriteService {
             // set is a 404, never a silently stored mark.
             match self.sets.set_by_id(set_id).await {
                 Ok(_) => {}
-                Err(BeatmapLookupError::Unknown) => {
-                    return Err(FavouriteError::UnknownBeatmapset)
-                }
+                Err(BeatmapLookupError::Unknown) => return Err(FavouriteError::UnknownBeatmapset),
                 Err(BeatmapLookupError::Unavailable(message)) => {
                     return Err(FavouriteError::ProviderUnavailable(message))
                 }

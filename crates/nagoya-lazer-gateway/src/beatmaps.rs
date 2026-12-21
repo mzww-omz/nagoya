@@ -42,8 +42,8 @@ use axum::Json;
 use nagoya_beatmaps::{BeatmapLookupError, BeatmapSearchQuery, BeatmapSetProvider};
 use nagoya_core::RankingService;
 use nagoya_domain::{
-    BeatmapId, BeatmapSetMetadata, BeatmapStatus, BeatmapsetId, RankingCategory,
-    RankingPartition, Ruleset,
+    BeatmapId, BeatmapSetMetadata, BeatmapStatus, BeatmapsetId, RankingCategory, RankingPartition,
+    Ruleset,
 };
 use nagoya_ranking::PageRequest;
 use serde::Deserialize;
@@ -510,8 +510,7 @@ pub async fn get_beatmapset(
     };
     match sets.set_by_id(set_id).await {
         Ok(set) => {
-            let body =
-                set_json_for_viewer(&state, &set, viewer_favourites.as_deref()).await;
+            let body = set_json_for_viewer(&state, &set, viewer_favourites.as_deref()).await;
             (StatusCode::OK, Json(body)).into_response()
         }
         Err(err) => lookup_error(err),
@@ -868,7 +867,6 @@ pub async fn get_beatmap_scores(
     (StatusCode::OK, Json(body)).into_response()
 }
 
-
 /// `POST /api/v2/beatmapsets/{id}/favourites` — favourite or
 /// unfavourite a beatmapset (v0.5.0).
 ///
@@ -904,11 +902,7 @@ pub async fn post_favourite(
         return error_response(StatusCode::NOT_FOUND, "beatmapset not found");
     };
     match favourites.set_favourite(user_id, set_id, favourite).await {
-        Ok(count) => (
-            StatusCode::OK,
-            Json(json!({ "favourite_count": count })),
-        )
-            .into_response(),
+        Ok(count) => (StatusCode::OK, Json(json!({ "favourite_count": count }))).into_response(),
         Err(nagoya_core::FavouriteError::UnknownUser) => {
             error_response(StatusCode::NOT_FOUND, "user not found")
         }
