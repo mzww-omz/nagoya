@@ -743,3 +743,30 @@ preserves the crate boundaries of ADR-0015/ADR-0017.
   remain host-specific, Windows target/readable binary evidence remains
   source of truth.
 - No proprietary assets or copied code committed (ADR-0017).
+
+
+## 12. Phase III implementation status (2026-12-21)
+
+Implementation branch `feat/client-playable-foundation` (from merged Phase II
+`main`) delivers the playable foundation described above:
+
+- **Phase A**: full catalog registry (398 rows), typed config + profiles,
+  full mania keys/transforms, sample parity, beatmap-local provider,
+  bounded content-keyed decode/lookup caches, original geometric default skin.
+- **Phase B**: wgpu 30 GPU backend (Metal/Vulkan/DX12/GL) with batched quads,
+  alpha/additive blends, clips/transforms, original stroke font, bounded GPU
+  texture cache, offscreen smoke/readback; `RecordingRenderer` retained.
+- **Phase C**: interactive original winit client — main menu, song library /
+  search, import (UI/CLI/drag-drop), skin selector/preview, settings,
+  playable original diagnostic map, pause/resume/retry/quit, results + saved
+  verified NGRP replay, settings/motion persistence.
+- **Phase D**: shared motion core (curves/interruptible machines/focus/
+  accessibility) and interaction feedback router; MT/IT headless tests.
+- **Phase E**: cpal output backend/mixer/audio clock/bounded WAV decoder and
+  skin-supplied sample/music wiring; input telemetry and repeat filtering.
+
+Evidence, performance measurements, runtime observations and explicit
+limitations are recorded in `docs/verification/client-playable-foundation.md`.
+The research unknowns and deferred items above are not silently closed;
+stable actual-client conformance remains subject to ADR-0006/ADR-0017 lab
+procedures.

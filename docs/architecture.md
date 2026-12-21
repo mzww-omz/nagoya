@@ -51,17 +51,26 @@ foundation milestone establishes the independently testable engine
 before any UI work:
 
 ```text
-nagoya-client (binary)          wiring, CLI, application lifecycle
-nagoya-client-render            renderer abstraction + headless recorder
+nagoya-client (binary)          wiring, CLI, winit app, screens, library/import, lifecycle
+nagoya-client-motion            shared chrome motion machines, accessibility, config persistence
+nagoya-client-render            command stream, batching, stroke font, wgpu GPU backend + RecordingRenderer
 nagoya-client-replay            native event replay codec
 nagoya-client-gameplay          deterministic simulation (no UI/render/audio)
-nagoya-client-skin             legacy skin package/config/resolver
-nagoya-client-beatmap           .osu/.osz parsing
-nagoya-client-audio             clock correlation + hitsound scheduling
-nagoya-client-input             timestamped input events + bounded queue
+nagoya-client-skin              catalog registry, profiles, cached resolver, original default skin
+nagoya-client-beatmap           .osu/.osz parsing, [Colours], beatmap-local SkinProvider
+nagoya-client-audio             clock correlation, scheduler, cpal mixer/clock, bounded WAV decoder
+nagoya-client-input             timestamped input events, bounded queue, interaction feedback router
 nagoya-client-resources         content hash, bounded LRU, bounded ZIP
 nagoya-client-platform          monotonic clocks + clock maps (std only)
 ```
+
+Phase III wiring: `nagoya-client-gameplay` remains independent of
+render/audio/UI/skin; `nagoya-client-render` consumes gameplay snapshots +
+skin resolver outputs; `nagoya-client-motion` emits renderer commands for
+chrome only and never alters skin element timing; `nagoya-client-beatmap`
+may depend on the skin provider contract for beatmap-local resources, never
+the reverse; the binary owns all wiring. Implementation evidence:
+`docs/verification/client-playable-foundation.md`.
 
 Client dependency rules mirror the server's: gameplay depends only on
 platform/input/beatmap/domain (never render/audio/skin/UI/network);

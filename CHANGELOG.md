@@ -1,6 +1,59 @@
 # Changelog
 
-All notable changes to Nagoya are documented here. Versions follow the
+All notable changes to Nagoya are documented here.
+
+## [Unreleased] — `feat/client-playable-foundation`
+
+Original playable nagoya! client foundation built on merged Phase II
+skinning/interaction research. Evidence and limitations:
+`docs/verification/client-playable-foundation.md`.
+
+### Added
+
+- **Skin engine completion** (`nagoya-client-skin`): full public catalog
+  registry (398 rows with metadata/version gates), typed config fixes and
+  documented defaults, full `[Mania]` key set with transforms/path cleaning,
+  explicit compatibility profiles, ordered combo colours, bounded
+  content-keyed decode/plan caches with hit/miss instrumentation, improved
+  bounded PNG/JPEG decode (interlaced/palette+tRNS/16-bit), sample parity
+  options, original geometric default skin, and `nagoya-client-beatmap`
+  beatmap-local `[Colours]`/resource `SkinProvider`.
+- **GPU render backend** (`nagoya-client-render`): wgpu 30 surface/offscreen
+  renderer, batched quads, alpha/additive pipelines, clips/transforms,
+  original Nagoya stroke font, bounded GPU texture cache, frame/upload
+  telemetry, readback smoke tests; `RecordingRenderer` preserved.
+- **Shared motion & interaction** (`nagoya-client-motion`,
+  `nagoya-client-input::interaction`): curves, interruptible screen/overlay/
+  judgement/combo/cursor/skin-switch machines, focus freeze/resume,
+  reduced-motion/flash accessibility, atomic versioned config persistence,
+  interaction feedback router (modals/repeat/deferral/loading/error) and
+  input queue instrumentation.
+- **Audio backend** (`nagoya-client-audio`): cpal output stream, bounded
+  deterministic mixer, explicit sample-frame clock with latency
+  compensation, bounded WAV decoder, skin-supplied sample playback and
+  graceful device failure.
+- **Playable client** (`nagoya-client`): interactive original winit + wgpu
+  app with main menu, local song library/search/import, skin selector and
+  preview, settings, original diagnostic map with synthesized WAV audio,
+  gameplay HUD/pause/results, replay verification, and `capture`/`import`
+  CLI commands.
+
+### Verification
+
+- `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features
+  -- -D warnings`, `cargo test --workspace --all-features` (1,003 tests, 0
+  failed), `cargo build --workspace --release`.
+- Host-specific benchmarks and actual local GUI runtime observation recorded
+  in `docs/verification/client-playable-foundation.md`.
+
+### Known limitations
+
+- Gameplay compiles circles only (no sliders/spinners/taiko/catch/mania);
+  WAV audio only (MP3/OGG not decoded); GPU backend runtime-verified on
+  macOS Metal only; no hardware latency/input-to-photon claims; actual
+  osu!stable/lazer compatibility verification not repeated in this milestone.
+
+ Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
