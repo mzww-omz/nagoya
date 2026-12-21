@@ -637,10 +637,9 @@ impl MultiplayerService {
             let participants = room.participant_ids();
             (room_id, participants, new_host, slot)
         };
-        self.router.deliver(
-            &participants,
-            MultiplayerEvent::SlotUpdated { room_id, slot },
-        );
+        // Host transfer notification before the slot update, so the new
+        // host receives the transfer packet (S50) before the updated
+        // match snapshot (S26) — same ordering rule as leave_room.
         if let Some(new_host) = new_host {
             self.router.deliver(
                 &participants,
@@ -651,6 +650,10 @@ impl MultiplayerService {
                 },
             );
         }
+        self.router.deliver(
+            &participants,
+            MultiplayerEvent::SlotUpdated { room_id, slot },
+        );
         Ok(())
     }
 

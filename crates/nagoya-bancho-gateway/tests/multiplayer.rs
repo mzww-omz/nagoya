@@ -502,6 +502,21 @@ async fn host_migration_and_dispose_over_the_wire() {
             .any(|p| matches!(p, ServerPacket::MatchTransferHost)),
         "bob receives MATCH_TRANSFER_HOST, got {packets:?}"
     );
+    // Ordering contract (docs/research/multiplayer/stable/host-migration.md):
+    // the new host receives the transfer packet (S50) BEFORE the next
+    // updated match snapshot (S26).
+    let transfer_pos = packets
+        .iter()
+        .position(|p| matches!(p, ServerPacket::MatchTransferHost))
+        .expect("transfer packet present");
+    let first_update_pos = packets
+        .iter()
+        .position(|p| matches!(p, ServerPacket::UpdateMatch(_)))
+        .expect("state update present");
+    assert!(
+        transfer_pos < first_update_pos,
+        "MATCH_TRANSFER_HOST (S50) must precede the next UPDATE_MATCH (S26), got {packets:?}"
+    );
     let room_id = nagoya_domain::RoomId(match_id as u64);
     let room = server
         .multiplayer
