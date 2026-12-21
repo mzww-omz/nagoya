@@ -1249,3 +1249,81 @@ async fn notification_creation_is_idempotent_on_the_caller_key() {
     ));
 }
 
+#[tokio::test]
+async fn notification_retention_prune_keeps_the_newest() {
+    let f = Fixture::new().await;
+    let at = nagoya_domain::Timestamp::from_unix(1_000_000);
+    let mut ids = Vec::new();
+    for i in 0..5 {
+        let n = f
+            .social
+            .notify_user(&nagoya_social::NewNotification {
+                user_id: f.alice,
+                name: format!("n{i}"),
+                object_type: None,
+                object_id: None,
+                source_user_id: None,
+                details: "{}".to_owned(),
+                idempotency_key: Some(format!("k{i}")),
+                created_at: at,
+            })
+            .await
+            .unwrap();
+        ids.push(n.id);
+    }
+
+    // Pruning keeps the newest N rows and reports the removed count.
+    let removed = nagoya_social::SocialRepository::prune_notifications(&*f.storage, f.alice, 2)
+        .await
+        .unwrap();
+    assert_eq!(removed, 3);
+    let list = f
+        .social
+        .list_notifications(f.alice, 10, false)
+        .await
+        .unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].id, ids[4]);
+    assert_eq!(list[1].id, ids[3]);
+
+    // Idempotent once within the bound; other users are untouched.
+    assert_eq!(
+        nagoya_social::SocialRepository::prune_notifications(&*f.storage, f.alice, 2)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        nagoya_social::SocialRepository::prune_notifications(&*f.storage, f.bob, 0)
+            .await
+            .unwrap(),
+        0
+    );
+
+    // The idempotency index no longer points at pruned rows, so a
+    // retry with a pruned row's key creates a fresh notification.
+    let retried = f
+        .social
+        .notify_user(&nagoya_social::NewNotification {
+            user_id: f.alice,
+            name: "n0".to_owned(),
+            object_type: None,
+            object_id: None,
+            source_user_id: None,
+            details: "{}".to_owned(),
+            idempotency_key: Some("k0".to_owned()),
+            created_at: at,
+        })
+        .await
+        .unwrap();
+    assert_ne!(retried.id, ids[0]);
+    assert_eq!(
+        f.social
+            .list_notifications(f.alice, 10, false)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
