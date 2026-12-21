@@ -27,8 +27,8 @@ pub mod ports;
 pub use accounts::{AccountService, AuthError, AuthRateLimit, RegisterError};
 pub use favourites::{FavouriteError, FavouriteService};
 pub use ports::{
-    FavouriteRepository, NewScoreToken, NewSession, NewUser, ReplayBlobStore, ScoreRecord,
-    ScoreRepository, ScoreToken, ScoreTokenRepository, ScoreTokenState, ScoreTotals,
+    FavouriteRepository, GlobalRankingSort, NewScoreToken, NewSession, NewUser, ReplayBlobStore,
+    ScoreRecord, ScoreRepository, ScoreToken, ScoreTokenRepository, ScoreTokenState, ScoreTotals,
     SessionRepository, StatsUpdate, StorageError, StoredReplay, StoredUser, TokenConsumeResult,
     UserRepository, UserScoreKind, UserScoresQuery,
 };

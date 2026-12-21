@@ -271,6 +271,28 @@ pub struct UserScoresQuery {
     pub page: nagoya_ranking::PageRequest,
 }
 
+/// The sort column of a global ranking listing (v0.5.0; osu-web
+/// `RankingController@index` `sort` parameter: `performance` orders by
+/// pp, `score` by ranked score).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlobalRankingSort {
+    /// Weighted pp descending, ties by user ID (osu-web `performance`).
+    Performance,
+    /// Ranked score descending, ties by user ID (osu-web `score`).
+    Score,
+}
+
+impl GlobalRankingSort {
+    /// Parse the osu-web sort name.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "performance" => Some(Self::Performance),
+            "score" => Some(Self::Score),
+            _ => None,
+        }
+    }
+}
+
 /// Persistence port for scores, leaderboards and player statistics.
 ///
 /// `record_submission` is the transactional boundary: the score insert
@@ -359,6 +381,30 @@ pub trait ScoreRepository: Send + Sync {
         page: nagoya_ranking::PageRequest,
     ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, StorageError>;
 
+    /// The global ranking within a bucket with an explicit sort column
+    /// (v0.5.0, lazer `GET /api/v2/rankings/{mode}/{type}`). Both sorts
+    /// consider players with a weighted pp total (mirroring osu-web's
+    /// `rank_score > 0` filter); the default implementation supports
+    /// only [`GlobalRankingSort::Performance`] through
+    /// [`ScoreRepository::global_ranking`].
+    async fn global_ranking_sorted(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        sort: GlobalRankingSort,
+        page: nagoya_ranking::PageRequest,
+    ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, StorageError> {
+        match sort {
+            GlobalRankingSort::Performance => {
+                self.global_ranking(ruleset, category, partition, page).await
+            }
+            GlobalRankingSort::Score => Err(StorageError::Other(
+                "score-sorted global ranking is not supported by this adapter".to_owned(),
+            )),
+        }
+    }
+
     /// All user IDs with at least one accepted score in a bucket
     /// (input to full-ranking recalculation), sorted ascending.
     async fn users_with_scores(
@@ -437,6 +483,15 @@ pub trait ScoreRepository: Send + Sync {
         user_id: UserId,
         score_id: nagoya_domain::ScoreId,
     ) -> Result<bool, StorageError>;
+
+    /// The 1-based position of a competitive score on its own beatmap
+    /// leaderboard (v0.5.0; feeds `rank_global` in score details).
+    /// Returns `Ok(None)` when the score does not exist or is not
+    /// competitive (unranked scores have no leaderboard position).
+    async fn score_position(
+        &self,
+        score_id: nagoya_domain::ScoreId,
+    ) -> Result<Option<u32>, StorageError>;
 }
 
 /// Persistence port for beatmapset favourites (v0.5.0).

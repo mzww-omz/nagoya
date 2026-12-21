@@ -754,6 +754,11 @@ impl BeatmapSetProvider for LocalDirectoryProvider {
                         return false;
                     }
                 }
+                if let Some(set_ids) = &query.set_ids {
+                    if !set_ids.contains(&set.beatmapset_id) {
+                        return false;
+                    }
+                }
                 needle.is_empty()
                     || set.title.to_ascii_lowercase().contains(&needle)
                     || set.artist.to_ascii_lowercase().contains(&needle)
@@ -935,6 +940,7 @@ mod tests {
                 ruleset: None,
                 statuses: None,
                 featured_artist: None,
+                set_ids: None,
                 limit: 50,
                 offset: 0,
             }))
@@ -948,6 +954,7 @@ mod tests {
                 ruleset: Some(Ruleset::Osu),
                 statuses: None,
                 featured_artist: None,
+                set_ids: None,
                 limit: 50,
                 offset: 0,
             }))
@@ -960,6 +967,7 @@ mod tests {
                 ruleset: Some(Ruleset::Mania),
                 statuses: None,
                 featured_artist: None,
+                set_ids: None,
                 limit: 50,
                 offset: 0,
             }))

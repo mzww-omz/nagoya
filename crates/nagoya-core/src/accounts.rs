@@ -193,6 +193,20 @@ impl AccountService {
             .map(|stored| stored.user))
     }
 
+    /// Look up a user by exact username (case-insensitive; used by
+    /// gateways for profile lookups). Restricted accounts are returned
+    /// — callers enforce the nonexistent policy.
+    pub async fn find_user_by_username(
+        &self,
+        username: &str,
+    ) -> Result<Option<User>, AuthError> {
+        Ok(self
+            .users
+            .find_user_by_name(username)
+            .await?
+            .map(|stored| stored.user))
+    }
+
     /// Search users by username substring (v0.5.0, lazer user search).
     ///
     /// The query is bounded: an empty query matches nothing (an

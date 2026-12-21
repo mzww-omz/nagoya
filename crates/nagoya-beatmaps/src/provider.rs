@@ -90,6 +90,12 @@ pub struct BeatmapSearchQuery {
     pub statuses: Option<Vec<BeatmapStatus>>,
     /// Optional featured-artist filter (lazer `c=featured_artists`).
     pub featured_artist: Option<bool>,
+    /// Optional restriction to an explicit set of beatmapset IDs
+    /// (v0.5.0; the lazer `s=favourites` search filter passes the
+    /// caller's favourite set IDs). Providers MUST honor this filter
+    /// (applied after the other matchers); `None` means no restriction.
+    /// An empty list matches nothing.
+    pub set_ids: Option<Vec<BeatmapsetId>>,
     /// Maximum number of sets to return (bounded by the provider).
     pub limit: usize,
     /// Offset into the result list (cursor pagination).

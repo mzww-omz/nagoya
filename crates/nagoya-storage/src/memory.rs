@@ -602,6 +602,25 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
         page: nagoya_ranking::PageRequest,
     ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, nagoya_core::StorageError>
     {
+        self.global_ranking_sorted(
+            ruleset,
+            category,
+            partition,
+            nagoya_core::GlobalRankingSort::Performance,
+            page,
+        )
+        .await
+    }
+
+    async fn global_ranking_sorted(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        sort: nagoya_core::GlobalRankingSort,
+        page: nagoya_ranking::PageRequest,
+    ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, nagoya_core::StorageError>
+    {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut matches: Vec<nagoya_domain::PlayerStatistics> = inner
             .statistics
@@ -614,12 +633,19 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
             })
             .cloned()
             .collect();
-        matches.sort_by(|a, b| {
-            b.weighted_pp
-                .partial_cmp(&a.weighted_pp)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.user_id.cmp(&b.user_id))
-        });
+        match sort {
+            nagoya_core::GlobalRankingSort::Performance => matches.sort_by(|a, b| {
+                b.weighted_pp
+                    .partial_cmp(&a.weighted_pp)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.user_id.cmp(&b.user_id))
+            }),
+            nagoya_core::GlobalRankingSort::Score => matches.sort_by(|a, b| {
+                b.ranked_score
+                    .cmp(&a.ranked_score)
+                    .then_with(|| a.user_id.cmp(&b.user_id))
+            }),
+        }
         let total = matches.len() as u64;
         let items = matches
             .into_iter()
@@ -861,6 +887,36 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
         Ok(inner
             .score_pins
             .contains_key(&(user_id.get(), score_id.0)))
+    }
+
+    async fn score_position(
+        &self,
+        score_id: nagoya_domain::ScoreId,
+    ) -> Result<Option<u32>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(score) = inner.scores_by_id.get(&score_id.0) else {
+            return Ok(None);
+        };
+        if !score.competitive {
+            return Ok(None);
+        }
+        let partition = nagoya_domain::RankingPartition::of(&score.client_kind);
+        let mut board: Vec<&nagoya_domain::Score> = inner
+            .scores_by_id
+            .values()
+            .filter(|other| {
+                other.competitive
+                    && other.beatmap_id == score.beatmap_id
+                    && other.ruleset == score.ruleset
+                    && other.ranking_category == score.ranking_category
+                    && nagoya_domain::RankingPartition::of(&other.client_kind) == partition
+            })
+            .collect();
+        board.sort_by(|a, b| nagoya_ranking::compare_scores(a, b, score.ranking_category));
+        Ok(board
+            .iter()
+            .position(|other| other.id == score_id)
+            .map(|index| index as u32 + 1))
     }
 }
 

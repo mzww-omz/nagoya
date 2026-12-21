@@ -676,20 +676,46 @@ impl ScoreRepository for PostgresStorage {
         partition: RankingPartition,
         page: PageRequest,
     ) -> Result<Page<PlayerStatistics>, StorageError> {
-        let rows = sqlx::query(
+        self.global_ranking_sorted(
+            ruleset,
+            category,
+            partition,
+            nagoya_core::GlobalRankingSort::Performance,
+            page,
+        )
+        .await
+    }
+
+    async fn global_ranking_sorted(
+        &self,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+        sort: nagoya_core::GlobalRankingSort,
+        page: PageRequest,
+    ) -> Result<Page<PlayerStatistics>, StorageError> {
+        // Both sorts consider players with a weighted pp total,
+        // mirroring osu-web's `rank_score > 0` filter
+        // (RankingController@index, global case).
+        let order = match sort {
+            nagoya_core::GlobalRankingSort::Performance => "weighted_pp DESC, user_id ASC",
+            nagoya_core::GlobalRankingSort::Score => "ranked_score DESC, user_id ASC",
+        };
+        let sql = format!(
             "SELECT * FROM player_statistics
              WHERE ruleset = $1 AND category = $2 AND partition = $3 AND weighted_pp > 0
-             ORDER BY weighted_pp DESC, user_id ASC
-             LIMIT $4 OFFSET $5",
-        )
-        .bind(ruleset.lazer_short_name())
-        .bind(category.as_str())
-        .bind(partition.as_str())
-        .bind(i64::from(page.limit))
-        .bind(i64::from(page.offset))
-        .fetch_all(self.pool())
-        .await
-        .map_err(|e| StorageError::Other(e.to_string()))?;
+             ORDER BY {order}
+             LIMIT $4 OFFSET $5"
+        );
+        let rows = sqlx::query(&sql)
+            .bind(ruleset.lazer_short_name())
+            .bind(category.as_str())
+            .bind(partition.as_str())
+            .bind(i64::from(page.limit))
+            .bind(i64::from(page.offset))
+            .fetch_all(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
         let total: i64 = sqlx::query(
             "SELECT COUNT(*) AS n FROM player_statistics
              WHERE ruleset = $1 AND category = $2 AND partition = $3 AND weighted_pp > 0",
@@ -1052,6 +1078,47 @@ impl ScoreRepository for PostgresStorage {
         .try_get("p")
         .map_err(|e| StorageError::Other(e.to_string()))?;
         Ok(pinned)
+    }
+
+    async fn score_position(
+        &self,
+        score_id: ScoreId,
+    ) -> Result<Option<u32>, StorageError> {
+        // Resolve the score's bucket first (the ordering clause depends
+        // on its category), then rank it within that bucket.
+        let Some(score) = self.find_score(score_id).await? else {
+            return Ok(None);
+        };
+        if !score.competitive {
+            return Ok(None);
+        }
+        let order = score_order_clause(score.ranking_category);
+        let partition = nagoya_domain::RankingPartition::of(&score.client_kind);
+        let sql = format!(
+            "SELECT leaderboard_position FROM (
+                SELECT id, ROW_NUMBER() OVER (ORDER BY {order}) AS leaderboard_position
+                FROM scores
+                WHERE beatmap_id = $2 AND ruleset = $3 AND category = $4
+                  AND client_kind = $5 AND competitive = TRUE
+             ) ranked
+             WHERE id = $1"
+        );
+        let row = sqlx::query(&sql)
+            .bind(score_id.0 as i64)
+            .bind(score.beatmap_id.get() as i64)
+            .bind(score.ruleset.lazer_short_name())
+            .bind(score.ranking_category.as_str())
+            .bind(partition.as_str())
+            .fetch_optional(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let position: i64 = row
+            .try_get("leaderboard_position")
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(u32::try_from(position).ok())
     }
 }
 
