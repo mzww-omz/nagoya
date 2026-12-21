@@ -273,6 +273,21 @@ func commandInput(_ args: [String]) {
             default: break
             }
         }
+        // Hold the physical modifier keys alongside the flags: SDL-based
+        // clients (osu!lazer) read modifier state from key events, not
+        // only from the flags on the chorded key event.
+        var modifierKeys: [UInt16] = []
+        if flags.contains(.maskCommand) { modifierKeys.append(55) }
+        if flags.contains(.maskShift) { modifierKeys.append(56) }
+        if flags.contains(.maskAlternate) { modifierKeys.append(58) }
+        if flags.contains(.maskControl) { modifierKeys.append(59) }
+        for modifierKey in modifierKeys {
+            if let down = CGEvent(keyboardEventSource: nil, virtualKey: modifierKey, keyDown: true) {
+                down.flags = flags
+                down.post(tap: .cghidEventTap)
+                usleep(20_000)
+            }
+        }
         if let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
            let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) {
             down.flags = flags
@@ -280,6 +295,12 @@ func commandInput(_ args: [String]) {
             down.post(tap: .cghidEventTap)
             usleep(30_000)
             up.post(tap: .cghidEventTap)
+        }
+        for modifierKey in modifierKeys.reversed() {
+            if let up = CGEvent(keyboardEventSource: nil, virtualKey: modifierKey, keyDown: false) {
+                up.post(tap: .cghidEventTap)
+                usleep(20_000)
+            }
         }
         jsonOut(["ok": true, "action": "key", "keycode": Int(code)])
     case "type":
