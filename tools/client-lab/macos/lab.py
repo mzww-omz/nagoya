@@ -3322,6 +3322,17 @@ def perform_login(lab: Lab, exp_dir: Path, username: str = "labstable", password
     return evidence
 
 
+def updater_loop_since(lines: list[str], start_utc: str) -> bool:
+    """Stable keeps previous runs in update_success.log. Compare UTC seconds."""
+    starts = 0
+    for line in lines:
+        if "Beginning update thread" in line:
+            stamp = re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", line)
+            if stamp and stamp.group() >= start_utc[:19]:
+                starts += 1
+    return starts >= 3
+
+
 def run_experiment(
     lab: Lab,
     name: str,
@@ -3348,6 +3359,7 @@ def run_experiment(
     lab.stop_nagoya()
     lab.start_nagoya()
     osu_dir = lab.osu_dir
+    experiment_start = utc_now()
     exp_id = f"{timestamp_slug()}-{safe_slug(name)}"
     exp_dir = root / "experiments" / exp_id
     (exp_dir / "logs").mkdir(parents=True, exist_ok=True)
@@ -3624,16 +3636,7 @@ def run_experiment(
         p = exp_dir / "logs" / "client" / fname
         if p.is_file():
             updater_lines.extend(p.read_text(errors="replace").splitlines())
-    updater_loop = False
-    begun_times = []
-    for line in updater_lines:
-        if "Beginning update thread" in line:
-            m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", line)
-            if m:
-                begun_times.append(m.group(1))
-    # Proxy trace can indicate update lookup; loop detection mirrors opener.
-    if len(begun_times) >= 3:
-        updater_loop = True
+    updater_loop = updater_loop_since(updater_lines, experiment_start)
 
     screenshots = list(observer.screenshots)
     captured = [s for s in screenshots if s.get("captured")]
