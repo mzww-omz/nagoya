@@ -163,7 +163,12 @@ fn readiness_to_wire_status(readiness: Readiness) -> u8 {
 pub fn wire_match_from_room(room: &MultiplayerRoom, send_password: bool) -> WireMatch {
     let mut slots = [WireSlot::EMPTY; MATCH_SLOTS];
     for (index, slot) in room.slots.iter().enumerate() {
-        slots[index] = match slot {
+        // Defensive: the domain guarantees MAX_SLOTS entries, but never
+        // index past the wire array on a malformed room.
+        let Some(wire_slot) = slots.get_mut(index) else {
+            break;
+        };
+        *wire_slot = match slot {
             SlotState::Open => WireSlot::EMPTY,
             SlotState::Locked => WireSlot {
                 status: slot_status::LOCKED,
@@ -766,4 +771,35 @@ pub async fn send_match_chat(
         .send_chat(user_id, room_id, text, Timestamp::now())
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nagoya_domain::{PlayerSlot, RoomSettings};
+
+    fn uid(id: i32) -> UserId {
+        UserId::new(id).unwrap()
+    }
+
+    #[test]
+    fn wire_match_from_room_tolerates_malformed_slot_vectors() {
+        let mut room = MultiplayerRoom::new(
+            RoomId(7),
+            uid(1),
+            RoomSettings::new("defensive".to_owned()),
+            Timestamp::from_unix(1000),
+        );
+        // Extra slots beyond the wire array are ignored, never panic.
+        room.slots
+            .push(SlotState::Occupied(PlayerSlot::new(uid(2))));
+        let wire = wire_match_from_room(&room, true);
+        assert_eq!(wire.slots.len(), MATCH_SLOTS);
+        assert_eq!(wire.slots[0].player_id, 1);
+
+        // A short slot vector leaves the remaining wire slots empty.
+        room.slots.truncate(1);
+        let wire = wire_match_from_room(&room, true);
+        assert!(wire.slots[1..].iter().all(|s| *s == WireSlot::EMPTY));
+    }
 }
