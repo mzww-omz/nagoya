@@ -1537,6 +1537,7 @@ dependencies = [
  "async-trait",
  "nagoya-core",
  "nagoya-domain",
+ "subtle",
  "thiserror",
  "tokio",
  "tracing",
