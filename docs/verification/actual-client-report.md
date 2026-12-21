@@ -928,3 +928,51 @@ wire-level HTTP tests (`nagoya-bancho-gateway/tests/multiplayer.rs`),
 live PostgreSQL adapter tests
 (`nagoya-storage/tests/multiplayer_postgres.rs`), 2 notification
 service tests. Full workspace suite green.
+
+## v0.7.0 — Multiplayer Maturity & Compatibility (feat/v0.7.0) — verification record (2026-12-21)
+
+Scope: stable multiplayer defect fixes (16), the lazer SignalR
+`/multiplayer` hub, room REST completion, notification hardening (7).
+Semantics/deviations: `docs/protocol/multiplayer.md` §4, ADR-0018.
+
+| # | Scenario | Method | Status |
+|---|----------|--------|--------|
+| 1 | Stable multiplayer flows (lobby, create/join, ready/start, scores, completion, chat, host migration, passwords, reconnect) with actual osu!stable clients | actual client lab | NOT TESTED (no lab run this session; synthetic wire + service suites green) |
+| 2 | Lazer lounge: rooms list renders created rooms (`GET /api/v2/rooms?category=realtime`) | actual osu!lazer | NOT TESTED |
+| 3 | Lazer: create/join a realtime room through the `/signalr/multiplayer` hub; snapshots and callbacks render | actual osu!lazer | NOT TESTED |
+| 4 | Lazer: ready → start → play → results through the hub | actual osu!lazer | NOT TESTED (room score REST routes deferred, so a full actual match journey is not yet possible) |
+| 5 | Lazer: reconnect mid-room returns a fresh snapshot (idempotent rejoin) | actual osu!lazer | NOT TESTED (integration-tested synthetically) |
+| 6 | Notifications bundle renders; mark-read clears unread | actual osu!lazer | NOT TESTED |
+| 7 | Cross-client multiplayer (stable + lazer in one room) | two actual clients | NOT CLAIMED — shared service/router only; wire interop unverified |
+
+Integration-tested evidence (this session, all green):
+
+- Stable: extended wire-level HTTP tests
+  (`nagoya-bancho-gateway/tests/multiplayer.rs`) incl. score-frame
+  burst relay, S50-before-S26 host ordering, idle no-map status 16;
+  35 service tests (`nagoya-storage/tests/multiplayer_service.rs`)
+  incl. 13 new regression tests for the 16 fixed defects.
+- Lazer hub: 11 codec golden/round-trip tests byte-exact against the
+  independent research fixtures
+  (`nagoya-lazer-gateway/tests/multiplayer_codec.rs`); 7 hub
+  integration tests over real HTTP + WebSocket covering create/join/
+  leave, the full ready→countdown→play→finish→results lifecycle,
+  host transfer, kick, rolls, password join, unsupported-method
+  errors, malformed input and reconnect/rejoin
+  (`nagoya-lazer-gateway/tests/multiplayer_hub.rs`).
+- Lazer REST: 13 HTTP scenarios (`nagoya-lazer-gateway/tests/
+  multiplayer_rooms.rs`) covering public discovery, researched
+  filters, creation, join/part/close, validation errors, realtime
+  close rejection, password join, private-room visibility.
+- Notifications: service/adapter/gateway regression tests incl. live
+  PostgreSQL (malformed mark-read 400, honest 404/500, has_more,
+  restricted users, details validation, idempotent creation via
+  migration 0014, retention prune).
+- Full workspace suite green; clippy `-D warnings` clean; fmt clean.
+
+Honest limitations: no actual-client run was performed this session;
+all multiplayer compatibility statements remain at the
+integration-tested evidence level (ADR-0006). Room score
+token/submission, leaderboard and events REST routes are not
+implemented, so a complete actual lazer match journey is not yet
+possible even in a lab.
