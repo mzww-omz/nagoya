@@ -18,9 +18,12 @@ status of every capability.
 IMPLEMENTED → UNIT TESTED → INTEGRATION TESTED → ACTUAL CLIENT
 VERIFIED. "Integration-tested" means a synthetic client against a
 running Nagoya server; actual-client verification is recorded
-separately in `docs/verification/actual-client-report.md` and is
-**not** claimed for the v0.5.0 endpoints below (no actual-client run
-was performed on this branch — see section 6).
+separately in `docs/verification/actual-client-report.md`; the v0.5.0
+in-app journeys were **executed with the actual osu!lazer client on
+`verify/v0.5.0` (2026-12-21)** — see
+`docs/verification/v0.5.0-in-app.md` and section 6 below. Matrix
+statuses below retain the implementation/testing detail and note the
+actual-client result where exercised.
 
 ## 1. Capability matrix
 
@@ -29,25 +32,25 @@ Auth: **public** (no token), **bearer** (any valid session), **owner**
 
 | # | Capability | Upstream contract (files/symbols) | Endpoint | Auth | Nagoya status (v0.5.0) |
 |---|---|---|---|---|---|
-| 1 | Dashboard (home) | `GetTopUsersRequest` (`rankings/osu/performance`), `GetNewsRequest`, seasonal backgrounds | `GET /api/v2/rankings/osu/performance`, `/api/v2/news`, `/api/v2/seasonal-backgrounds` | public | **Integration-tested** (rankings new in v0.5.0; news honest empty since v0.4.0, actual-client verified) |
-| 2 | User profile | `GetUserRequest` (`users/{lookup}/{mode}?key=`), `APIUser`; osu-web `UsersController@show` | `GET /api/v2/users/{user}/{mode?}` | public | **Integration-tested** (v0.5.0): identity + real `statistics` + `statistics_rulesets` + `scores_pinned_count`; restricted → 404 |
-| 3 | Ruleset-specific statistics | `UserStatistics` model; osu-web `UserStatisticsTransformer` | via profile + rankings | public | **Integration-tested** (v0.5.0): pp, global_rank, ranked/total score, accuracy, play count from stored `PlayerStatistics`; hit counts/level/grade counts **not stored — omitted, never fabricated** |
-| 4 | Recent scores | `GetUserScoresRequest` (`users/{id}/scores/recent`) | `GET /api/v2/users/{user}/scores/recent` | public | **Integration-tested** (v0.5.0): newest first, `include_fails`, offset+limit |
-| 5 | Best scores | `GetUserScoresRequest` (`.../best`) | `GET /api/v2/users/{user}/scores/best` | public | **Integration-tested** (v0.5.0): best competitive score per beatmap |
-| 6 | First-place scores | `GetUserScoresRequest` (`.../firsts`) | `GET /api/v2/users/{user}/scores/firsts` | public | **Integration-tested** (v0.5.0): user's best per beatmap currently at leaderboard position 1 |
-| 7 | Pinned scores | `GetUserScoresRequest` (`.../pinned`); osu-web `ScorePinsController` | `GET .../scores/pinned`, `PUT/DELETE /api/v2/score-pins/{score}` | public / owner | **Integration-tested** (v0.5.0): migration 0011 `score_pins`; owner-enforced (403 foreign, 422 unknown, 204 success); `current_user_attributes.pin` honored |
-| 8 | Score details | osu-web `ScoresController@show`; `SoloScoreInfo` | `GET /api/v2/scores/{score}` | bearer | **Integration-tested** (v0.5.0): score + user/beatmap/beatmapset includes + real `rank_global`; restricted owner → 404 |
+| 1 | Dashboard (home) | `GetTopUsersRequest` (`rankings/osu/performance`), `GetNewsRequest`, seasonal backgrounds | `GET /api/v2/rankings/osu/performance`, `/api/v2/news`, `/api/v2/seasonal-backgrounds` | public | **Actual-client verified** (v0.5.0): dashboard friends/online/search; top users/ranking data via RankingsOverlay performance/score; news honest empty since v0.4.0 |
+| 2 | User profile | `GetUserRequest` (`users/{lookup}/{mode}?key=`), `APIUser`; osu-web `UsersController@show` | `GET /api/v2/users/{user}/{mode?}` | public | **Actual-client verified** (v0.5.0 after fix `443cabe`): trailing-slash no-ruleset coords, identity + real `statistics` + `statistics_rulesets` + `profile_order` (implemented sections) + four score counts; restricted → 404 |
+| 3 | Ruleset-specific statistics | `UserStatistics` model; osu-web `UserStatisticsTransformer` | via profile + rankings | public | **Actual-client verified** (v0.5.0): pp, global_rank, ranked/total score, accuracy, play count from stored `PlayerStatistics`; osu↔taiko switch issues `mode=taiko` request/render; hit counts/level/grade counts **not stored — omitted, never fabricated** |
+| 4 | Recent scores | `GetUserScoresRequest` (`users/{id}/scores/recent`) | `GET /api/v2/users/{user}/scores/recent` | public | **Actual-client verified** (v0.5.0): newest first rendered + Show More pagination (`offset=5&limit=51`); `include_fails` actual-client **NOT TESTED** (no failed genuine score in lab), server integration-tested |
+| 5 | Best scores | `GetUserScoresRequest` (`.../best`) | `GET /api/v2/users/{user}/scores/best` | public | **Actual-client verified** (v0.5.0): best competitive score per beatmap rendered with counts/metadata |
+| 6 | First-place scores | `GetUserScoresRequest` (`.../firsts`) | `GET /api/v2/users/{user}/scores/firsts` | public | **Actual-client verified** (v0.5.0): user's best per beatmap currently at leaderboard position 1 rendered |
+| 7 | Pinned scores | `GetUserScoresRequest` (`.../pinned`); osu-web `ScorePinsController` | `GET .../scores/pinned`, `PUT/DELETE /api/v2/score-pins/{score}` | public / owner | **Actual-client verified for listing/profile reflection; UI pin/unpin BLOCKED** (v0.5.0): migration 0011 `score_pins`; owner API pins reflected in profile Pinned section/count; pinned ppy/osu `88a1332` has no pin UI/request |
+| 8 | Score details | osu-web `ScoresController@show`; `SoloScoreInfo` | `GET /api/v2/scores/{score}` | bearer | **Integration-tested + direct HTTP** (v0.5.0); pinned client uses embedded leaderboard/profile score objects for its actual tooltip/results details (actual-client verified) and does not call this endpoint |
 | 9 | Score statistics + mods | `SoloScoreInfo.statistics/mods`; `statistics_response` | via score JSON everywhere | — | **Actual-client verified** (v0.4.x leaderboard path); reused by v0.5.0 listings |
-| 10 | Replay availability + download | `DownloadReplayRequest`; osu-web `ScoresController@download` | `GET /api/v2/scores/{id}/download`, `has_replay` | bearer | **Actual-client verified** (v0.4.3); `has_replay` reflects stored blobs only |
-| 11 | Global rankings | `GetRankingsRequest`/`GetUserRankingsRequest` (`rankings/{mode}/performance|score`); osu-web `RankingController@index` | `GET /api/v2/rankings/{mode}/{type}` | public | **Integration-tested** (v0.5.0): performance (pp) + score (ranked score) sorts, page + cursor pagination, deterministic ordering; Lazer partition, Vanilla category |
+| 10 | Replay availability + download | `DownloadReplayRequest`; osu-web `ScoresController@download` | `GET /api/v2/scores/{id}/download`, `has_replay` | bearer | **Actual-client verified** (v0.4.3; re-verified v0.5.0 score 238: F1 download 200 9,928 B → ReplayPlayer); `has_replay` reflects stored blobs only |
+| 11 | Global rankings | `GetRankingsRequest`/`GetUserRankingsRequest` (`rankings/{mode}/performance|score`); osu-web `RankingController@index` | `GET /api/v2/rankings/{mode}/{type}` | public | **Actual-client verified** (v0.5.0): performance + score tabs 200 and render, player link opens profile; pagination API/integration-tested (client has no page control) |
 | 12 | Country rankings | `GetCountryRankingsRequest` (`rankings/{mode}/country`), `?country=` filter | same | public | **Not supported — honest 404/400** (v0.5.0): Nagoya stores no country data; fails closed rather than fabricating |
-| 13 | User search | `SearchUsersRequest` (`search?mode=user&query=`); osu-web `HomeController@search` → `AllSearch::toJson` | `GET /api/v2/search` | public | **Integration-tested** (v0.5.0): deterministic exact/prefix/substring ordering, restricted excluded, bounded; other modes honest empty |
+| 13 | User search | `SearchUsersRequest` (`search?mode=user&query=`); osu-web `HomeController@search` → `AllSearch::toJson` | `GET /api/v2/search` | public | **Actual-client verified** (v0.5.0): exact/prefix/partial/unknown/empty rendered; selecting result opens profile; deterministic ordering, restricted excluded, bounded; other modes honest empty |
 | 14 | User lookup (bulk) | `LookupUsersRequest`/`GetUsersRequest` (`users/lookup?ids[]=`) | `GET /api/v2/users/lookup`, `GET /api/v2/users` | bearer | **Actual-client verified** (v0.4.3) |
 | 15 | Beatmap search + filters | `SearchBeatmapSetsRequest`; osu-web `BeatmapsetsController@search` | `GET /api/v2/beatmapsets/search` | public | **Actual-client verified** (v0.4.0) + **integration-tested** `s=favourites` (v0.5.0); unsupported filters fail closed |
-| 16 | Beatmap set details | `GetBeatmapSetRequest`; osu-web `BeatmapsetsController@show` | `GET /api/v2/beatmapsets/{id}` | public | **Actual-client verified** (v0.4.0) + viewer-aware `has_favourited`/`favourite_count` (v0.5.0, integration-tested) |
+| 16 | Beatmap set details | `GetBeatmapSetRequest`; osu-web `BeatmapsetsController@show` | `GET /api/v2/beatmapsets/{id}` | public | **Actual-client verified** (v0.4.0; v0.5.0 re-verified set page + viewer-aware `has_favourited`/`favourite_count`) |
 | 17 | Beatmap difficulty info | `GetBeatmapRequest` (`beatmaps/lookup`); `APIBeatmap` | `GET /api/v2/beatmaps/lookup` | public | **Actual-client verified** (v0.4.0) |
-| 18 | Beatmap favourites | `PostBeatmapFavouriteRequest` (`beatmapsets/{id}/favourites`), `GetMyFavouriteBeatmapSetsRequest` (`me/beatmapset-favourites`); osu-web `Beatmapsets\FavouritesController@store`, `Account\BeatmapsetFavouritesController@index` | `POST /api/v2/beatmapsets/{id}/favourites`, `GET /api/v2/me/beatmapset-favourites` | bearer | **Integration-tested** (v0.5.0): migration 0011 `beatmapset_favourites`; set existence validated against the provider (404 unknown); idempotent; `{favourite_count}` response |
-| 19 | Beatmap downloads (.osz) | `DownloadBeatmapSetRequest`; osu-web `BeatmapsetsController@download` | `GET /api/v2/beatmapsets/{id}/download` | public | **Actual-client verified** (v0.4.0) + serve-time MD5 re-verification and size bounds (v0.5.0, unit-tested) |
+| 18 | Beatmap favourites | `PostBeatmapFavouriteRequest` (`beatmapsets/{id}/favourites`), `GetMyFavouriteBeatmapSetsRequest` (`me/beatmapset-favourites`); osu-web `Beatmapsets\FavouritesController@store`, `Account\BeatmapsetFavouritesController@index` | `POST /api/v2/beatmapsets/{id}/favourites`, `GET /api/v2/me/beatmapset-favourites` | bearer | **Actual-client verified** (v0.5.0): heart toggle favourite/unfavourite, DB/list/search filter `s=favourites`, restart persistence (migration 0011); set existence validated (404 unknown); idempotent; `{favourite_count}` response (client refreshes count on reload/search) |
+| 19 | Beatmap downloads (.osz) | `DownloadBeatmapSetRequest`; osu-web `BeatmapsetsController@download` | `GET /api/v2/beatmapsets/{id}/download` | public | **Actual-client verified** (v0.4.0); v0.5.0 serve-time MD5 re-verification + size bound live HTTP verified (`logs/chain-test2.log`); v0.5 client download click not re-run on installed set |
 | 20 | Beatmap leaderboards | `GetScoresRequest` (`beatmaps/{id}/scores`); osu-web `BeatmapsController@scores` | `GET /api/v2/beatmaps/{id}/scores` | bearer | **Actual-client verified** (v0.4.0); global scope only, mod filters rejected honestly |
 | 21 | Friends | `GetFriendsRequest`/`AddFriendRequest`/`DeleteFriendRequest` | `GET/POST /api/v2/friends`, `DELETE /api/v2/friends/{id}` | bearer | **Integration-tested** (v0.3.0) |
 | 22 | Blocks / relationships | `GetBlocksRequest`/`BlockUserRequest`/`UnblockUserRequest` | `GET/POST /api/v2/blocks`, `DELETE …/{id}` | bearer | **Integration-tested** (v0.3.0) |
@@ -71,7 +74,7 @@ Auth: **public** (no token), **bearer** (any valid session), **owner**
 | 40 | Account options / session verification | `UpdateUserOptionsRequest`, `VerifySessionRequest` | `PUT /api/v2/me`, `POST /api/v2/session/verify` | bearer | **Investigated** — not implemented |
 | 41 | User beatmapset listings (mapped/loved/etc.) | `GetUserBeatmapsRequest` (`users/{id}/beatmapsets/{type}`) | `GET /api/v2/users/{user}/beatmapsets/{type}` | public | **Investigated** — not implemented; only `favourite` data exists (via #18), mapper listings need creator-indexed provider queries |
 | 42 | Rank history | osu-web `rank_history` include; `APIRankHistory` | via profile `rank_history` | public | **Not supported** — Nagoya stores current statistics only, no time series; field omitted (never fabricated) |
-| 43 | Beatmap provider chain | Nagoya architecture (mission §4) | n/a (internal) | n/a | **Unit-tested** (v0.5.0): `ProviderChain` priority/fallback/timeout/capabilities/bounds; `NAGOYA_BEATMAP_PROVIDERS` |
+| 43 | Beatmap provider chain | Nagoya architecture (mission §4) | n/a (internal) | n/a | **Unit-tested + live chain HTTP/actual local-provider use** (v0.5.0): priority/fallback/timeout/capabilities/bounds; `mock,local` fallback + checksum/bound verified live; official live timeout needs operator credentials |
 
 ## 2. P0 implementation notes (v0.5.0)
 
@@ -184,32 +187,51 @@ Auth: **public** (no token), **bearer** (any valid session), **owner**
 
 ## 6. Actual-client verification status
 
-**No actual-client run was performed for the v0.5.0 endpoints on this
-branch.** All v0.5.0 capabilities are INTEGRATION TESTED (synthetic
-client) at most. The macOS laboratory procedures in
-`docs/manual-verification.md` and
-`docs/verification/actual-client-report.md` remain the path to
-ACTUAL CLIENT VERIFIED; a dedicated checklist for the new journeys
-(profile → best scores → pin; rankings → profile; favourites →
-`s=favourites` search; score details → pin) is in section 7.
+**Executed with the actual osu!lazer client on `verify/v0.5.0`
+(2026-12-21).** Detailed observations, requests, rendered results and
+honest gaps are in `docs/verification/v0.5.0-in-app.md` and the
+summary in `docs/verification/actual-client-report.md`.
 
-## 7. macOS laboratory checklist (new journeys)
+- **Actual-client verified**: dashboard/online presence, own/other
+  profiles (after compatibility fix `443cabe`: trailing-slash profile
+  route, `profile_order`, real score counts), ruleset switch
+  (osu→taiko), user search exact/prefix/partial/unknown/empty + profile
+  open, Best/Firsts/Recent/Pinned listings rendering, Recent Show More
+  pagination, global performance + ranked-score rankings and
+  rankings→profile navigation, score tooltip/results details + replay
+  download/playback (score 238), favourite/unfavourite + `s=favourites`
+  search + restart persistence, local-provider discovery/search/details
+  and provider-chain fallback/bounds/checksum live HTTP checks.
+- **BLOCKED / NOT TESTED**: score pin/unpin click-level UI (no pin
+  affordance in pinned ppy/osu `88a1332`; API + profile reflection
+  verified), `include_fails` actual rendering (no failed genuine lab
+  score), rankings page 2 in UI (client hardcodes page 1; server
+  pagination integration-tested), non-empty mods rendering, official
+  provider live timeout (no operator OAuth credentials; unit-tested).
 
-1. Login → open user profile (`GetUserRequest`) → profile renders
-   username, statistics (pp/rank/accuracy), statistics_rulesets.
-2. Profile → Best scores tab → entries render with beatmap covers;
-   Recent tab honors `include_fails` toggle.
-3. Rankings overlay → performance ranking lists players with pp;
-   page 2 cursor works; score sort re-orders.
-4. Search overlay (user mode) → results ordered; selecting a result
-   opens the profile.
-5. Beatmap set page → favourite button → `has_favourited` flips,
-   count increments; search `s=favourites` lists the set.
-6. Score (from a leaderboard) → details panel → pin → profile pinned
-   tab lists it; unpin removes it.
-7. Multiplayer overlay → rooms list renders empty without errors.
-8. Record observed requests/responses in the verification report with
-   PASS/FAIL/BLOCKED/NOT TESTED classification (ADR-0006).
+## 7. macOS laboratory checklist (new journeys — executed on `verify/v0.5.0`)
+
+1. [PASS] Login → open user profile (`GetUserRequest`) → profile
+   renders username, statistics (pp/rank/accuracy),
+   statistics_rulesets, counts and score sections.
+2. [PASS] Profile → Pinned/Best/Firsts listings render with beatmap
+   metadata; Recent Plays render and Show More paginates.
+   `include_fails` actual-client toggle NOT TESTED (no failed score).
+3. [PASS] Rankings overlay → performance/score rankings list players
+   with pp/ranked score; score sort switches; client has no page
+   control (page/cursor API integration-tested); player opens profile.
+4. [PASS] Search overlay (user mode) → exact/prefix/partial/unknown/
+   empty; selecting a result opens the profile.
+5. [PASS] Beatmap set page → heart favourite/unfavourite → DB,
+   `has_favourited`/count on reload, `s=favourites` search, restart
+   persistence.
+6. [PASS details/list; UI pin BLOCKED] Score tooltip/results details
+   and replay download/playback work; client lacks pin button —
+   owner API pin reflected in profile Pinned section, unpin removes.
+7. [NOT EXERCISED IN UI] Multiplayer rooms listing honest empty
+   (integration); SignalR multiplayer negotiate 404 observed in trace.
+8. [DONE] Observations classified PASS / FAIL / BLOCKED / NOT TESTED
+   in `docs/verification/v0.5.0-in-app.md`.
 
 ## 8. Remaining gaps (honest list)
 
@@ -222,5 +244,13 @@ ACTUAL CLIENT VERIFIED; a dedicated checklist for the new journeys
   explicit errors / empty rooms list.
 - Profile listings are Vanilla-category only (no `variant` parameter
   yet); mapper beatmapset listings not implemented.
-- Actual-client verification of all v0.5.0 endpoints: NOT TESTED (see
-  section 6).
+- Actual-client pin/unpin UI is BLOCKED by the pinned client lacking
+  any pin affordance; `include_fails` actual-client rendering is NOT
+  TESTED; rankings pagination UI is absent upstream (API verified).
+- `GET /api/v2/scores/{id}` is not requested by the pinned client
+  (inline score details are used and verified); endpoint is integration
+  and direct-HTTP tested.
+- Unimplemented profile sections (`recent_activity`, `beatmaps`,
+  `kudosu`, `medals`, `me`) are omitted from `profile_order` rather than
+  rendered broken; `beatmapsets/most_played` 404 is handled by the
+  client as an empty section.

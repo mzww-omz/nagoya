@@ -9,8 +9,12 @@ ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 Substantial expansion of the server-side functionality available within
 the actual osu!lazer client. All new capabilities are
 **integration-tested** (synthetic client over live HTTP + live
-PostgreSQL); actual-client verification is NOT TESTED on this branch
-(see `docs/research/lazer/in-app-audit.md` §6). Full capability matrix:
+PostgreSQL) and the in-app journeys were **verified with the actual
+osu!lazer client on `verify/v0.5.0` (2026-12-21)** — dashboard/profiles,
+search, score listings, rankings, score details/replay, favourites and
+provider-chain checks — with honest gaps for pin/unpin UI and
+`include_fails` actual rendering (see
+`docs/verification/v0.5.0-in-app.md`). Full capability matrix:
 `docs/research/lazer/in-app-audit.md`.
 
 ### Added
@@ -65,6 +69,25 @@ PostgreSQL); actual-client verification is NOT TESTED on this branch
   `ScoreRepository::user_scores` / `set_score_pinned` / `score_pinned`
   / `score_position` / `global_ranking_sorted`, new `FavouriteRepository`
   port; `MockSetProvider` for deterministic tests.
+
+
+### Fixed during v0.5.0 actual-client verification (`verify/v0.5.0`)
+
+- **Profile request trailing slash** (`443cabe`): the actual client
+  requests `GET /api/v2/users/{id}/?key=id` when no ruleset is selected;
+  axum returned 404. Added the trailing-slash route and integration
+  coverage.
+- **Profile sections not rendered** (`443cabe`): emit `profile_order`
+  for the implemented sections (`top_ranks`, `historical`); eliminates
+  the stuck profile spinner and avoids unimplemented section panels
+  (and the client `Kudosu` null dereference seen with a full default
+  order).
+- **Profile score counts** (`443cabe`): emit real ruleset-scoped
+  `scores_best_count`, `scores_first_count`, `scores_recent_count`,
+  `scores_pinned_count` from the listing queries.
+- **Laboratory tooling** (`a6a2b9b`, `97f3eef`, `a81aa53`): macOS
+  gui_probe modifier-key chords, timestamped/delta mouse events for
+  SDL clients and cursor warp sync; no client modifications.
 
 ### Testing
 

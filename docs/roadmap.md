@@ -390,10 +390,11 @@ First client implementation milestone per `docs/research/client/`
 ## Milestone 12 — Lazer In-App Experience (v0.5.0 branch `feat/v0.5.0-in-app`)
 
 Status: **implementation complete on `feat/v0.5.0-in-app`; integration-tested
-(synthetic client + live PostgreSQL); actual-client verification NOT TESTED
-on this branch** (macOS laboratory checklist:
-`docs/research/lazer/in-app-audit.md` §7). Full capability matrix:
-`docs/research/lazer/in-app-audit.md`.
+and actual-client verified on `verify/v0.5.0` (2026-12-21)** against the
+actual osu!lazer client (see `docs/verification/v0.5.0-in-app.md` and
+`docs/verification/actual-client-report.md`). Profile compatibility fix
+`443cabe` (trailing-slash route, `profile_order`, real score counts).
+Full capability matrix: `docs/research/lazer/in-app-audit.md`.
 
 - [x] Comprehensive in-app capability audit (43 capabilities, upstream
       files/symbols, contracts, auth, persistence, status).
@@ -424,9 +425,21 @@ on this branch** (macOS laboratory checklist:
 - [x] Tests: 8 HTTP integration scenarios, 7 storage tests (incl. live
       PostgreSQL), 6 provider-chain unit tests; all existing suites
       preserved.
-- [ ] Actual-client verification of the new journeys (profile → best
-      scores → pin; rankings → profile; favourites; score details) —
-      NOT TESTED on this branch; macOS laboratory checklist prepared.
+- [x] Actual-client verification of the new journeys: dashboard/online
+      presence, own/empty/ruleset profiles, search + open profile,
+      Best/Firsts/Recent/Pinned listings + pagination, performance/score
+      rankings + open profile, score details tooltip/results, replay
+      download/playback, favourites + `s=favourites` + restart
+      persistence, local provider/search/details/import + live chain
+      fallback/bounds/checksum checks; Stable + Lazer regression
+      (scores 245/242, replay upload, cross-client chat/presence/read
+      state, restart recovery).
+- [ ] Disclosed v0.5.0 actual-client gaps: score pin/unpin UI BLOCKED
+      (absent in pinned ppy/osu `88a1332`; owner API + profile Pinned
+      rendering verified), `include_fails` actual rendering NOT TESTED
+      (integration-tested), rankings page control absent upstream,
+      `GET /api/v2/scores/{id}` not called by client (inline details),
+      non-empty mods UI / official live timeout not re-exercised.
 - [ ] Notifications store (list honestly empty today), news publishing,
       country rankings, rank history, comments/ratings/kudosu/spotlights/
       teams — investigated, not implemented (no data model); documented
