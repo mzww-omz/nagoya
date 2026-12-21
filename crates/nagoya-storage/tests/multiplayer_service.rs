@@ -1266,6 +1266,7 @@ async fn discovery_filters_by_ruleset_and_query() {
                 ruleset: Some(nagoya_domain::Ruleset::Mania),
                 query: None,
                 limit: 0,
+                kind: None,
             },
         )
         .await
@@ -1281,6 +1282,7 @@ async fn discovery_filters_by_ruleset_and_query() {
                 ruleset: None,
                 query: Some("OSU".to_owned()),
                 limit: 0,
+                kind: None,
             },
         )
         .await

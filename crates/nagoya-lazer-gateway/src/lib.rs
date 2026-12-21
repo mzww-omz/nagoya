@@ -110,14 +110,23 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/score-pins/{score_id}",
             axum::routing::put(scores::pin_score_endpoint).delete(scores::unpin_score_endpoint),
         )
-        // Multiplayer room discovery and details (v0.6.0), backed by
-        // the shared multiplayer service. Contracts per ppy/osu-web @
-        // 110e9d0 RoomsController@index/@show and ppy/osu @ 88a1332
-        // GetRoomsRequest/GetRoomRequest/Room (docs/protocol/
-        // multiplayer.md). The realtime SignalR /multiplayer hub
-        // remains an honest 404 (not implemented).
-        .route("/api/v2/rooms", get(rooms::list_rooms))
-        .route("/api/v2/rooms/{room_id}", get(rooms::get_room))
+        // Multiplayer rooms (v0.6.0 discovery/details, v0.7.0 creation and
+        // membership), backed by the shared multiplayer service.
+        // Contracts per ppy/osu-web @ 110e9d0 RoomsController and
+        // ppy/osu @ 88a1332 Room/CreateRoomRequest/JoinRoomRequest
+        // (docs/research/multiplayer/lazer/rest-api.md).
+        .route(
+            "/api/v2/rooms",
+            get(rooms::list_rooms).post(rooms::create_room),
+        )
+        .route(
+            "/api/v2/rooms/{room_id}",
+            get(rooms::get_room).delete(rooms::close_room),
+        )
+        .route(
+            "/api/v2/rooms/{room_id}/users/{user_id}",
+            axum::routing::put(rooms::join_room).delete(rooms::part_room),
+        )
         // Requested by the actual lazer client before login; contract per
         // ppy/osu @ 88a1332 GetSeasonalBackgroundsRequest/APISeasonalBackgrounds.
         .route(

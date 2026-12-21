@@ -521,9 +521,7 @@ impl std::fmt::Display for PlaylistError {
             Self::TooManyMods { max } => write!(f, "a mod list allows at most {max} entries"),
             Self::BadModAcronym => f.write_str("invalid mod acronym"),
             Self::DuplicateMod(m) => write!(f, "duplicate mod acronym {m}"),
-            Self::ModInBothLists => {
-                f.write_str("a mod cannot be both required and allowed")
-            }
+            Self::ModInBothLists => f.write_str("a mod cannot be both required and allowed"),
             Self::FreestyleWithAllowedMods => {
                 f.write_str("freestyle items must have an empty allowed-mods list")
             }
@@ -844,8 +842,7 @@ impl MultiplayerRoom {
 
     /// The current playlist item, when the room uses the playlist model.
     pub fn current_item(&self) -> Option<&PlaylistItem> {
-        self.current_item_id
-            .and_then(|id| self.playlist_item(id))
+        self.current_item_id.and_then(|id| self.playlist_item(id))
     }
 
     /// The non-expired playlist items in queue order.

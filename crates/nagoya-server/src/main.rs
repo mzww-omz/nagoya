@@ -1356,6 +1356,32 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         }
     });
 
+    // Multiplayer countdown sweeper (v0.7.0): the general maintenance
+    // interval (default 300 s) is far too coarse to drive match
+    // countdowns, so a dedicated fast tick begins plays whose
+    // countdown elapsed. Hub-spawned per-countdown timers are the
+    // primary driver; this task is the fallback sweeper (e.g. after a
+    // timer task was lost). Bounded, aborted at shutdown.
+    let multiplayer_tick_interval = Duration::from_secs(
+        std::env::var("NAGOYA_MULTIPLAYER_TICK_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1),
+    );
+    let tick_multiplayer = multiplayer.clone();
+    let multiplayer_tick = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(multiplayer_tick_interval);
+        loop {
+            interval.tick().await;
+            let now = nagoya_domain::Timestamp::now();
+            match tick_multiplayer.tick_countdowns(now).await {
+                Ok(n) if n > 0 => info!(begun = n, "multiplayer matches began (tick)"),
+                Ok(_) => {}
+                Err(err) => warn!(%err, "multiplayer countdown tick failed"),
+            }
+        }
+    });
+
     let lazer_state = {
         let state = LazerGatewayState::new(accounts, sessions, presence, session_ttl);
         let state = match std::env::var("NAGOYA_OAUTH_CLIENTS_FILE") {
@@ -1429,6 +1455,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     })
     .await?;
     maintenance.abort();
+    multiplayer_tick.abort();
     info!("nagoya server stopped");
     Ok(())
 }

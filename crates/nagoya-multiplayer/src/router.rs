@@ -70,10 +70,7 @@ pub enum MultiplayerEvent {
         countdown_id: u32,
     },
     /// A countdown was stopped before it elapsed.
-    MatchCountdownStopped {
-        room_id: RoomId,
-        countdown_id: u32,
-    },
+    MatchCountdownStopped { room_id: RoomId, countdown_id: u32 },
     /// Play began (countdown elapsed).
     MatchStarted {
         room_id: RoomId,
@@ -117,20 +114,11 @@ pub enum MultiplayerEvent {
         from_name: String,
     },
     /// A playlist item was added to a room.
-    PlaylistItemAdded {
-        room_id: RoomId,
-        item: PlaylistItem,
-    },
+    PlaylistItemAdded { room_id: RoomId, item: PlaylistItem },
     /// A playlist item changed.
-    PlaylistItemChanged {
-        room_id: RoomId,
-        item: PlaylistItem,
-    },
+    PlaylistItemChanged { room_id: RoomId, item: PlaylistItem },
     /// A playlist item was removed from a room.
-    PlaylistItemRemoved {
-        room_id: RoomId,
-        item_id: u64,
-    },
+    PlaylistItemRemoved { room_id: RoomId, item_id: u64 },
     /// A player rolled a random number in the room.
     Rolled {
         room_id: RoomId,

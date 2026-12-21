@@ -164,6 +164,8 @@ pub struct RoomFilter {
     pub query: Option<String>,
     /// Maximum number of rooms returned (0 means the default of 50).
     pub limit: u32,
+    /// Only rooms of this kind (realtime or playlist).
+    pub kind: Option<nagoya_domain::RoomKind>,
 }
 
 /// The outcome of a successful join.
@@ -503,6 +505,28 @@ impl MultiplayerService {
         let is_moderator = user
             .privileges
             .contains(nagoya_domain::ClientPrivileges::MODERATOR);
+        Ok(self.list_rooms_inner(Some(actor), is_moderator, filter))
+    }
+
+    /// Room discovery for anonymous viewers: public rooms only
+    /// (private rooms are hidden, matching the authenticated
+    /// non-participant view).
+    pub async fn list_rooms_anonymous(
+        &self,
+        filter: &RoomFilter,
+    ) -> Result<Vec<RoomSnapshot>, MultiplayerError> {
+        Ok(self.list_rooms_inner(None, false, filter))
+    }
+
+    /// The shared discovery implementation. `actor` is the viewing
+    /// user (None for anonymous); private rooms are visible only to
+    /// participants and moderators.
+    fn list_rooms_inner(
+        &self,
+        actor: Option<UserId>,
+        is_moderator: bool,
+        filter: &RoomFilter,
+    ) -> Vec<RoomSnapshot> {
         let query = filter.query.as_deref().map(str::to_lowercase);
         let limit = if filter.limit == 0 { 50 } else { filter.limit } as usize;
 
@@ -512,19 +536,22 @@ impl MultiplayerService {
             .values()
             .filter(|room| room.state == RoomState::Open)
             .filter(|room| filter.ruleset.is_none_or(|r| room.settings.ruleset == r))
+            .filter(|room| filter.kind.is_none_or(|k| room.settings.kind == k))
             .filter(|room| {
                 query
                     .as_ref()
                     .is_none_or(|q| room.settings.name.to_lowercase().contains(q.as_str()))
             })
             .filter(|room| {
-                !room.settings.is_private() || is_moderator || room.slot_of(actor).is_some()
+                !room.settings.is_private()
+                    || is_moderator
+                    || actor.is_some_and(|actor| room.slot_of(actor).is_some())
             })
             .map(|room| room.snapshot())
             .collect();
         rooms.sort_by_key(|snapshot| snapshot.id);
         rooms.truncate(limit);
-        Ok(rooms)
+        rooms
     }
 
     /// A room snapshot for discovery/details. Private rooms are hidden
@@ -540,6 +567,22 @@ impl MultiplayerService {
             return Err(MultiplayerError::NotFound);
         };
         if room.settings.is_private() && !is_moderator && room.slot_of(actor).is_none() {
+            return Err(MultiplayerError::NotFound);
+        }
+        Ok(room.snapshot())
+    }
+
+    /// A room snapshot for anonymous viewers: private rooms are hidden
+    /// (NotFound), matching the authenticated non-participant view.
+    pub async fn get_room_anonymous(
+        &self,
+        room_id: RoomId,
+    ) -> Result<RoomSnapshot, MultiplayerError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(room) = inner.rooms.get(&room_id) else {
+            return Err(MultiplayerError::NotFound);
+        };
+        if room.settings.is_private() {
             return Err(MultiplayerError::NotFound);
         }
         Ok(room.snapshot())

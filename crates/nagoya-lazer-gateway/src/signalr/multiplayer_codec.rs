@@ -22,8 +22,8 @@
 //! It contains no service or storage logic — pure wire translation.
 
 use nagoya_domain::{
-    ModConfiguration, MultiplayerRoom, PlayerSlot, PlaylistItem, RoomKind, RoomSettings,
-    Ruleset, SlotState, Team, TeamMode, Timestamp,
+    ModConfiguration, MultiplayerRoom, PlayerSlot, PlaylistItem, RoomKind, RoomSettings, Ruleset,
+    SlotState, Team, TeamMode, Timestamp,
 };
 use nagoya_signalr::Value;
 
@@ -59,9 +59,7 @@ fn elem(array: &[Value], index: usize) -> Result<&Value, CodecError> {
 }
 
 fn as_i64(value: &Value) -> Result<i64, CodecError> {
-    value
-        .as_i64()
-        .ok_or_else(|| err("expected an integer"))
+    value.as_i64().ok_or_else(|| err("expected an integer"))
 }
 
 fn as_i64_ranged(value: &Value, min: i64, max: i64, what: &str) -> Result<i64, CodecError> {
@@ -74,9 +72,7 @@ fn as_i64_ranged(value: &Value, min: i64, max: i64, what: &str) -> Result<i64, C
 }
 
 fn as_str(value: &Value) -> Result<&str, CodecError> {
-    value
-        .as_str()
-        .ok_or_else(|| err("expected a string"))
+    value.as_str().ok_or_else(|| err("expected a string"))
 }
 
 fn as_bool(value: &Value) -> Result<bool, CodecError> {
@@ -89,7 +85,9 @@ fn as_bool(value: &Value) -> Result<bool, CodecError> {
 fn as_bounded_str(value: &Value, max_chars: usize, what: &str) -> Result<String, CodecError> {
     let s = as_str(value)?;
     if s.chars().count() > max_chars {
-        return Err(err(format!("{what} exceeds the {max_chars} character limit")));
+        return Err(err(format!(
+            "{what} exceeds the {max_chars} character limit"
+        )));
     }
     Ok(s.to_owned())
 }
@@ -275,12 +273,8 @@ impl SettingsInput {
         let password = as_bounded_str(elem(array, 2)?, 256, "room password")?;
         let match_type = MatchTypeWire::from_i64(as_i64(elem(array, 3)?)?)?;
         let queue_mode = QueueModeWire::from_i64(as_i64(elem(array, 4)?)?)?;
-        let auto_start_duration_ticks = as_i64_ranged(
-            elem(array, 5)?,
-            0,
-            i64::MAX / 2,
-            "auto_start_duration",
-        )?;
+        let auto_start_duration_ticks =
+            as_i64_ranged(elem(array, 5)?, 0, i64::MAX / 2, "auto_start_duration")?;
         let auto_skip = as_bool(elem(array, 6)?)?;
         let max_participants = match elem(array, 7)? {
             Value::Nil => None,
@@ -380,7 +374,11 @@ impl PlaylistItemInput {
     /// Map onto the shared domain item. The id/owner/order/expiry are
     /// server-assigned by the service; `id` is only used to identify
     /// the item on edits.
-    pub fn to_domain(&self, id: u64, owner: nagoya_domain::UserId) -> Result<PlaylistItem, CodecError> {
+    pub fn to_domain(
+        &self,
+        id: u64,
+        owner: nagoya_domain::UserId,
+    ) -> Result<PlaylistItem, CodecError> {
         let ruleset = Ruleset::from_stable_mode_byte(self.ruleset_id as u8)
             .ok_or_else(|| err(format!("unsupported ruleset_id {}", self.ruleset_id)))?;
         let beatmap_id = nagoya_domain::BeatmapId::new(self.beatmap_id as u64)
@@ -398,9 +396,7 @@ impl PlaylistItemInput {
             playlist_order: 0,
             played_at: None,
             star_rating: 0.0,
-            max_attempts: self
-                .max_attempts
-                .map(|attempts| attempts.max(0) as u32),
+            max_attempts: self.max_attempts.map(|attempts| attempts.max(0) as u32),
         })
     }
 }
@@ -447,10 +443,7 @@ pub fn encode_mod_acronyms(acronyms: &[String]) -> Value {
         acronyms
             .iter()
             .map(|acronym| {
-                Value::Array(vec![
-                    Value::Str(acronym.clone()),
-                    Value::Array(Vec::new()),
-                ])
+                Value::Array(vec![Value::Str(acronym.clone()), Value::Array(Vec::new())])
             })
             .collect(),
     )
@@ -681,10 +674,7 @@ pub fn encode_user(room: &MultiplayerRoom, player: &PlayerSlot) -> Value {
             Team::Blue => 1,
             Team::Neutral => 0,
         };
-        Value::Array(vec![
-            Value::Int(0),
-            Value::Array(vec![Value::Int(team_id)]),
-        ])
+        Value::Array(vec![Value::Int(0), Value::Array(vec![Value::Int(team_id)])])
     } else {
         Value::Nil
     };
@@ -731,10 +721,7 @@ pub fn encode_date_time_offset(at: Timestamp) -> Value {
     let mut payload = Vec::with_capacity(12);
     payload.extend_from_slice(&0u32.to_be_bytes());
     payload.extend_from_slice(&seconds.to_be_bytes());
-    Value::Array(vec![
-        Value::Ext(-1, payload),
-        Value::Int(0),
-    ])
+    Value::Array(vec![Value::Ext(-1, payload), Value::Int(0)])
 }
 
 /// Whether the room's slots are locked (derived: no open slot other
@@ -802,10 +789,9 @@ pub enum MatchEventWire {
 impl MatchEventWire {
     pub fn encode(&self) -> Value {
         match self {
-            Self::CountdownStarted(countdown) => Value::Array(vec![
-                Value::Int(0),
-                Value::Array(vec![countdown.clone()]),
-            ]),
+            Self::CountdownStarted(countdown) => {
+                Value::Array(vec![Value::Int(0), Value::Array(vec![countdown.clone()])])
+            }
             Self::CountdownStopped(id) => {
                 Value::Array(vec![Value::Int(1), Value::Array(vec![Value::Int(*id)])])
             }
