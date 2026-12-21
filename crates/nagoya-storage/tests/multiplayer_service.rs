@@ -440,6 +440,54 @@ async fn disconnected_player_removed_after_grace_by_cleanup() {
 }
 
 #[tokio::test]
+async fn reconnect_after_the_grace_deadline_is_rejected() {
+    let f = Fixture::with_config(MultiplayerConfig {
+        reconnect_grace_seconds: 60,
+        ..MultiplayerConfig::default()
+    })
+    .await;
+    let room_id = f.room_with_beatmap().await;
+    f.service
+        .join_room(f.bob, room_id, None, Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .player_disconnected(f.bob, Fixture::t(2))
+        .await
+        .unwrap();
+
+    // Within the grace period the reconnect succeeds.
+    f.service
+        .player_reconnected(f.bob, Fixture::t(2 + 59))
+        .await
+        .unwrap();
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert!(full.player(f.bob).unwrap().connected);
+
+    // Past the deadline — with no intervening cleanup — the reconnect
+    // is rejected and the slot stays disconnected for cleanup.
+    f.service
+        .player_disconnected(f.bob, Fixture::t(100))
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service
+            .player_reconnected(f.bob, Fixture::t(100 + 60))
+            .await,
+        Err(MultiplayerError::InvalidTransition(_))
+    ));
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    let bob = full.player(f.bob).unwrap();
+    assert!(!bob.connected);
+    assert!(bob.disconnected_at.is_some());
+
+    // Cleanup still removes the expired slot afterwards.
+    let report = f.service.cleanup(Fixture::t(100 + 61)).await.unwrap();
+    assert_eq!(report.removed_disconnected, 1);
+    assert_eq!(f.service.user_room(f.bob), None);
+}
+
+#[tokio::test]
 async fn last_player_leaving_closes_the_room() {
     let f = Fixture::new().await;
     let room_id = f

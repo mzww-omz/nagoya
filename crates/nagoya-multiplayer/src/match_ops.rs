@@ -647,7 +647,11 @@ impl MultiplayerService {
     }
 
     /// Mark a user reconnected in their room (system operation). The
-    /// slot kept during the grace period becomes active again.
+    /// slot kept during the grace period becomes active again. A
+    /// reconnect after `reconnect_grace_seconds` has elapsed since the
+    /// disconnect is rejected (the slot is due for cleanup removal);
+    /// previously a late reconnect succeeded whenever cleanup had not
+    /// run yet.
     pub async fn player_reconnected(
         &self,
         user_id: UserId,
@@ -669,6 +673,13 @@ impl MultiplayerService {
             };
             if player.connected {
                 return Ok(());
+            }
+            if player.disconnected_at.is_some_and(|at| {
+                now.unix() - at.unix() >= self.config.reconnect_grace_seconds
+            }) {
+                return Err(MultiplayerError::InvalidTransition(
+                    "the reconnect grace period has elapsed",
+                ));
             }
             player.connected = true;
             player.disconnected_at = None;
