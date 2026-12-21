@@ -262,3 +262,150 @@ mod tests {
         assert_eq!(files.call_counts().files, 2);
     }
 }
+
+/// A deterministic [`BeatmapSetProvider`] backed by fixed sets
+/// (v0.5.0). Search honors every [`BeatmapSearchQuery`] filter with
+/// the same semantics as the local provider (case-insensitive
+/// substring on title/artist/creator/tags, ruleset, statuses,
+/// featured-artist and set-id restriction), ordered by set ID
+/// ascending. Downloads return the configured archive bytes.
+#[derive(Debug, Default)]
+pub struct MockSetProvider {
+    sets: Mutex<HashMap<nagoya_domain::BeatmapsetId, nagoya_domain::BeatmapSetMetadata>>,
+    archives: Mutex<HashMap<nagoya_domain::BeatmapsetId, Vec<u8>>>,
+    failure: Mutex<Option<String>>,
+}
+
+impl MockSetProvider {
+    /// Create a mock set provider from fixed sets.
+    pub fn new(sets: Vec<nagoya_domain::BeatmapSetMetadata>) -> Self {
+        let provider = Self::default();
+        for set in sets {
+            provider
+                .sets
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(set.beatmapset_id, set);
+        }
+        provider
+    }
+
+    /// Configure the archive bytes served for a set's download.
+    pub fn set_archive(&self, id: nagoya_domain::BeatmapsetId, bytes: Vec<u8>) {
+        self.archives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, bytes);
+    }
+
+    /// Make all operations fail with `Unavailable(message)`; `None`
+    /// restores normal behavior.
+    pub fn set_failure(&self, message: Option<String>) {
+        *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = message;
+    }
+
+    fn check_failure(&self) -> Result<(), BeatmapLookupError> {
+        match self
+            .failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            Some(message) => Err(BeatmapLookupError::Unavailable(message)),
+            None => Ok(()),
+        }
+    }
+}
+
+#[async_trait]
+impl crate::provider::BeatmapSetProvider for MockSetProvider {
+    async fn search(
+        &self,
+        query: &crate::provider::BeatmapSearchQuery,
+    ) -> Result<crate::provider::BeatmapSearchResult, BeatmapLookupError> {
+        self.check_failure()?;
+        let needle = query.query.to_ascii_lowercase();
+        let sets = self.sets.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matched: Vec<nagoya_domain::BeatmapSetMetadata> = sets
+            .values()
+            .filter(|set| {
+                if let Some(ruleset) = query.ruleset {
+                    if !set.beatmaps.iter().any(|b| b.ruleset == ruleset) {
+                        return false;
+                    }
+                }
+                if let Some(statuses) = &query.statuses {
+                    if !statuses.contains(&set.status) {
+                        return false;
+                    }
+                }
+                if let Some(featured) = query.featured_artist {
+                    if set.featured_artist != featured {
+                        return false;
+                    }
+                }
+                if let Some(set_ids) = &query.set_ids {
+                    if !set_ids.contains(&set.beatmapset_id) {
+                        return false;
+                    }
+                }
+                needle.is_empty()
+                    || set.title.to_ascii_lowercase().contains(&needle)
+                    || set.artist.to_ascii_lowercase().contains(&needle)
+                    || set.creator.to_ascii_lowercase().contains(&needle)
+                    || set
+                        .tags
+                        .iter()
+                        .any(|tag| tag.to_ascii_lowercase().contains(&needle))
+            })
+            .cloned()
+            .collect();
+        matched.sort_by_key(|set| set.beatmapset_id.get());
+        let total = matched.len();
+        let limit = query.limit.clamp(1, 100);
+        let sets_page = matched
+            .into_iter()
+            .skip(query.offset)
+            .take(limit)
+            .collect();
+        Ok(crate::provider::BeatmapSearchResult {
+            sets: sets_page,
+            total,
+        })
+    }
+
+    async fn set_by_id(
+        &self,
+        id: nagoya_domain::BeatmapsetId,
+    ) -> Result<nagoya_domain::BeatmapSetMetadata, BeatmapLookupError> {
+        self.check_failure()?;
+        self.sets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&id)
+            .cloned()
+            .ok_or(BeatmapLookupError::Unknown)
+    }
+
+    async fn download(
+        &self,
+        id: nagoya_domain::BeatmapsetId,
+    ) -> Result<Vec<u8>, BeatmapLookupError> {
+        self.check_failure()?;
+        if !self
+            .sets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&id)
+        {
+            return Err(BeatmapLookupError::Unknown);
+        }
+        Ok(self
+            .archives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&id)
+            .cloned()
+            .unwrap_or_default())
+    }
+}
