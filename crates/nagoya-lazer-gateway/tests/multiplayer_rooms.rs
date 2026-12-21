@@ -42,6 +42,18 @@ struct TestServer {
 impl TestServer {
     async fn new() -> Self {
         let storage = Arc::new(MemoryStorage::new());
+        let social = Arc::new(SocialService::new(
+            storage.clone(),
+            storage.clone(),
+            Arc::new(MessageRouter::new()),
+            SocialConfig::default(),
+        ));
+        Self::with_social(storage, social).await
+    }
+
+    /// Build a server whose social service runs over the given
+    /// repository and user store (used to inject storage failures).
+    async fn with_social(storage: Arc<MemoryStorage>, social: Arc<SocialService>) -> Self {
         let accounts = Arc::new(AccountService::new(
             storage.clone(),
             AuthRateLimit {
@@ -54,12 +66,6 @@ impl TestServer {
             Duration::from_secs(3600),
         ));
         let presence = Arc::new(PresenceService::new());
-        let social = Arc::new(SocialService::new(
-            storage.clone(),
-            storage.clone(),
-            Arc::new(MessageRouter::new()),
-            SocialConfig::default(),
-        ));
         let multiplayer = Arc::new(MultiplayerService::new(
             storage.clone(),
             storage.clone(),
@@ -487,4 +493,575 @@ async fn notifications_require_authentication() {
     let server = TestServer::new().await;
     let response = server.get("/api/v2/notifications", None).await;
     assert_eq!(response.status, 401);
+}
+
+#[tokio::test]
+async fn notifications_hidden_from_restricted_users() {
+    let server = TestServer::new().await;
+    let alice = server.register("alice").await;
+    let alice_token = server.login("alice").await;
+    server
+        .social
+        .notify_user(&nagoya_social::NewNotification {
+            user_id: alice,
+            name: "room_invite".to_owned(),
+            object_type: None,
+            object_id: None,
+            source_user_id: None,
+            details: "{}".to_owned(),
+            idempotency_key: None,
+            created_at: t(0),
+        })
+        .await
+        .unwrap();
+
+    // Restricted users are treated as nonexistent (ADR-0008): the
+    // bundle and acknowledgment endpoints answer 404, not data.
+    nagoya_social::SocialRepository::set_user_restricted(&*server.storage, alice, true)
+        .await
+        .unwrap();
+    let response = server
+        .get("/api/v2/notifications", Some(&alice_token))
+        .await;
+    assert_eq!(response.status, 404, "{}", response.body);
+    let response = server
+        .post_json("/api/v2/notifications/mark-read", &alice_token, "")
+        .await;
+    assert_eq!(response.status, 404, "{}", response.body);
+}
+
+#[tokio::test]
+async fn mark_read_rejects_malformed_json_without_acknowledging() {
+    let server = TestServer::new().await;
+    let alice = server.register("alice").await;
+    let alice_token = server.login("alice").await;
+    server
+        .social
+        .notify_user(&nagoya_social::NewNotification {
+            user_id: alice,
+            name: "room_invite".to_owned(),
+            object_type: None,
+            object_id: None,
+            source_user_id: None,
+            details: "{}".to_owned(),
+            idempotency_key: None,
+            created_at: t(0),
+        })
+        .await
+        .unwrap();
+
+    // Malformed bodies are rejected with 400 + an error message; they
+    // must never fall back to "acknowledge all" (the v0.6.0 defect
+    // marked every notification read on malformed JSON).
+    for body in [
+        "not json",
+        "{\"ids\": [1, 2",
+        "{\"ids\": \"abc\"}",
+        "[1,2]",
+        "{\"ids\": [null]}",
+    ] {
+        let response = server
+            .post_json("/api/v2/notifications/mark-read", &alice_token, body)
+            .await;
+        assert_eq!(response.status, 400, "body {body:?}: {}", response.body);
+        assert!(
+            response.json()["error"].is_string(),
+            "body {body:?}: {}",
+            response.body
+        );
+    }
+
+    // Nothing was acknowledged by the malformed requests.
+    let bundle = server
+        .get("/api/v2/notifications", Some(&alice_token))
+        .await
+        .json();
+    assert_eq!(bundle["unread_count"].as_u64(), Some(1));
+    assert_eq!(bundle["notifications"][0]["is_read"].as_bool(), Some(false));
+
+    // A well-formed empty body still acknowledges all (contract).
+    let response = server
+        .post_json("/api/v2/notifications/mark-read", &alice_token, "")
+        .await;
+    assert_eq!(response.status, 204);
+    let bundle = server
+        .get("/api/v2/notifications", Some(&alice_token))
+        .await
+        .json();
+    assert_eq!(bundle["unread_count"].as_u64(), Some(0));
+}
+
+#[tokio::test]
+async fn notifications_bundle_reports_has_more_honestly() {
+    let server = TestServer::new().await;
+    let alice = server.register("alice").await;
+    let alice_token = server.login("alice").await;
+
+    let notify = |user: UserId, i: i64| {
+        let social = server.social.clone();
+        async move {
+            social
+                .notify_user(&nagoya_social::NewNotification {
+                    user_id: user,
+                    name: format!("n{i}"),
+                    object_type: None,
+                    object_id: None,
+                    source_user_id: None,
+                    details: "{}".to_owned(),
+                    idempotency_key: None,
+                    created_at: t(i),
+                })
+                .await
+                .unwrap();
+        }
+    };
+
+    // More rows than one bundle page (50): has_more must be true and
+    // the page carries the newest 50.
+    for i in 0..55 {
+        notify(alice, i).await;
+    }
+    let bundle = server
+        .get("/api/v2/notifications", Some(&alice_token))
+        .await
+        .json();
+    assert_eq!(bundle["has_more"].as_bool(), Some(true));
+    assert_eq!(bundle["notifications"].as_array().map(Vec::len), Some(50));
+    assert_eq!(bundle["unread_count"].as_u64(), Some(55));
+    assert_eq!(bundle["notifications"][0]["name"].as_str(), Some("n54"));
+    assert_eq!(bundle["notifications"][49]["name"].as_str(), Some("n5"));
+
+    // Exactly one page of rows: no more pages exist.
+    let bob = server.register("bob").await;
+    let bob_token = server.login("bob").await;
+    for i in 0..50 {
+        notify(bob, i).await;
+    }
+    let bundle = server
+        .get("/api/v2/notifications", Some(&bob_token))
+        .await
+        .json();
+    assert_eq!(bundle["has_more"].as_bool(), Some(false));
+    assert_eq!(bundle["notifications"].as_array().map(Vec::len), Some(50));
+}
+
+#[tokio::test]
+async fn notifications_bundle_surfaces_storage_failures() {
+    let storage = Arc::new(MemoryStorage::new());
+    let repo = Arc::new(FailingNotificationReads {
+        inner: storage.clone(),
+    });
+    let social = Arc::new(SocialService::new(
+        repo,
+        storage.clone(),
+        Arc::new(MessageRouter::new()),
+        SocialConfig::default(),
+    ));
+    let server = TestServer::with_social(storage, social).await;
+    server.register("alice").await;
+    let alice_token = server.login("alice").await;
+
+    // The notification list/count storage calls fail: the bundle must
+    // return an honest 500 with an error body, not a fake successful
+    // empty list / zero count (the v0.6.0 defect).
+    let response = server
+        .get("/api/v2/notifications", Some(&alice_token))
+        .await;
+    assert_eq!(response.status, 500, "{}", response.body);
+    assert!(response.json()["error"].is_string());
+}
+
+/// A social repository that delegates everything to the in-memory
+/// adapter except the notification list/count reads, which fail with
+/// an injected storage error — used to verify the gateway surfaces
+/// storage failures honestly instead of fake success (same pattern as
+/// `FailOnceRepository` in nagoya-storage's multiplayer tests).
+struct FailingNotificationReads {
+    inner: Arc<MemoryStorage>,
+}
+
+#[async_trait::async_trait]
+impl nagoya_social::SocialRepository for FailingNotificationReads {
+    async fn add_friend(
+        &self,
+        user_id: UserId,
+        friend_id: UserId,
+        at: Timestamp,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.add_friend(user_id, friend_id, at).await
+    }
+
+    async fn remove_friend(
+        &self,
+        user_id: UserId,
+        friend_id: UserId,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.remove_friend(user_id, friend_id).await
+    }
+
+    async fn list_friends(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<UserId>, nagoya_core::StorageError> {
+        self.inner.list_friends(user_id).await
+    }
+
+    async fn is_friend(
+        &self,
+        user_id: UserId,
+        friend_id: UserId,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.is_friend(user_id, friend_id).await
+    }
+
+    async fn add_block(
+        &self,
+        blocker_id: UserId,
+        blocked_id: UserId,
+        at: Timestamp,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.add_block(blocker_id, blocked_id, at).await
+    }
+
+    async fn remove_block(
+        &self,
+        blocker_id: UserId,
+        blocked_id: UserId,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.remove_block(blocker_id, blocked_id).await
+    }
+
+    async fn list_blocks(
+        &self,
+        blocker_id: UserId,
+    ) -> Result<Vec<UserId>, nagoya_core::StorageError> {
+        self.inner.list_blocks(blocker_id).await
+    }
+
+    async fn is_blocked(
+        &self,
+        blocker_id: UserId,
+        blocked_id: UserId,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.is_blocked(blocker_id, blocked_id).await
+    }
+
+    async fn add_mute(
+        &self,
+        muter_id: UserId,
+        muted_id: UserId,
+        at: Timestamp,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.add_mute(muter_id, muted_id, at).await
+    }
+
+    async fn remove_mute(
+        &self,
+        muter_id: UserId,
+        muted_id: UserId,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.remove_mute(muter_id, muted_id).await
+    }
+
+    async fn list_mutes(&self, muter_id: UserId) -> Result<Vec<UserId>, nagoya_core::StorageError> {
+        self.inner.list_mutes(muter_id).await
+    }
+
+    async fn is_muted(
+        &self,
+        muter_id: UserId,
+        muted_id: UserId,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.is_muted(muter_id, muted_id).await
+    }
+
+    async fn create_channel(
+        &self,
+        new: &nagoya_social::NewChannel,
+    ) -> Result<nagoya_social::SocialChannel, nagoya_core::StorageError> {
+        self.inner.create_channel(new).await
+    }
+
+    async fn find_channel_by_name(
+        &self,
+        name: &str,
+    ) -> Result<Option<nagoya_social::SocialChannel>, nagoya_core::StorageError> {
+        self.inner.find_channel_by_name(name).await
+    }
+
+    async fn find_channel_by_id(
+        &self,
+        id: nagoya_social::ChannelId,
+    ) -> Result<Option<nagoya_social::SocialChannel>, nagoya_core::StorageError> {
+        self.inner.find_channel_by_id(id).await
+    }
+
+    async fn list_public_channels(
+        &self,
+    ) -> Result<Vec<nagoya_social::SocialChannel>, nagoya_core::StorageError> {
+        self.inner.list_public_channels().await
+    }
+
+    async fn find_pm_channel(
+        &self,
+        a: UserId,
+        b: UserId,
+    ) -> Result<Option<nagoya_social::SocialChannel>, nagoya_core::StorageError> {
+        self.inner.find_pm_channel(a, b).await
+    }
+
+    async fn add_member(
+        &self,
+        channel_id: nagoya_social::ChannelId,
+        user_id: UserId,
+        at: Timestamp,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.add_member(channel_id, user_id, at).await
+    }
+
+    async fn remove_member(
+        &self,
+        channel_id: nagoya_social::ChannelId,
+        user_id: UserId,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.remove_member(channel_id, user_id).await
+    }
+
+    async fn is_member(
+        &self,
+        channel_id: nagoya_social::ChannelId,
+        user_id: UserId,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.is_member(channel_id, user_id).await
+    }
+
+    async fn find_membership(
+        &self,
+        channel_id: nagoya_social::ChannelId,
+        user_id: UserId,
+    ) -> Result<Option<nagoya_social::ChannelMembership>, nagoya_core::StorageError> {
+        self.inner.find_membership(channel_id, user_id).await
+    }
+
+    async fn set_last_read(
+        &self,
+        channel_id: nagoya_social::ChannelId,
+        user_id: UserId,
+        message_id: nagoya_social::MessageId,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner
+            .set_last_read(channel_id, user_id, message_id)
+            .await
+    }
+
+    async fn list_members(
+        &self,
+        channel_id: nagoya_social::ChannelId,
+    ) -> Result<Vec<UserId>, nagoya_core::StorageError> {
+        self.inner.list_members(channel_id).await
+    }
+
+    async fn list_memberships(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<nagoya_social::ChannelId>, nagoya_core::StorageError> {
+        self.inner.list_memberships(user_id).await
+    }
+
+    async fn member_count(
+        &self,
+        channel_id: nagoya_social::ChannelId,
+    ) -> Result<u64, nagoya_core::StorageError> {
+        self.inner.member_count(channel_id).await
+    }
+
+    async fn set_member_write(
+        &self,
+        channel_id: nagoya_social::ChannelId,
+        user_id: UserId,
+        can_write: bool,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner
+            .set_member_write(channel_id, user_id, can_write)
+            .await
+    }
+
+    async fn add_message(
+        &self,
+        new: &nagoya_social::NewMessage,
+    ) -> Result<nagoya_social::ChatMessage, nagoya_core::StorageError> {
+        self.inner.add_message(new).await
+    }
+
+    async fn find_message_by_uuid(
+        &self,
+        channel_id: nagoya_social::ChannelId,
+        sender_id: UserId,
+        uuid: &str,
+    ) -> Result<Option<nagoya_social::ChatMessage>, nagoya_core::StorageError> {
+        self.inner
+            .find_message_by_uuid(channel_id, sender_id, uuid)
+            .await
+    }
+
+    async fn channel_messages(
+        &self,
+        channel_id: nagoya_social::ChannelId,
+        limit: u32,
+        since: Option<nagoya_social::MessageId>,
+        until: Option<nagoya_social::MessageId>,
+    ) -> Result<Vec<nagoya_social::ChatMessage>, nagoya_core::StorageError> {
+        self.inner
+            .channel_messages(channel_id, limit, since, until)
+            .await
+    }
+
+    async fn prune_channel_messages(
+        &self,
+        channel_id: nagoya_social::ChannelId,
+        keep: u64,
+    ) -> Result<u64, nagoya_core::StorageError> {
+        self.inner.prune_channel_messages(channel_id, keep).await
+    }
+
+    async fn add_report(
+        &self,
+        new: &nagoya_social::NewReport,
+    ) -> Result<nagoya_social::Report, nagoya_core::StorageError> {
+        self.inner.add_report(new).await
+    }
+
+    async fn find_report(
+        &self,
+        id: nagoya_social::ReportId,
+    ) -> Result<Option<nagoya_social::Report>, nagoya_core::StorageError> {
+        self.inner.find_report(id).await
+    }
+
+    async fn list_reports(
+        &self,
+        status: Option<nagoya_social::ReportStatus>,
+        limit: u32,
+    ) -> Result<Vec<nagoya_social::Report>, nagoya_core::StorageError> {
+        self.inner.list_reports(status, limit).await
+    }
+
+    async fn resolve_report(
+        &self,
+        id: nagoya_social::ReportId,
+        status: nagoya_social::ReportStatus,
+        resolved_by: UserId,
+        resolution: &str,
+        at: Timestamp,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner
+            .resolve_report(id, status, resolved_by, resolution, at)
+            .await
+    }
+
+    async fn add_moderation_action(
+        &self,
+        new: &nagoya_social::NewModerationAction,
+    ) -> Result<nagoya_social::ModerationAction, nagoya_core::StorageError> {
+        self.inner.add_moderation_action(new).await
+    }
+
+    async fn list_moderation_actions(
+        &self,
+        target: Option<UserId>,
+        limit: u32,
+    ) -> Result<Vec<nagoya_social::ModerationAction>, nagoya_core::StorageError> {
+        self.inner.list_moderation_actions(target, limit).await
+    }
+
+    async fn set_silence(
+        &self,
+        silence: &nagoya_social::Silence,
+    ) -> Result<(), nagoya_core::StorageError> {
+        self.inner.set_silence(silence).await
+    }
+
+    async fn clear_silence(&self, user_id: UserId) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.clear_silence(user_id).await
+    }
+
+    async fn get_silence(
+        &self,
+        user_id: UserId,
+    ) -> Result<Option<nagoya_social::Silence>, nagoya_core::StorageError> {
+        self.inner.get_silence(user_id).await
+    }
+
+    async fn set_user_restricted(
+        &self,
+        user_id: UserId,
+        restricted: bool,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.set_user_restricted(user_id, restricted).await
+    }
+
+    async fn set_user_privileges(
+        &self,
+        user_id: UserId,
+        privileges: nagoya_domain::ClientPrivileges,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner.set_user_privileges(user_id, privileges).await
+    }
+
+    async fn revoke_user_sessions(
+        &self,
+        user_id: UserId,
+    ) -> Result<u64, nagoya_core::StorageError> {
+        self.inner.revoke_user_sessions(user_id).await
+    }
+
+    async fn add_notification(
+        &self,
+        new: &nagoya_social::NewNotification,
+    ) -> Result<nagoya_social::Notification, nagoya_core::StorageError> {
+        self.inner.add_notification(new).await
+    }
+
+    async fn list_notifications(
+        &self,
+        _user_id: UserId,
+        _limit: u32,
+        _unread_only: bool,
+    ) -> Result<Vec<nagoya_social::Notification>, nagoya_core::StorageError> {
+        Err(nagoya_core::StorageError::Other(
+            "injected notification list failure".to_owned(),
+        ))
+    }
+
+    async fn unread_notification_count(
+        &self,
+        _user_id: UserId,
+    ) -> Result<u64, nagoya_core::StorageError> {
+        Err(nagoya_core::StorageError::Other(
+            "injected notification count failure".to_owned(),
+        ))
+    }
+
+    async fn mark_notifications_read(
+        &self,
+        user_id: UserId,
+        ids: &[nagoya_social::NotificationId],
+    ) -> Result<u64, nagoya_core::StorageError> {
+        self.inner.mark_notifications_read(user_id, ids).await
+    }
+
+    async fn mark_all_notifications_read(
+        &self,
+        user_id: UserId,
+    ) -> Result<u64, nagoya_core::StorageError> {
+        self.inner.mark_all_notifications_read(user_id).await
+    }
+
+    async fn prune_notifications(
+        &self,
+        user_id: UserId,
+        keep: u64,
+    ) -> Result<u64, nagoya_core::StorageError> {
+        self.inner.prune_notifications(user_id, keep).await
+    }
 }
