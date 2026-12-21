@@ -617,6 +617,20 @@ async fn translate_event(
             // No stable wire equivalent; the gateway begins play
             // immediately on MATCH_START.
         }
+        MultiplayerEvent::MatchCountdownStopped { room_id, .. } => {
+            // No stable wire equivalent; refresh the match state.
+            push_update_match(state, multiplayer, user_id, room_id, responses).await;
+        }
+        MultiplayerEvent::PlaylistItemAdded { room_id, .. }
+        | MultiplayerEvent::PlaylistItemChanged { room_id, .. }
+        | MultiplayerEvent::PlaylistItemRemoved { room_id, .. } => {
+            // The stable wire has no playlist model; refresh the match
+            // state so the selected beatmap stays consistent.
+            push_update_match(state, multiplayer, user_id, room_id, responses).await;
+        }
+        MultiplayerEvent::Rolled { .. } => {
+            // No stable wire equivalent for rolls.
+        }
         MultiplayerEvent::MatchStarted { room_id, .. } => {
             if let Ok(room) = multiplayer.get_full_room(user_id, room_id).await {
                 responses.push(ServerPacket::MatchStart(wire_match_from_room(&room, true)));

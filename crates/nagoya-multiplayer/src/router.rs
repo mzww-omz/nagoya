@@ -14,15 +14,22 @@
 //! are never queued twice in one outbox.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use nagoya_domain::SlotScore;
 use nagoya_domain::{
-    MatchResult, Readiness, RoomChatMessage, RoomId, RoomSnapshot, SlotIndex, Timestamp, UserId,
+    MatchResult, PlaylistItem, Readiness, RoomChatMessage, RoomId, RoomSnapshot, SlotIndex,
+    Timestamp, UserId,
 };
 
 /// Maximum events queued per session before the oldest are dropped.
 pub const MAX_QUEUED_EVENTS: usize = 256;
+
+/// A notification hook invoked (outside the router lock) after an event
+/// was queued into a session's outbox. Gateways use it to wake a
+/// push-based forwarder task (e.g. the lazer SignalR hub) without
+/// polling; the router itself stays runtime-agnostic.
+pub type NotifyHook = Arc<dyn Fn() + Send + Sync>;
 
 /// A domain multiplayer event delivered to a session's outbox. Gateways
 /// translate these into protocol-specific packets/JSON/hub invocations.
@@ -60,6 +67,12 @@ pub enum MultiplayerEvent {
     MatchCountdownStarted {
         room_id: RoomId,
         starts_at: Timestamp,
+        countdown_id: u32,
+    },
+    /// A countdown was stopped before it elapsed.
+    MatchCountdownStopped {
+        room_id: RoomId,
+        countdown_id: u32,
     },
     /// Play began (countdown elapsed).
     MatchStarted {
@@ -102,6 +115,28 @@ pub enum MultiplayerEvent {
         name: String,
         from: UserId,
         from_name: String,
+    },
+    /// A playlist item was added to a room.
+    PlaylistItemAdded {
+        room_id: RoomId,
+        item: PlaylistItem,
+    },
+    /// A playlist item changed.
+    PlaylistItemChanged {
+        room_id: RoomId,
+        item: PlaylistItem,
+    },
+    /// A playlist item was removed from a room.
+    PlaylistItemRemoved {
+        room_id: RoomId,
+        item_id: u64,
+    },
+    /// A player rolled a random number in the room.
+    Rolled {
+        room_id: RoomId,
+        user_id: UserId,
+        max: u32,
+        result: u32,
     },
 }
 
@@ -157,7 +192,7 @@ impl Outbox {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Inner {
     /// user ID -> session ID -> outbox
     by_user: HashMap<UserId, HashMap<nagoya_domain::SessionId, Outbox>>,
@@ -166,10 +201,12 @@ struct Inner {
     /// Sessions watching room discovery (the stable `#lobby` /
     /// lazer room list). Bounded by the number of online sessions.
     lobby_watchers: HashMap<nagoya_domain::SessionId, UserId>,
+    /// Optional wake-up hooks for push-based gateway forwarders.
+    session_hooks: HashMap<nagoya_domain::SessionId, NotifyHook>,
 }
 
 /// The multiplayer event router. All state is ephemeral and in-memory.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct MultiplayerRouter {
     inner: Mutex<Inner>,
 }
@@ -192,10 +229,25 @@ impl MultiplayerRouter {
         inner.session_user.insert(session_id, user_id);
     }
 
+    /// Register an online session together with a wake-up hook that is
+    /// invoked (outside the router lock) whenever an event is queued
+    /// into this session's outbox.
+    pub fn register_session_with_hook(
+        &self,
+        session_id: nagoya_domain::SessionId,
+        user_id: UserId,
+        hook: NotifyHook,
+    ) {
+        self.register_session(session_id, user_id);
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.session_hooks.insert(session_id, hook);
+    }
+
     /// Remove a session and its outbox (logout / disconnect cleanup).
     pub fn unregister_session(&self, session_id: nagoya_domain::SessionId) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.lobby_watchers.remove(&session_id);
+        inner.session_hooks.remove(&session_id);
         if let Some(user_id) = inner.session_user.remove(&session_id) {
             if let Some(sessions) = inner.by_user.get_mut(&user_id) {
                 sessions.remove(&session_id);
@@ -224,22 +276,28 @@ impl MultiplayerRouter {
     /// watchers (deduplicated per user: one copy per user, not per
     /// session, to bound lobby fanout).
     pub fn deliver_lobby(&self, event: MultiplayerEvent) -> DeliveryReport {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = &mut *guard;
         let watchers: Vec<UserId> = inner.lobby_watchers.values().copied().collect();
         let mut report = DeliveryReport::default();
         let mut seen = std::collections::HashSet::new();
+        let mut notified_sessions: Vec<nagoya_domain::SessionId> = Vec::new();
         for user_id in watchers {
             if !seen.insert(user_id) {
                 continue;
             }
             match inner.by_user.get_mut(&user_id) {
                 Some(sessions) if !sessions.is_empty() => {
-                    for outbox in sessions.values_mut() {
+                    for (session_id, outbox) in sessions.iter_mut() {
                         match outbox.push(event.clone()) {
-                            Push::Queued => report.delivered_sessions += 1,
+                            Push::Queued => {
+                                report.delivered_sessions += 1;
+                                notified_sessions.push(*session_id);
+                            }
                             Push::QueuedWithDrop => {
                                 report.delivered_sessions += 1;
                                 report.dropped_queued = report.dropped_queued.saturating_add(1);
+                                notified_sessions.push(*session_id);
                             }
                             Push::Duplicate => {}
                         }
@@ -247,6 +305,14 @@ impl MultiplayerRouter {
                 }
                 _ => report.offline_users.push(user_id),
             }
+        }
+        let hooks: Vec<NotifyHook> = notified_sessions
+            .iter()
+            .filter_map(|session_id| inner.session_hooks.get(session_id).cloned())
+            .collect();
+        drop(guard);
+        for hook in hooks {
+            hook();
         }
         report
     }
@@ -260,17 +326,23 @@ impl MultiplayerRouter {
     /// Enqueue an event into the outboxes of all online sessions of
     /// `recipients`.
     pub fn deliver(&self, recipients: &[UserId], event: MultiplayerEvent) -> DeliveryReport {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = &mut *guard;
         let mut report = DeliveryReport::default();
+        let mut notified_sessions: Vec<nagoya_domain::SessionId> = Vec::new();
         for user_id in recipients {
             match inner.by_user.get_mut(user_id) {
                 Some(sessions) if !sessions.is_empty() => {
-                    for outbox in sessions.values_mut() {
+                    for (session_id, outbox) in sessions.iter_mut() {
                         match outbox.push(event.clone()) {
-                            Push::Queued => report.delivered_sessions += 1,
+                            Push::Queued => {
+                                report.delivered_sessions += 1;
+                                notified_sessions.push(*session_id);
+                            }
                             Push::QueuedWithDrop => {
                                 report.delivered_sessions += 1;
                                 report.dropped_queued = report.dropped_queued.saturating_add(1);
+                                notified_sessions.push(*session_id);
                             }
                             Push::Duplicate => {}
                         }
@@ -278,6 +350,14 @@ impl MultiplayerRouter {
                 }
                 _ => report.offline_users.push(*user_id),
             }
+        }
+        let hooks: Vec<NotifyHook> = notified_sessions
+            .iter()
+            .filter_map(|session_id| inner.session_hooks.get(session_id).cloned())
+            .collect();
+        drop(guard);
+        for hook in hooks {
+            hook();
         }
         report
     }
