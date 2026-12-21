@@ -510,6 +510,64 @@ protocol spec + state machine diagrams: `docs/protocol/multiplayer.md`.
 - [ ] Teams investigation (osu-web teams) — investigated, not
       implemented (no data model); room-level team-vs-team supported.
 
+## Milestone 14 — Multiplayer Maturity & Compatibility (v0.7.0 branch `feat/v0.7.0`)
+
+Status: **implementation complete on `feat/v0.7.0`**; integration-tested
+with synthetic clients over real HTTP + WebSocket + live PostgreSQL.
+Actual-client verification of multiplayer flows is **NOT TESTED** in
+this environment (v0.7.0 section in
+`docs/verification/actual-client-report.md`). Semantics and deviations:
+`docs/protocol/multiplayer.md` §4, ADR-0016 amendments, ADR-0018.
+
+- [x] Baseline audit of the merged v0.6.0 implementation (three
+      read-only audit passes over domain/storage, stable gateway and
+      lazer gateway/transport; findings drove the fix lists below).
+- [x] P0 stable: 16 audited defects fixed with regression tests —
+      score-frame burst misassociation, host-transfer ordering,
+      idle-prune disconnect grace, actual `started_at`, loading
+      barrier (once per round + departure re-evaluation), final
+      mid-play departure finalization, bounded rate-limiter maps
+      (multiplayer + social), constant-time password comparison,
+      password validation on change, private-invite password,
+      `player_no_map` phase guards, reconnect grace deadline,
+      empty-room TTL, idle no-map status byte, slot-array bounds,
+      countdown-phase forfeits.
+- [x] P0 lazer realtime foundation: `/signalr/multiplayer` hub on the
+      shared `MultiplayerService` (no separate lazer domain model) —
+      negotiate/auth with full session binding, connection lifecycle,
+      MessagePack codec (byte-exact vs independent research fixtures),
+      core `IMultiplayerServer` methods, snapshot completions,
+      researched callbacks via a router forwarder (notify hook +
+      bounded fallback), reconnect with idempotent rejoin, explicit
+      unsupported-operation errors (matchmaking, ranked play,
+      referee, style, skip-intro, spectating), malformed-input
+      handling, bounded queues.
+- [x] P0 lazer room REST: `POST /api/v2/rooms` (playlist + realtime
+      creation with validation), join/part routes (self only,
+      password query), owner close (realtime rejected per research),
+      public discovery/details with researched
+      `mode`/`status`/`category`/`type_group`/`limit` filters,
+      playlist include; consistent `{"error": ...}` contracts.
+- [x] Shared domain extensions (both gateways): playlist items,
+      room kinds, queue modes, countdown ids, player-requested
+      countdowns, room-wide slot lock, bounded rolls, invite details,
+      router notify hooks; dedicated 1 s countdown tick
+      (`NAGOYA_MULTIPLAYER_TICK_SECS`).
+- [x] P1 notifications: 7 audited defects fixed (malformed mark-read,
+      honest errors, honest `has_more`, restricted-user policy,
+      details validation, idempotent creation with migration 0014,
+      retention prune port).
+- [ ] P1 cross-client interoperability verification — both gateways
+      share one service/router, but wire-level interop is NOT claimed
+      without actual-client verification.
+- [ ] P1 notification generation wiring (invite/report →
+      `notify_user` at the composition root) — port exists, wiring
+      deferred.
+- [ ] Room score token/submission, leaderboard and events REST routes
+      — deferred (solo score pipeline exists).
+- [ ] Actual-client verification of multiplayer flows (stable match
+      UI, lazer lounge/hub) — NOT TESTED; requires a laboratory run.
+
 ## Later milestones (not part of v0.4.2)
 
 - Bancho TCP transport (port 13381-style listener).

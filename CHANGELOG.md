@@ -4,7 +4,74 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
-## [Unreleased] — `fix/v07-notifications` — "Notification defect fixes"
+## [Unreleased] — `feat/v0.7.0` — "Multiplayer Maturity & Compatibility"
+
+v0.7.0 matures the v0.6.0 multiplayer foundation: 16 audited stable
+multiplayer defects fixed, the researched lazer SignalR `/multiplayer`
+hub implemented on the shared `MultiplayerService`, the room REST
+surface completed, and 7 notification defects fixed. All new and
+changed behavior is **integration-tested** (synthetic clients over
+real HTTP + WebSocket + live PostgreSQL; codec byte-exact against the
+independent research fixtures); actual-client verification of
+multiplayer flows remains **NOT TESTED** (see
+`docs/verification/actual-client-report.md`, v0.7.0 section).
+Semantics and deviations: `docs/protocol/multiplayer.md` §4, ADR-0016
+amendments and ADR-0018.
+
+### Added
+
+- **Lazer SignalR `/multiplayer` hub** (P0): negotiate + WebSocket +
+  MessagePack on the shared protocol-independent `MultiplayerService`
+  (no separate lazer domain model). Methods: CreateRoom, JoinRoom(+
+  WithPassword), LeaveRoom, InvitePlayer, TransferHost, KickUser,
+  ChangeSettings, ChangeState, ChangeBeatmapAvailability,
+  ChangeUserMods, SendMatchRequest (slot/team/lock/roll/countdown),
+  StartMatch, AbortMatch, AbortGameplay, Add/Edit/RemovePlaylistItem;
+  full snapshot completions; researched client callbacks via a
+  per-connection router forwarder; reconnect via the shared grace
+  policy with idempotent rejoin snapshots; explicit honest errors for
+  unsupported methods (matchmaking, ranked play, referee, style,
+  skip-intro, spectating). Typed bounded MessagePack codec validated
+  byte-exactly against the independent research fixtures.
+- **Domain/service extensions** (shared by both gateways): playlist
+  items with validation, room kinds (realtime/playlists), queue
+  modes, countdown ids, player-requested countdowns, room-wide slot
+  locking, bounded rolls, invite details, router notify hooks for
+  push-based gateways.
+- **Room REST completion** (P0): `POST /api/v2/rooms` (playlist and
+  realtime creation with validation), `PUT/DELETE
+  /api/v2/rooms/{room}/users/{user}` (join/part, self only),
+  `DELETE /api/v2/rooms/{room}` (owner close; realtime rooms
+  rejected per the researched contract); discovery/details made
+  public with optional viewer and researched `mode`/`status`/
+  `category`/`type_group`/`limit` filters; playlist include in room
+  JSON.
+- **Operations**: dedicated 1 s multiplayer countdown tick
+  (`NAGOYA_MULTIPLAYER_TICK_SECS`) with hub per-countdown timers as
+  the primary driver.
+
+### Fixed
+
+- **Stable multiplayer (16 audited defects)**: score-frame burst
+  misassociation (each event now relays the frame that produced
+  it); host-transfer notification ordering (S50 before S26);
+  idle-prune now starts the reconnect grace; `started_at` records
+  the actual play start; loading barrier released once per round and
+  re-evaluated on departure; final mid-play departure persists its
+  result; bounded rate-limiter maps (LRU eviction, both multiplayer
+  and social); constant-time room password comparison; full password
+  validation on change; private-room invites carry the password;
+  `player_no_map` phase guards (validate before mutate); reconnect
+  grace deadline enforced; empty-room TTL cleanup reachable; idle
+  no-map wire status byte 16; defensive slot-array bounds; forfeits
+  only during actual play.
+- **Notifications (7 audited defects)**: see the section below
+  (malformed mark-read no longer marks everything read, honest
+  error responses, honest `has_more`, restricted-user policy,
+  details validation, idempotent creation with migration 0014,
+  retention prune port).
+
+### Notification defect fixes (detail, merged from `fix/v07-notifications`)
 
 Audited defect fixes in the persistent notifications feature (v0.6.0,
 migration 0013). Every fix carries regression tests at the service

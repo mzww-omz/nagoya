@@ -1,4 +1,4 @@
-# Multiplayer protocol specification (v0.6.0)
+# Multiplayer protocol specification (v0.7.0)
 
 This document specifies Nagoya's multiplayer rooms and matches: the
 shared domain model and state machines, the stable Bancho wire
@@ -223,23 +223,56 @@ packets 16–18, packet 45/61/91 writers beyond the listed triggers.
 ### 4.1 Rooms
 
 - `GET /api/v2/rooms` — bare JSON array (osu-web
-  `RoomsController@index` at the current API version). Query `mode`
-  (ruleset short name) and `status` (`idle`/`playing`) honored;
-  unknown values fail closed (empty list). Private rooms visible only
-  to participants/moderators.
+  `RoomsController@index` at the current API version). **Public with an
+  optional viewer** (v0.7.0, researched contract); private rooms stay
+  hidden from non-participants and anonymous viewers. Filters
+  (v0.7.0): `mode` (`active` default / `all` / `ended` / `participated`
+  / `owned`; unknown values fall back to active), `status`
+  (`idle`/`playing`; unknown values ignored), `category`
+  (`realtime` selects the realtime group), `type_group` (`playlists`
+  default / `realtime`; `ranked-play` and unknown groups answer an
+  honest empty list), `limit` (clamped 1..500, default 500).
 - `GET /api/v2/rooms/{id}` — direct room object
-  (`RoomsController@show`); private rooms 404 for non-participants.
+  (`RoomsController@show`); public with optional viewer; private rooms
+  404 for non-participants and anonymous viewers.
+- `POST /api/v2/rooms` (v0.7.0) — create a room (bearer required).
+  Playlist rooms are the researched REST creation path; realtime types
+  (`head_to_head`/`team_versus`, or `category=realtime`) are accepted
+  and mapped onto the shared service with exactly one playlist item;
+  `matchmaking`/`ranked_play` are rejected (422). Body per
+  `CreateRoomRequest`: `name` (required), `type`, `category`,
+  `password`, `queue_mode`, `auto_start_duration`, `auto_skip`,
+  `max_attempts`, `duration`/`ends_at`, `playlist[]` (`beatmap_id`
+  required, `ruleset_id`, `freestyle`, `allowed_mods`/`required_mods`
+  as `{"acronym": ...}` objects). Response 200 with the room JSON
+  (osu-web returns 200, not 201). Validation failures return 422 with
+  `{"error": ...}`.
+- `PUT /api/v2/rooms/{room}/users/{user}` (v0.7.0) — join (bearer;
+  path user must equal the caller else 403; `password` query
+  parameter). Response 200 with the room JSON.
+- `DELETE /api/v2/rooms/{room}/users/{user}` (v0.7.0) — part (bearer,
+  self only), 204.
+- `DELETE /api/v2/rooms/{room}` (v0.7.0) — close (bearer, owner
+  only else 403). Realtime rooms are rejected with 422
+  `"Realtime rooms cannot be closed."` per the researched contract;
+  playlist rooms close with 204.
 
 Room JSON fields (ppy/osu `Room.cs` JsonProperty names; osu-web
-`RoomTransformer`): `id`, `name`, `description` (omitted), 
+`RoomTransformer`): `id`, `name`, `description` (omitted),
 `has_password`, `host` (`{id, username}`), `category` (`normal`),
-`starts_at` (RFC3339), `ends_at` (omitted — open-ended),
-`max_participants` (16), `participant_count`, `type`
-(`head_to_head`/`team_versus` from the Nagoya team mode),
-`queue_mode` (`host_only`), `status` (`idle`/`playing` from the match
-phase), `channel_id` (omitted — room chat is not bridged to a social
-channel), `playlist` (empty array — the lazer playlist model is not
-implemented), `pinned` (false), `auto_skip` (false).
+`starts_at` (RFC3339), `ends_at` (set when the creator supplied
+`ends_at`/`duration`; otherwise omitted — rooms are otherwise
+open-ended), `duration` (derived minutes when `ends_at` is set),
+`max_attempts` (playlist rooms), `max_participants` (16 — Nagoya rooms
+always have 16 slots), `participant_count`, `type`
+(`playlists`/`head_to_head`/`team_versus` from the room kind + team
+mode), `queue_mode` (from settings), `status` (`idle`/`playing` from
+the match phase), `active` (true), `channel_id` (omitted — room chat
+is not bridged to a social channel), `playlist` (the room's playlist
+items with `id`, `room_id`, `beatmap_id`, `ruleset_id`,
+`allowed_mods`/`required_mods` acronym arrays, `freestyle`, `expired`,
+`owner_id`, `playlist_order`, `played_at`), `pinned` (false),
+`auto_skip` (from settings).
 
 ### 4.2 Notifications
 
@@ -271,20 +304,92 @@ no scheduled job wires it up yet.
 Storage deviation (ADR-0016 §12): per-recipient rows with `is_read`
 on the same row instead of osu-web's shared row + `user_notifications`.
 
-### 4.3 Not implemented (honest)
+### 4.3 SignalR `/multiplayer` hub (v0.7.0, primary evidence)
 
-- SignalR `/multiplayer` hub (MessagePack positional serialization of
-  `MultiplayerRoom` per osu-server-spectator @ `69129dd`) — honest
-  404 on negotiate/socket. Realtime room state sync, playlist items,
-  matchmaking/ranked-play hub methods: future work gated on the
-  research branches (`research/lazer-multiplayer`).
-- `POST/DELETE /api/v2/rooms` (room creation via REST), join/part
-  REST routes, room leaderboard/events routes — not implemented; the
-  shared service operations exist and are exercised by the stable
-  gateway and tests.
+Implemented on the shared `MultiplayerService` (no separate lazer
+domain model): negotiate + WebSocket + MessagePack hub protocol at
+`/signalr/multiplayer`, authenticated with the full session (the hub
+registers the session with the session-keyed multiplayer router).
+
+- Methods: `CreateRoom`, `JoinRoom`, `JoinRoomWithPassword`,
+  `LeaveRoom`, `InvitePlayer`, `TransferHost`, `KickUser`,
+  `ChangeSettings`, `ChangeState`, `ChangeBeatmapAvailability`,
+  `ChangeUserMods`, `SendMatchRequest` (change slot / change team /
+  set lock state / roll / start+stop countdown requests),
+  `StartMatch`, `AbortMatch`, `AbortGameplay`, `AddPlaylistItem`,
+  `EditPlaylistItem`, `RemovePlaylistItem`.
+- Callbacks (server → client): `UserJoined`, `UserLeft`, `UserKicked`,
+  `HostChanged`, `SettingsChanged`, `UserStateChanged`,
+  `UserModsChanged`, `MatchUserStateChanged`, `MatchRoomStateChanged`,
+  `RoomStateChanged`, `MatchEvent` (countdown started/stopped, roll),
+  `LoadRequested`, `GameplayStarted`, `GameplayAborted`,
+  `ResultsReady`, `PlaylistItemAdded/Changed/Removed`, `Invited`,
+  `ServerShuttingDown` — delivered by a per-connection forwarder that
+  drains the shared router outbox (notify hook + 250 ms fallback) and
+  translates domain events.
+- Snapshots: `CreateRoom`/`JoinRoom` completions return the full
+  `MultiplayerRoom` positional MessagePack snapshot (settings, users,
+  host, match state union, playlist, active countdowns) per
+  `docs/research/multiplayer/lazer/messagepack-schema.md`; the codec
+  is validated byte-exactly against the independent research fixtures.
+- Errors: completions carry `<ExceptionKind>: <message>` strings so
+  the pinned client's `GetHubExceptionMessage` (text after the first
+  colon) displays the human message; domain errors map to the
+  researched exception kinds (`NotHostException`,
+  `InvalidPasswordException`, `NotJoinedRoomException`,
+  `InvalidStateException`, ...).
+- Explicitly unsupported (honest error completions, never fabricated
+  success): `ChangeUserStyle`, `VoteToSkipIntro`, the `Spectating`
+  user state, all matchmaking and ranked-play methods, matchmaking/
+  ranked-play match-request unions. `/signalr/referee` remains an
+  honest 404.
+
+Documented deviations (v0.7.0):
+
+- Reconnect keeps the shared Nagoya grace policy (ADR-0016 §5):
+  disconnect marks the slot disconnected, reconnect within the grace
+  period restores it, and `JoinRoom` for the room the user already
+  occupies is an idempotent rejoin returning a fresh snapshot
+  (upstream removes membership on disconnect instead).
+- `AbortGameplay` maps to the domain's failed-terminal transition
+  (upstream sets the user Idle).
+- Countdown completion is driven by per-countdown timer tasks with
+  the 1 s maintenance tick (`NAGOYA_MULTIPLAYER_TICK_SECS`) as
+  fallback sweeper; the lazer `WaitingForLoad`/load-barrier flow is
+  approximated (clients report `Loaded`/`ReadyForGameplay`, recorded
+  via the domain load flag; gameplay start is countdown-driven, not
+  barrier-driven).
+- User states map onto the shared readiness model: terminal states
+  (finished/failed/skipped) all serialize as `FinishedPlay`; `NoMap`
+  serializes as `Idle`; beatmap availability is lossy
+  (`LocallyAvailable` vs not); per-user style (ruleset/beatmap
+  overrides) is not modeled (nil).
+- Live score hub events do not exist (lazer scores use the REST score
+  endpoints, not implemented in v0.7.0); room chat is not bridged to
+  a social channel (`channel_id` 0 in snapshots).
+- Error-string framing follows the researched client parser; exact
+  upstream `HubException` message text is an open research question.
+- Non-empty `APIMod.Settings` is rejected fail-closed (open research
+  question upstream); empty settings encode as `[]` per the fixtures.
+
+### 4.4 Not implemented (honest)
+
+- Room leaderboard / events / playlist score routes
+  (`GET /rooms/{id}/leaderboard`, `GET /rooms/{id}/events`,
+  `.../playlist/{id}/scores...`) and room score token/submission
+  (`POST`/`PUT .../playlist/{id}/scores...`) — not implemented; the
+  solo score pipeline exists and room-score integration is future
+  work.
+- Matchmaking, ranked play and the referee hub — explicit unsupported
+  errors / honest 404.
 - Cross-client multiplayer (stable + lazer players in one room) —
-  not implemented, not claimed; requires the lazer realtime hub plus
-  actual-client verification.
+  both gateways share the one `MultiplayerService` and router, so
+  mixed rooms are structurally possible, but wire-level
+  interoperability is **not claimed** without actual-client
+  verification.
+- Notification generation wiring (invite/report events →
+  `notify_user`) is not wired at the composition root yet; the
+  idempotent creation port exists (migration 0014).
 
 ## 5. Testing evidence
 
@@ -299,8 +404,28 @@ on the same row instead of osu-web's shared row + `user_notifications`.
 - Storage: live PostgreSQL tests for match results (transactional,
   mod representations preserved), chat retention, notifications
   (`nagoya-storage/tests/multiplayer_postgres.rs`).
-- Gateways: 4 stable wire-level tests over real HTTP
-  (`nagoya-bancho-gateway/tests/multiplayer.rs`); 6 lazer HTTP tests
-  (`nagoya-lazer-gateway/tests/multiplayer_rooms.rs`).
+- Gateways: stable wire-level tests over real HTTP
+  (`nagoya-bancho-gateway/tests/multiplayer.rs`, extended in v0.7.0
+  with score-frame burst, host-ordering and no-map status cases);
+  lazer HTTP tests (`nagoya-lazer-gateway/tests/multiplayer_rooms.rs`,
+  13 scenarios in v0.7.0).
+- Lazer hub (v0.7.0): 11 codec golden/round-trip tests byte-exact
+  against the independent research fixtures
+  (`nagoya-lazer-gateway/tests/multiplayer_codec.rs`) + 7 hub
+  integration tests over real HTTP + WebSocket covering the full
+  match lifecycle, host transfer, kick, rolls, passwords, unsupported
+  methods, malformed input and reconnect/rejoin
+  (`nagoya-lazer-gateway/tests/multiplayer_hub.rs`).
+- Stable defect fixes (v0.7.0): 13 new regression tests across the
+  service, wire and gateway levels (score-frame burst relay,
+  host-transfer ordering, idle-prune disconnect, loading barrier,
+  final-departure finalization, bounded rate limiters, constant-time
+  password comparison, password validation, invite password, no-map
+  phases, reconnect grace deadline, empty-room TTL, no-map status
+  byte, slot-array bounds, countdown forfeits).
+- Notification fixes (v0.7.0): service/adapter/gateway regression
+  tests incl. live PostgreSQL (malformed mark-read, honest errors,
+  has_more, restricted users, details validation, idempotent
+  creation, retention prune).
 - Actual-client verification: NOT TESTED in this environment — see
-  `docs/verification/actual-client-report.md` (v0.6.0 checklist).
+  `docs/verification/actual-client-report.md` (v0.7.0 section).

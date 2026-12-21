@@ -169,3 +169,4 @@ lazer consumes the same event stream merged with history
 | [0015](adr/0015-client-workspace.md) | nagoya! client workspace and crate boundaries (foundation milestone) |
 | [0016](adr/0016-multiplayer-semantics.md) | Multiplayer semantics, state machines and evidence model (v0.6.0) |
 | [0017](adr/0017-culture-preservation-and-independent-design.md) | Culture preservation and independent client design (Phase II) |
+| [0018](adr/0018-lazer-multiplayer-hub.md) | Lazer realtime multiplayer hub on the shared service (v0.7.0) |
