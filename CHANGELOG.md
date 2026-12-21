@@ -4,6 +4,16 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — research/stable-skinning-phase2 — "Skinning & Interaction Phase II"
+
+Research-only branch (no production code changes): REA binary evidence index
+(`docs/research/client/binary-evidence-index.md`), normative skin contract
+(`skinning.md` §16), Phase II host-specific macOS/Wine probes (F10–F14 in
+`docs/verification/client-skin-conformance.md` §7), updated catalog/gap
+analysis/screen matrices, original interaction feedback and perceptual
+performance specifications, motion system Phase II refinement, prioritized
+Phase II roadmap, and ADR-0017 culture preservation/independent design.
+
 ## [Unreleased] — `feat/v0.6.0` — "Social & Multiplayer"
 
 Multiplayer foundation (P0), gateway integration (P1) and social
