@@ -532,6 +532,66 @@ async fn host_migration_and_dispose_over_the_wire() {
 }
 
 #[tokio::test]
+async fn no_map_status_byte_over_the_wire() {
+    let server = TestServer::start().await;
+    server.register("alice").await;
+    let bob_id = server.register("bob").await;
+
+    let mut alice = StableClient::new(server.addr);
+    let mut bob = StableClient::new(server.addr);
+    alice.login("alice").await;
+    bob.login("bob").await;
+
+    let packets = alice
+        .poll(&[ClientPacket::CreateMatch(create_match_payload("nomap room"))])
+        .await;
+    let m = packets
+        .iter()
+        .find_map(|p| match p {
+            ServerPacket::MatchJoinSuccess(m) => Some(m),
+            _ => None,
+        })
+        .unwrap();
+    let match_id = i32::from(m.match_id);
+    bob.poll(&[ClientPacket::JoinMatch {
+        match_id,
+        password: String::new(),
+    }])
+    .await;
+
+    // Bob reports having no beatmap (C54) while idle: research
+    // (docs/research/multiplayer/stable/player-slots.md) expects the
+    // no-map status byte 16, not not-ready 4.
+    bob.poll(&[ClientPacket::MatchNoBeatmap]).await;
+    let packets = alice.poll(&[]).await;
+    let update = packets
+        .iter()
+        .find_map(|p| match p {
+            ServerPacket::UpdateMatch(m) => Some(m),
+            _ => None,
+        })
+        .expect("alice receives the state update");
+    assert_eq!(
+        update.slots[1].status,
+        slot_status::NO_MAP,
+        "C54 while idle must serialize the no-map status byte 16"
+    );
+    assert_eq!(update.slots[1].player_id, bob_id.get());
+
+    // Bob reports having the beatmap (C59): back to not-ready 4.
+    bob.poll(&[ClientPacket::MatchHasBeatmap]).await;
+    let packets = alice.poll(&[]).await;
+    let update = packets
+        .iter()
+        .find_map(|p| match p {
+            ServerPacket::UpdateMatch(m) => Some(m),
+            _ => None,
+        })
+        .expect("alice receives the state update");
+    assert_eq!(update.slots[1].status, slot_status::NOT_READY);
+}
+
+#[tokio::test]
 async fn wrong_password_and_join_fail_over_the_wire() {
     let server = TestServer::start().await;
     server.register("alice").await;
