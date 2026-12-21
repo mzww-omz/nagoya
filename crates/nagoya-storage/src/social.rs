@@ -790,4 +790,36 @@ impl SocialRepository for MemoryStorage {
         }
         Ok(count)
     }
+
+    async fn prune_notifications(&self, user_id: UserId, keep: u64) -> Result<u64, StorageError> {
+        let mut inner = lock(self);
+        let ids = inner
+            .social
+            .notification_ids_by_user
+            .get(&user_id.get())
+            .cloned()
+            .unwrap_or_default();
+        if ids.len() as u64 <= keep {
+            return Ok(0);
+        }
+        let remove_count = ids.len() - keep as usize;
+        let removed: Vec<u64> = ids.iter().take(remove_count).copied().collect();
+        for id in &removed {
+            inner.social.notifications_by_id.remove(id);
+        }
+        // Drop idempotency index entries pointing at removed rows so a
+        // later retry with the same key can create a fresh notification.
+        inner
+            .social
+            .notification_id_by_idempotency_key
+            .retain(|_, id| !removed.contains(id));
+        if let Some(user_ids) = inner
+            .social
+            .notification_ids_by_user
+            .get_mut(&user_id.get())
+        {
+            user_ids.drain(..remove_count);
+        }
+        Ok(removed.len() as u64)
+    }
 }

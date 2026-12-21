@@ -382,4 +382,12 @@ pub trait SocialRepository: Send + Sync {
     /// Acknowledge all of a user's notifications. Returns the number
     /// newly marked read.
     async fn mark_all_notifications_read(&self, user_id: UserId) -> Result<u64, StorageError>;
+
+    /// Delete a user's oldest notifications beyond the newest `keep`.
+    /// Returns the number removed (retention enforcement, v0.7.0).
+    ///
+    /// This is a maintenance port method: no scheduled job wires it up
+    /// yet — triggering retention is the composition root's /
+    /// operator's responsibility.
+    async fn prune_notifications(&self, user_id: UserId, keep: u64) -> Result<u64, StorageError>;
 }

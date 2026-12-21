@@ -958,4 +958,20 @@ impl SocialRepository for PostgresStorage {
         .map_err(err)?;
         Ok(result.rows_affected())
     }
+
+    async fn prune_notifications(&self, user_id: UserId, keep: u64) -> Result<u64, StorageError> {
+        let keep = i64::try_from(keep).unwrap_or(i64::MAX);
+        let result = sqlx::query(
+            "DELETE FROM notifications
+             WHERE user_id = $1 AND id NOT IN (
+                 SELECT id FROM notifications WHERE user_id = $1 ORDER BY id DESC LIMIT $2
+             )",
+        )
+        .bind(user_id.get())
+        .bind(keep)
+        .execute(self.pool())
+        .await
+        .map_err(err)?;
+        Ok(result.rows_affected())
+    }
 }

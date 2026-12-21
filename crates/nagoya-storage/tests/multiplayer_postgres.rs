@@ -367,3 +367,76 @@ async fn notifications_creation_is_idempotent_on_the_caller_key() {
     );
 }
 
+#[tokio::test]
+async fn notifications_retention_prune_keeps_the_newest() {
+    let _guard = DB_LOCK.lock().await;
+    let storage = require_db!();
+    let alice = create_user(&storage, "alice").await;
+    let bob = create_user(&storage, "bob").await;
+
+    let base = |user_id: UserId, name: &str, key: Option<&str>, at: i64| NewNotification {
+        user_id,
+        name: name.to_owned(),
+        object_type: None,
+        object_id: None,
+        source_user_id: None,
+        details: "{}".to_owned(),
+        idempotency_key: key.map(str::to_owned),
+        created_at: Timestamp::from_unix(at),
+    };
+
+    let first = storage
+        .add_notification(&base(alice, "n0", Some("k0"), 1_000_000))
+        .await
+        .unwrap();
+    for i in 1..5 {
+        storage
+            .add_notification(&base(
+                alice,
+                &format!("n{i}"),
+                Some(&format!("k{i}")),
+                1_000_000 + i,
+            ))
+            .await
+            .unwrap();
+    }
+    storage
+        .add_notification(&base(bob, "b0", None, 1_000_000))
+        .await
+        .unwrap();
+
+    // Pruning keeps the newest N rows of the target user only.
+    let removed = storage.prune_notifications(alice, 2).await.unwrap();
+    assert_eq!(removed, 3);
+    let list = storage.list_notifications(alice, 10, false).await.unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].name, "n4");
+    assert_eq!(list[1].name, "n3");
+    assert_eq!(
+        storage
+            .list_notifications(bob, 10, false)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Idempotent once within the bound.
+    assert_eq!(storage.prune_notifications(alice, 2).await.unwrap(), 0);
+
+    // A pruned row's idempotency key no longer conflicts: a retry
+    // creates a fresh notification.
+    let retried = storage
+        .add_notification(&base(alice, "n0-retry", Some("k0"), 1_000_100))
+        .await
+        .unwrap();
+    assert_ne!(retried.id, first.id);
+    assert_eq!(
+        storage
+            .list_notifications(alice, 10, false)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+}
