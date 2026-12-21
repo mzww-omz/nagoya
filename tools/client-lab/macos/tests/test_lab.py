@@ -14,6 +14,16 @@ import lab  # noqa: E402
 import proxy  # noqa: E402
 
 
+class UpdaterTests(unittest.TestCase):
+    def test_retained_updates_from_previous_launch(self):
+        lines = [
+            f"2026-12-21T{stamp}: Beginning update thread"
+            for stamp in ("08:39:16", "08:39:24", "09:10:26")
+        ]
+        self.assertFalse(lab.updater_loop_since(lines, "2026-12-21T09:09:55Z"))
+        self.assertTrue(lab.updater_loop_since(lines, "2026-12-21T08:39:16Z"))
+
+
 class RedactionTests(unittest.TestCase):
     def test_redacts_query_json_config_and_headers(self):
         raw = (
