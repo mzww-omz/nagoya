@@ -10,6 +10,7 @@ rust-version.workspace = true
 nagoya-domain = { path = "../nagoya-domain" }
 nagoya-core = { path = "../nagoya-core" }
 async-trait = "0.1"
+serde_json = "1"
 thiserror.workspace = true
 tracing = "0.1"
 

@@ -96,6 +96,8 @@ pub enum SocialError {
     TooLong { max: usize },
     #[error("message must not be empty")]
     Empty,
+    #[error("notification details must be a JSON object")]
+    InvalidNotificationDetails,
     #[error("rate limit exceeded; retry after {0:?}")]
     RateLimited(std::time::Duration),
     #[error("the operation requires a moderator")]
@@ -1437,6 +1439,16 @@ impl SocialService {
         }
         if new.details.len() > 4096 {
             return Err(SocialError::TooLong { max: 4096 });
+        }
+        // details is embedded verbatim in the API response, where the
+        // client model (ppy/osu `APINotification.details`) types it as
+        // a JSON object; reject anything else at creation instead of
+        // letting gateways render malformed stored text.
+        let details_is_object = serde_json::from_str::<serde_json::Value>(&new.details)
+            .map(|value| value.is_object())
+            .unwrap_or(false);
+        if !details_is_object {
+            return Err(SocialError::InvalidNotificationDetails);
         }
         Ok(self.repo.add_notification(&new).await?)
     }

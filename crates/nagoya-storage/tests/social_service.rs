@@ -1390,3 +1390,38 @@ async fn notifications_treat_restricted_users_as_nonexistent() {
     assert_eq!(created.source_user_id, None);
 }
 
+#[tokio::test]
+async fn notifications_validate_details_as_a_json_object() {
+    let f = Fixture::new().await;
+    let at = nagoya_domain::Timestamp::from_unix(1_000_000);
+    let base = |details: &str| nagoya_social::NewNotification {
+        user_id: f.alice,
+        name: "n".to_owned(),
+        object_type: None,
+        object_id: None,
+        source_user_id: None,
+        details: details.to_owned(),
+        idempotency_key: None,
+        created_at: at,
+    };
+
+    // Anything that is not a JSON object is rejected with the typed
+    // error (gateways embed details verbatim; the client model types
+    // it as an object).
+    for bad in ["", "not json", "[1,2,3]", "42", "\"text\"", "null"] {
+        assert!(
+            matches!(
+                f.social.notify_user(&base(bad)).await,
+                Err(SocialError::InvalidNotificationDetails)
+            ),
+            "details {bad:?} must be rejected"
+        );
+    }
+    // JSON objects of any shape are accepted.
+    for good in ["{}", "{\"room_name\":\"lounge\"}", "{\"a\":{\"b\":[1,2]}}"] {
+        assert!(
+            f.social.notify_user(&base(good)).await.is_ok(),
+            "details {good:?} must be accepted"
+        );
+    }
+}
