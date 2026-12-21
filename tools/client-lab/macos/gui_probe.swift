@@ -272,6 +272,15 @@ func commandInput(_ args: [String]) {
             postMouse(.leftMouseUp, point)
         }
         jsonOut(["ok": true, "action": action, "x": x, "y": y])
+    case "warp":
+        // Move the system cursor without generating a synthetic event;
+        // used to re-synchronise the OS cursor with a client's tracked
+        // pointer position between injected events.
+        guard args.count >= 3, let x = Double(args[1]), let y = Double(args[2]) else {
+            fail("usage: input warp <x> <y>")
+        }
+        CGWarpMouseCursorPosition(CGPoint(x: x, y: y))
+        jsonOut(["ok": true, "action": "warp", "x": x, "y": y])
     case "key":
         guard args.count >= 2, let code = UInt16(args[1]) else {
             fail("usage: input key <keycode> [--cmd] [--shift] [--option] [--control]")
