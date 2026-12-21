@@ -4,6 +4,43 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — `fix/v07-notifications` — "Notification defect fixes"
+
+Audited defect fixes in the persistent notifications feature (v0.6.0,
+migration 0013). Every fix carries regression tests at the service
+level, in both storage adapters (memory + live PostgreSQL), and over
+real HTTP in the lazer gateway; evidence level remains
+**integration-tested** (actual-client NOT TESTED).
+
+### Fixed
+
+- Malformed `POST /api/v2/notifications/mark-read` JSON no longer
+  falls back to "acknowledge all" (previously it marked **every**
+  notification read); it returns 400 with an `{"error": ...}` body
+  and acknowledges nothing. The empty-body mark-all contract is
+  unchanged.
+- `GET /api/v2/notifications` no longer converts storage failures
+  into fake success (empty list / zero count); it returns an honest
+  404 (unknown or restricted reader) or 500 with an error body.
+- `has_more` is computed honestly (page-size + 1 fetch, 50-row page)
+  instead of hardcoded `false`.
+- Restricted users are treated as nonexistent (ADR-0008) on every
+  notification read/ack path and as notification sources at creation.
+- `details` is validated to be a JSON object at creation (typed error
+  `InvalidNotificationDetails`) instead of malformed stored text being
+  silently rendered as `{}`.
+
+### Added
+
+- Optional caller-supplied idempotency key on notification creation:
+  recipient-scoped uniqueness in both adapters (migration 0014 partial
+  unique index; migration 0013 untouched), retries return the original
+  row, and callers passing no key keep the original behavior.
+- `prune_notifications` retention port (keep the newest N per user)
+  with memory + PostgreSQL adapters. No scheduled job wires it up
+  yet — triggering retention remains the operator's responsibility
+  (documented on the port).
+
 ## [Unreleased] — research/stable-skinning-phase2 — "Skinning & Interaction Phase II"
 
 Research-only branch (no production code changes): REA binary evidence index

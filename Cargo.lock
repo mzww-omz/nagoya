@@ -1788,6 +1788,7 @@ dependencies = [
  "async-trait",
  "nagoya-core",
  "nagoya-domain",
+ "serde_json",
  "thiserror",
  "tokio",
  "tracing",
