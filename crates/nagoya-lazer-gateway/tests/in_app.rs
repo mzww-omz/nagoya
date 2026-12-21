@@ -425,7 +425,25 @@ async fn profile_returns_real_stored_statistics() {
     assert_eq!(body["statistics"]["play_count"], 1);
     assert!(body["statistics"]["global_rank"].as_u64().unwrap() >= 1);
     assert!(body["statistics_rulesets"]["osu"]["pp"].as_f64().unwrap() > 0.0);
+    assert_eq!(body["scores_best_count"], 1);
+    assert_eq!(body["scores_first_count"], 1);
+    assert_eq!(body["scores_recent_count"], 1);
     assert_eq!(body["scores_pinned_count"], 0);
+    // The client only adds profile sections listed in profile_order;
+    // osu-web always emits the default section order.
+    assert_eq!(
+        body["profile_order"],
+        serde_json::json!(["top_ranks", "historical"])
+    );
+
+    // The pinned client omits the ruleset segment as a trailing slash
+    // (`users/{id}/?key=id`; GetUserRequest.Target) when no ruleset is
+    // selected.
+    let response = server
+        .get(&format!("/api/v2/users/{}/?key=id", user_id.get()), None)
+        .await;
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json()["username"], "profile-user");
 
     // By username (key=username and @-prefix).
     let response = server
