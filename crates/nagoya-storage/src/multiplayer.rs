@@ -18,10 +18,7 @@ fn lock(storage: &MemoryStorage) -> std::sync::MutexGuard<'_, crate::memory::Inn
 
 #[async_trait]
 impl MultiplayerRepository for MemoryStorage {
-    async fn record_match_result(
-        &self,
-        new: &NewMatchResult,
-    ) -> Result<MatchResult, StorageError> {
+    async fn record_match_result(&self, new: &NewMatchResult) -> Result<MatchResult, StorageError> {
         let mut inner = lock(self);
         let id = inner.multiplayer.next_match_result_id;
         inner.multiplayer.next_match_result_id = inner

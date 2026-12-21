@@ -755,7 +755,8 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
             // multiplayer service; spectator and tournament packets
             // remain unsupported (docs/compatibility.md).
             other => {
-                if !crate::multiplayer::handle_packet(&state, &session, &other, &mut responses).await
+                if !crate::multiplayer::handle_packet(&state, &session, &other, &mut responses)
+                    .await
                 {
                     // Unsupported/Unknown and unimplemented packets are
                     // ignored (reference behavior for unknown IDs).

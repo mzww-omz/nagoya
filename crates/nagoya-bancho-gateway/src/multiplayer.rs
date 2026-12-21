@@ -41,8 +41,8 @@ use nagoya_bancho_protocol::packets::{
     ScoreFrame, ServerPacket, WireMatch, WireSlot, MATCH_SLOTS,
 };
 use nagoya_domain::{
-    ModConfiguration, MultiplayerRoom, PlayerSession, Readiness, RoomId, SlotState, Team,
-    TeamMode, Timestamp, UserId, WinCondition,
+    ModConfiguration, MultiplayerRoom, PlayerSession, Readiness, RoomId, SlotState, Team, TeamMode,
+    Timestamp, UserId, WinCondition,
 };
 use nagoya_multiplayer::{MultiplayerError, MultiplayerEvent, MultiplayerService};
 
@@ -227,8 +227,7 @@ fn accuracy_from_frame(frame: &ScoreFrame) -> f64 {
     let gained = 50.0 * f64::from(frame.num50)
         + 100.0 * f64::from(frame.num100)
         + 300.0 * f64::from(frame.num300);
-    let total = 300.0
-        * f64::from(frame.num50)
+    let total = 300.0 * f64::from(frame.num50)
         + 300.0 * f64::from(frame.num100)
         + 300.0 * f64::from(frame.num300)
         + 300.0 * f64::from(frame.num_miss);
@@ -281,8 +280,9 @@ pub async fn handle_packet(
                     // The creator occupies slot 0 (service behavior);
                     // bancho.py `Player.join_match` sends join success
                     // then the state update.
-                    responses
-                        .push(ServerPacket::MatchJoinSuccess(wire_match_from_room(&room, true)));
+                    responses.push(ServerPacket::MatchJoinSuccess(wire_match_from_room(
+                        &room, true,
+                    )));
                     responses.push(ServerPacket::UpdateMatch(wire_match_from_room(&room, true)));
                 }
                 Err(err) => {
@@ -606,9 +606,7 @@ async fn translate_event(
             push_update_match(state, multiplayer, user_id, room_id, responses).await;
         }
         MultiplayerEvent::HostChanged {
-            room_id,
-            new_host,
-            ..
+            room_id, new_host, ..
         } => {
             if new_host == user_id {
                 responses.push(ServerPacket::MatchTransferHost);
@@ -714,7 +712,10 @@ async fn translate_event(
                 .unwrap_or_default();
             responses.push(ServerPacket::MatchInvite(Message {
                 sender: from_name,
-                text: format!("Come join my game: [osump://{}/{password} {name}].", room_id.0),
+                text: format!(
+                    "Come join my game: [osump://{}/{password} {name}].",
+                    room_id.0
+                ),
                 recipient: own_name,
                 sender_id: from.get(),
             }));
@@ -739,7 +740,9 @@ async fn push_update_match(
         }
         Err(_) => {
             if let Ok(view) = multiplayer.get_room_view(user_id, room_id).await {
-                responses.push(ServerPacket::UpdateMatch(wire_match_from_room(&view, false)));
+                responses.push(ServerPacket::UpdateMatch(wire_match_from_room(
+                    &view, false,
+                )));
             }
         }
     }

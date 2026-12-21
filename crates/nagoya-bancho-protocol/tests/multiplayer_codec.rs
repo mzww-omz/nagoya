@@ -82,18 +82,14 @@ fn sample_match_expected_payload() -> Vec<u8> {
     expected.extend_from_slice(&osu_string("")); // map_name
     expected.extend_from_slice(&(-1i32).to_le_bytes()); // map_id
     expected.extend_from_slice(&osu_string("")); // map_md5
-    // 16 slot statuses.
+                                                 // 16 slot statuses.
     expected.push(slot_status::NOT_READY);
     expected.push(slot_status::READY);
-    for _ in 2..MATCH_SLOTS {
-        expected.push(slot_status::OPEN);
-    }
+    expected.extend(std::iter::repeat_n(slot_status::OPEN, MATCH_SLOTS - 2));
     // 16 slot teams.
     expected.push(match_teams::NEUTRAL);
     expected.push(match_teams::BLUE);
-    for _ in 2..MATCH_SLOTS {
-        expected.push(match_teams::NEUTRAL);
-    }
+    expected.extend(std::iter::repeat_n(match_teams::NEUTRAL, MATCH_SLOTS - 2));
     // Player IDs for has-player slots only, ascending.
     expected.extend_from_slice(&10i32.to_le_bytes());
     expected.extend_from_slice(&11i32.to_le_bytes());

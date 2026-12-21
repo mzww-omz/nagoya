@@ -4,6 +4,60 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — `feat/v0.6.0` — "Social & Multiplayer"
+
+Multiplayer foundation (P0), gateway integration (P1) and social
+improvements (P2). All new capabilities are **integration-tested**
+(synthetic clients over real HTTP + live PostgreSQL); actual-client
+verification of multiplayer flows is **NOT TESTED** in this
+environment (checklist in `docs/verification/actual-client-report.md`).
+Semantics: ADR-0016; contracts + state machines:
+`docs/protocol/multiplayer.md`.
+
+### Added
+
+- **`nagoya-multiplayer` crate** — shared, protocol-independent
+  multiplayer service: room creation/deletion, discovery with
+  filtering, public/private (password) rooms, join/leave/kick, host
+  ownership + deterministic migration, 16 slots with lock/move,
+  ready states, beatmap selection, ruleset/match settings,
+  freemod/required mods, teams, match countdown, match lifecycle,
+  validated live score collection with idempotent duplicates,
+  transactional match results (pending-retry on storage failure),
+  forfeit tracking, disconnect/reconnect grace, periodic cleanup,
+  room chat with retention, invites, rate limits, capacity bounds,
+  authorization on every operation. Authoritative room state is
+  ephemeral; results and chat are durable (migration 0012).
+- **Stable Bancho multiplayer** — match structure + scoreframe codec
+  (community-verified layouts, golden-byte tests) and gateway
+  translation of the lobby/match packet set: lobby listings, create/
+  join/part, slots/ready/lock, settings/password, start, raw-forwarded
+  score frames, complete/failed/skip, host transfer/migration,
+  invites (`osump://` embed), `#multiplayer` match chat. 4 wire-level
+  HTTP tests. Tournament/spectator packets remain unsupported.
+- **Lazer rooms REST** — `GET /api/v2/rooms` (discovery, `mode`/
+  `status` filters, fail-closed) and `GET /api/v2/rooms/{id}`
+  (details; private rooms hidden), backed by the shared service; JSON
+  per the pinned client contract with documented deviations (empty
+  playlist, omitted `channel_id`, open-ended rooms). 6 HTTP tests.
+  The SignalR `/multiplayer` hub remains an honest 404.
+- **Persistent notifications** — per-recipient rows (migration 0013;
+  documented deviation from osu-web's split tables, API shape
+  unchanged), unread counts, recipient-scoped idempotent
+  acknowledgment; `GET /api/v2/notifications` bundle (real data,
+  no-store) and `POST /api/v2/notifications/mark-read` (204).
+- **Server wiring** — one shared `MultiplayerService` for both
+  gateways; maintenance task ticks match countdowns and runs room
+  cleanup (grace expiry, max age, pending result retries);
+  `NAGOYA_MULTIPLAYER_MAX_ROOMS` / `NAGOYA_MULTIPLAYER_COUNTDOWN_SECS`.
+
+### Changed
+
+- `GET /api/v2/rooms` is no longer a hardcoded empty list — it is
+  backed by the multiplayer service (empty when no rooms exist).
+- `GET /api/v2/notifications` serves persistent notifications instead
+  of an always-empty bundle.
+
 ## [Unreleased] — `feat/v0.5.0-in-app` — "Lazer In-App Experience"
 
 Substantial expansion of the server-side functionality available within

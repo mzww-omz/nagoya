@@ -18,8 +18,8 @@ use std::sync::Arc;
 
 use nagoya_core::{AccountService, AuthRateLimit, UserRepository};
 use nagoya_domain::{
-    BeatmapId, CredentialKind, ModConfiguration, RoomId, RoomSettings, SessionId, SlotScore,
-    Team, TeamMode, Timestamp, UserId, WinCondition,
+    BeatmapId, CredentialKind, ModConfiguration, RoomId, RoomSettings, SessionId, SlotScore, Team,
+    TeamMode, Timestamp, UserId, WinCondition,
 };
 use nagoya_multiplayer::{
     MultiplayerConfig, MultiplayerError, MultiplayerRepository, MultiplayerRouter,
@@ -97,11 +97,20 @@ impl Fixture {
     async fn room_with_beatmap(&self) -> RoomId {
         let room = self
             .service
-            .create_room(self.alice, RoomSettings::new("test room".to_owned()), Self::t(0))
+            .create_room(
+                self.alice,
+                RoomSettings::new("test room".to_owned()),
+                Self::t(0),
+            )
             .await
             .unwrap();
         self.service
-            .select_beatmap(self.alice, room.id, Some(BeatmapId::new(75).unwrap()), Self::t(1))
+            .select_beatmap(
+                self.alice,
+                room.id,
+                Some(BeatmapId::new(75).unwrap()),
+                Self::t(1),
+            )
             .await
             .unwrap();
         room.id
@@ -140,11 +149,7 @@ impl Fixture {
             .await
             .unwrap();
         assert!(!self.service.begin_play(room_id, Self::t(4)).await.unwrap());
-        assert!(self
-            .service
-            .begin_play(room_id, starts_at)
-            .await
-            .unwrap());
+        assert!(self.service.begin_play(room_id, starts_at).await.unwrap());
     }
 
     fn score(total: u64, accuracy: f64) -> SlotScore {
@@ -165,7 +170,11 @@ async fn complete_room_lifecycle() {
     let f = Fixture::new().await;
     let room = f
         .service
-        .create_room(f.alice, RoomSettings::new("lifecycle".to_owned()), Fixture::t(0))
+        .create_room(
+            f.alice,
+            RoomSettings::new("lifecycle".to_owned()),
+            Fixture::t(0),
+        )
         .await
         .unwrap();
     assert_eq!(room.host, f.alice);
@@ -183,7 +192,12 @@ async fn complete_room_lifecycle() {
     // Join, ready up, select beatmap, start, play, finish, results.
     let room_id = room.id;
     f.service
-        .select_beatmap(f.alice, room_id, Some(BeatmapId::new(75).unwrap()), Fixture::t(1))
+        .select_beatmap(
+            f.alice,
+            room_id,
+            Some(BeatmapId::new(75).unwrap()),
+            Fixture::t(1),
+        )
         .await
         .unwrap();
     f.join_ready(room_id, f.bob, 2).await;
@@ -206,11 +220,21 @@ async fn complete_room_lifecycle() {
 
     // Scores during play.
     f.service
-        .submit_score(f.alice, room_id, Fixture::score(500_000, 0.99), Fixture::t(10))
+        .submit_score(
+            f.alice,
+            room_id,
+            Fixture::score(500_000, 0.99),
+            Fixture::t(10),
+        )
         .await
         .unwrap();
     f.service
-        .submit_score(f.bob, room_id, Fixture::score(400_000, 0.95), Fixture::t(10))
+        .submit_score(
+            f.bob,
+            room_id,
+            Fixture::score(400_000, 0.95),
+            Fixture::t(10),
+        )
         .await
         .unwrap();
 
@@ -392,12 +416,26 @@ async fn disconnected_player_removed_after_grace_by_cleanup() {
     // Within grace: cleanup keeps the slot.
     let report = f.service.cleanup(Fixture::t(30)).await.unwrap();
     assert_eq!(report.removed_disconnected, 0);
-    assert_eq!(f.service.get_full_room(f.alice, room_id).await.unwrap().player_count(), 2);
+    assert_eq!(
+        f.service
+            .get_full_room(f.alice, room_id)
+            .await
+            .unwrap()
+            .player_count(),
+        2
+    );
 
     // Past grace: cleanup removes the player.
     let report = f.service.cleanup(Fixture::t(2 + 61)).await.unwrap();
     assert_eq!(report.removed_disconnected, 1);
-    assert_eq!(f.service.get_full_room(f.alice, room_id).await.unwrap().player_count(), 1);
+    assert_eq!(
+        f.service
+            .get_full_room(f.alice, room_id)
+            .await
+            .unwrap()
+            .player_count(),
+        1
+    );
     assert_eq!(f.service.user_room(f.bob), None);
 }
 
@@ -434,13 +472,23 @@ async fn unauthorized_operations_are_rejected() {
     // transfer host.
     assert!(matches!(
         f.service
-            .update_settings(f.bob, room_id, RoomSettings::new("hijack".to_owned()), Fixture::t(2))
+            .update_settings(
+                f.bob,
+                room_id,
+                RoomSettings::new("hijack".to_owned()),
+                Fixture::t(2)
+            )
             .await,
         Err(MultiplayerError::NotHost)
     ));
     assert!(matches!(
         f.service
-            .select_beatmap(f.bob, room_id, Some(BeatmapId::new(76).unwrap()), Fixture::t(2))
+            .select_beatmap(
+                f.bob,
+                room_id,
+                Some(BeatmapId::new(76).unwrap()),
+                Fixture::t(2)
+            )
             .await,
         Err(MultiplayerError::NotHost)
     ));
@@ -449,21 +497,29 @@ async fn unauthorized_operations_are_rejected() {
         Err(MultiplayerError::NotHost)
     ));
     assert!(matches!(
-        f.service.kick_player(f.bob, room_id, f.alice, Fixture::t(2)).await,
+        f.service
+            .kick_player(f.bob, room_id, f.alice, Fixture::t(2))
+            .await,
         Err(MultiplayerError::NotHost)
     ));
     assert!(matches!(
-        f.service.transfer_host(f.bob, room_id, f.bob, Fixture::t(2)).await,
+        f.service
+            .transfer_host(f.bob, room_id, f.bob, Fixture::t(2))
+            .await,
         Err(MultiplayerError::NotHost)
     ));
     assert!(matches!(
-        f.service.set_slot_locked(f.bob, room_id, 5, true, Fixture::t(2)).await,
+        f.service
+            .set_slot_locked(f.bob, room_id, 5, true, Fixture::t(2))
+            .await,
         Err(MultiplayerError::NotHost)
     ));
 
     // Non-participants cannot chat, read history or fetch the full room.
     assert!(matches!(
-        f.service.send_chat(f.carol, room_id, "hello", Fixture::t(2)).await,
+        f.service
+            .send_chat(f.carol, room_id, "hello", Fixture::t(2))
+            .await,
         Err(MultiplayerError::NotInRoom)
     ));
     assert!(matches!(
@@ -517,11 +573,15 @@ async fn private_rooms_are_hidden_and_password_protected() {
 
     // Wrong password rejected; correct password accepted.
     assert!(matches!(
-        f.service.join_room(f.bob, room.id, Some("nope"), Fixture::t(1)).await,
+        f.service
+            .join_room(f.bob, room.id, Some("nope"), Fixture::t(1))
+            .await,
         Err(MultiplayerError::WrongPassword)
     ));
     assert!(matches!(
-        f.service.join_room(f.bob, room.id, None, Fixture::t(1)).await,
+        f.service
+            .join_room(f.bob, room.id, None, Fixture::t(1))
+            .await,
         Err(MultiplayerError::WrongPassword)
     ));
     f.service
@@ -608,12 +668,16 @@ async fn invalid_state_transitions_are_rejected() {
     ));
     // Join during countdown rejected.
     assert!(matches!(
-        f.service.join_room(f.carol, room_id, None, Fixture::t(3)).await,
+        f.service
+            .join_room(f.carol, room_id, None, Fixture::t(3))
+            .await,
         Err(MultiplayerError::InvalidTransition(_))
     ));
     // Ready toggle during countdown rejected.
     assert!(matches!(
-        f.service.set_ready(f.bob, room_id, false, Fixture::t(3)).await,
+        f.service
+            .set_ready(f.bob, room_id, false, Fixture::t(3))
+            .await,
         Err(MultiplayerError::InvalidTransition(_))
     ));
     // Scores before play rejected.
@@ -627,24 +691,35 @@ async fn invalid_state_transitions_are_rejected() {
     assert!(f.service.begin_play(room_id, starts_at).await.unwrap());
     // Join during play rejected.
     assert!(matches!(
-        f.service.join_room(f.carol, room_id, None, Fixture::t(10)).await,
+        f.service
+            .join_room(f.carol, room_id, None, Fixture::t(10))
+            .await,
         Err(MultiplayerError::InvalidTransition(_))
     ));
     // Settings change during play rejected.
     assert!(matches!(
         f.service
-            .update_settings(f.alice, room_id, RoomSettings::new("x".to_owned()), Fixture::t(10))
+            .update_settings(
+                f.alice,
+                room_id,
+                RoomSettings::new("x".to_owned()),
+                Fixture::t(10)
+            )
             .await,
         Err(MultiplayerError::InvalidTransition(_))
     ));
     // Return to lobby before results rejected.
     assert!(matches!(
-        f.service.return_to_lobby(f.alice, room_id, Fixture::t(10)).await,
+        f.service
+            .return_to_lobby(f.alice, room_id, Fixture::t(10))
+            .await,
         Err(MultiplayerError::InvalidTransition(_))
     ));
     // Terminal report from a non-playing slot rejected.
     assert!(matches!(
-        f.service.player_finished(f.carol, room_id, Fixture::t(10)).await,
+        f.service
+            .player_finished(f.carol, room_id, Fixture::t(10))
+            .await,
         Err(MultiplayerError::NotInRoom)
     ));
 }
@@ -722,13 +797,22 @@ async fn duplicate_score_and_terminal_reports_are_idempotent() {
         .unwrap();
     assert_eq!(result.entries.len(), 2);
     // Exactly one persisted result.
-    assert_eq!(f.service.room_match_results(room_id, 10).await.unwrap().len(), 1);
+    assert_eq!(
+        f.service
+            .room_match_results(room_id, 10)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 
     // Conflicting terminal state rejected.
     // (bob is already Finished; reporting Failed now is invalid.)
     // Note: phase is Results now, so this is an InvalidTransition.
     assert!(matches!(
-        f.service.player_failed(f.bob, room_id, Fixture::t(12)).await,
+        f.service
+            .player_failed(f.bob, room_id, Fixture::t(12))
+            .await,
         Err(MultiplayerError::InvalidTransition(_))
     ));
 }
@@ -744,7 +828,9 @@ async fn invalid_scores_are_rejected() {
         ..Fixture::score(1, 1.0)
     };
     assert!(matches!(
-        f.service.submit_score(f.alice, room_id, nan, Fixture::t(10)).await,
+        f.service
+            .submit_score(f.alice, room_id, nan, Fixture::t(10))
+            .await,
         Err(MultiplayerError::InvalidScore)
     ));
     let over = SlotScore {
@@ -752,7 +838,9 @@ async fn invalid_scores_are_rejected() {
         ..Fixture::score(1, 1.0)
     };
     assert!(matches!(
-        f.service.submit_score(f.alice, room_id, over, Fixture::t(10)).await,
+        f.service
+            .submit_score(f.alice, room_id, over, Fixture::t(10))
+            .await,
         Err(MultiplayerError::InvalidScore)
     ));
 }
@@ -772,18 +860,33 @@ async fn placements_follow_the_win_condition() {
         .unwrap();
     // Re-select beatmap after settings change (settings replaced it).
     f.service
-        .select_beatmap(f.alice, room_id, Some(BeatmapId::new(75).unwrap()), Fixture::t(1))
+        .select_beatmap(
+            f.alice,
+            room_id,
+            Some(BeatmapId::new(75).unwrap()),
+            Fixture::t(1),
+        )
         .await
         .unwrap();
     f.drive_to_playing(room_id).await;
 
     // Bob has the higher score but lower accuracy; alice wins on accuracy.
     f.service
-        .submit_score(f.alice, room_id, Fixture::score(100_000, 0.99), Fixture::t(10))
+        .submit_score(
+            f.alice,
+            room_id,
+            Fixture::score(100_000, 0.99),
+            Fixture::t(10),
+        )
         .await
         .unwrap();
     f.service
-        .submit_score(f.bob, room_id, Fixture::score(900_000, 0.90), Fixture::t(10))
+        .submit_score(
+            f.bob,
+            room_id,
+            Fixture::score(900_000, 0.90),
+            Fixture::t(10),
+        )
         .await
         .unwrap();
     f.service
@@ -807,11 +910,21 @@ async fn leaving_mid_play_forfeits_and_finalizes() {
     f.drive_to_playing(room_id).await;
 
     f.service
-        .submit_score(f.alice, room_id, Fixture::score(500_000, 0.99), Fixture::t(10))
+        .submit_score(
+            f.alice,
+            room_id,
+            Fixture::score(500_000, 0.99),
+            Fixture::t(10),
+        )
         .await
         .unwrap();
     f.service
-        .submit_score(f.bob, room_id, Fixture::score(300_000, 0.90), Fixture::t(10))
+        .submit_score(
+            f.bob,
+            room_id,
+            Fixture::score(300_000, 0.90),
+            Fixture::t(10),
+        )
         .await
         .unwrap();
 
@@ -834,11 +947,7 @@ async fn leaving_mid_play_forfeits_and_finalizes() {
         .unwrap()
         .expect("match finalizes when all remaining players are terminal");
     assert_eq!(result.entries.len(), 2);
-    let bob_entry = result
-        .entries
-        .iter()
-        .find(|e| e.user_id == f.bob)
-        .unwrap();
+    let bob_entry = result.entries.iter().find(|e| e.user_id == f.bob).unwrap();
     assert_eq!(bob_entry.readiness, nagoya_domain::Readiness::Failed);
     assert_eq!(bob_entry.score.unwrap().total_score, 300_000);
     let alice_entry = result
@@ -861,7 +970,12 @@ async fn abort_match_returns_to_idle_without_result() {
         .unwrap();
     let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
     assert_eq!(full.phase, nagoya_domain::MatchPhase::Idle);
-    assert!(f.service.room_match_results(room_id, 10).await.unwrap().is_empty());
+    assert!(f
+        .service
+        .room_match_results(room_id, 10)
+        .await
+        .unwrap()
+        .is_empty());
     // Players kept their slots.
     assert_eq!(full.player_count(), 2);
 }
@@ -936,11 +1050,15 @@ async fn slot_lock_move_kick_and_transfer() {
 
     // Cannot lock an occupied slot or the host's own slot.
     assert!(matches!(
-        f.service.set_slot_locked(f.alice, room_id, 0, true, Fixture::t(1)).await,
+        f.service
+            .set_slot_locked(f.alice, room_id, 0, true, Fixture::t(1))
+            .await,
         Err(MultiplayerError::Forbidden(_))
     ));
     assert!(matches!(
-        f.service.set_slot_locked(f.alice, room_id, 2, true, Fixture::t(1)).await,
+        f.service
+            .set_slot_locked(f.alice, room_id, 2, true, Fixture::t(1))
+            .await,
         Err(MultiplayerError::Forbidden(_))
     ));
 
@@ -953,7 +1071,9 @@ async fn slot_lock_move_kick_and_transfer() {
     assert_eq!(full.slot_of(f.bob), Some(3));
     // Move onto an occupied slot rejected.
     assert!(matches!(
-        f.service.move_to_slot(f.bob, room_id, 0, Fixture::t(2)).await,
+        f.service
+            .move_to_slot(f.bob, room_id, 0, Fixture::t(2))
+            .await,
         Err(MultiplayerError::Forbidden(_))
     ));
 
@@ -962,7 +1082,14 @@ async fn slot_lock_move_kick_and_transfer() {
         .transfer_host(f.alice, room_id, f.bob, Fixture::t(3))
         .await
         .unwrap();
-    assert_eq!(f.service.get_full_room(f.alice, room_id).await.unwrap().host, f.bob);
+    assert_eq!(
+        f.service
+            .get_full_room(f.alice, room_id)
+            .await
+            .unwrap()
+            .host,
+        f.bob
+    );
 
     // The new host kicks alice.
     f.service
@@ -970,7 +1097,14 @@ async fn slot_lock_move_kick_and_transfer() {
         .await
         .unwrap();
     assert_eq!(f.service.user_room(f.alice), None);
-    assert_eq!(f.service.get_full_room(f.bob, room_id).await.unwrap().player_count(), 1);
+    assert_eq!(
+        f.service
+            .get_full_room(f.bob, room_id)
+            .await
+            .unwrap()
+            .player_count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -998,7 +1132,9 @@ async fn room_full_when_all_slots_occupied_or_locked() {
         .await
         .unwrap();
     assert!(matches!(
-        f.service.join_room(f.carol, room_id, None, Fixture::t(1)).await,
+        f.service
+            .join_room(f.carol, room_id, None, Fixture::t(1))
+            .await,
         Err(MultiplayerError::RoomFull)
     ));
 }
@@ -1047,12 +1183,16 @@ async fn room_chat_persists_delivers_and_prunes() {
 
     // Empty and over-long messages rejected.
     assert!(matches!(
-        f.service.send_chat(f.alice, room_id, "   ", Fixture::t(10)).await,
+        f.service
+            .send_chat(f.alice, room_id, "   ", Fixture::t(10))
+            .await,
         Err(MultiplayerError::Empty)
     ));
     let long = "x".repeat(501);
     assert!(matches!(
-        f.service.send_chat(f.alice, room_id, &long, Fixture::t(10)).await,
+        f.service
+            .send_chat(f.alice, room_id, &long, Fixture::t(10))
+            .await,
         Err(MultiplayerError::TooLong { .. })
     ));
 }
@@ -1168,7 +1308,9 @@ impl MultiplayerRepository for FailOnceRepository {
             .fail_next
             .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
-            return Err(nagoya_core::StorageError::Other("injected failure".to_owned()));
+            return Err(nagoya_core::StorageError::Other(
+                "injected failure".to_owned(),
+            ));
         }
         self.inner.record_match_result(new).await
     }
@@ -1220,10 +1362,7 @@ impl MultiplayerRepository for FailOnceRepository {
         self.inner.prune_room_chat(room_id, keep).await
     }
 
-    async fn delete_room_chat(
-        &self,
-        room_id: RoomId,
-    ) -> Result<u64, nagoya_core::StorageError> {
+    async fn delete_room_chat(&self, room_id: RoomId) -> Result<u64, nagoya_core::StorageError> {
         self.inner.delete_room_chat(room_id).await
     }
 }
@@ -1242,12 +1381,8 @@ async fn failed_result_persistence_is_retained_and_retried_by_cleanup() {
         fail_next: std::sync::atomic::AtomicBool::new(true),
     });
     let router = Arc::new(MultiplayerRouter::new());
-    let service = MultiplayerService::new(
-        repo,
-        storage.clone(),
-        router,
-        MultiplayerConfig::default(),
-    );
+    let service =
+        MultiplayerService::new(repo, storage.clone(), router, MultiplayerConfig::default());
 
     let t = |s: i64| Timestamp::from_unix(1_000_000 + s);
     let room = service
@@ -1263,10 +1398,7 @@ async fn failed_result_persistence_is_retained_and_retried_by_cleanup() {
         .set_beatmap_available(alice, room_id, true, t(1))
         .await
         .unwrap();
-    service
-        .set_ready(alice, room_id, true, t(1))
-        .await
-        .unwrap();
+    service.set_ready(alice, room_id, true, t(1)).await.unwrap();
     let starts_at = service.start_match(alice, room_id, t(2)).await.unwrap();
     assert!(service.begin_play(room_id, starts_at).await.unwrap());
     service
@@ -1276,7 +1408,10 @@ async fn failed_result_persistence_is_retained_and_retried_by_cleanup() {
 
     // The first persistence attempt fails: error returned, room in
     // Results, result retained as pending.
-    let err = service.player_finished(alice, room_id, t(4)).await.unwrap_err();
+    let err = service
+        .player_finished(alice, room_id, t(4))
+        .await
+        .unwrap_err();
     assert!(matches!(err, MultiplayerError::Storage(_)));
     let full = service.get_full_room(alice, room_id).await.unwrap();
     assert_eq!(full.phase, nagoya_domain::MatchPhase::Results);
@@ -1299,12 +1434,16 @@ async fn invites_require_online_target_and_participant() {
 
     // Non-participant cannot invite.
     assert!(matches!(
-        f.service.invite_player(f.carol, room_id, f.bob, Fixture::t(1)).await,
+        f.service
+            .invite_player(f.carol, room_id, f.bob, Fixture::t(1))
+            .await,
         Err(MultiplayerError::NotInRoom)
     ));
     // Offline target rejected.
     assert!(matches!(
-        f.service.invite_player(f.alice, room_id, f.bob, Fixture::t(1)).await,
+        f.service
+            .invite_player(f.alice, room_id, f.bob, Fixture::t(1))
+            .await,
         Err(MultiplayerError::Forbidden(_))
     ));
     // Online target receives the invite event.
@@ -1314,9 +1453,9 @@ async fn invites_require_online_target_and_participant() {
         .await
         .unwrap();
     let (events, _) = f.router.drain(SessionId(9));
-    assert!(events.iter().any(
-        |e| matches!(e, nagoya_multiplayer::MultiplayerEvent::Invited { .. })
-    ));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, nagoya_multiplayer::MultiplayerEvent::Invited { .. })));
 }
 
 // --- mods and teams -------------------------------------------------------------
@@ -1329,7 +1468,12 @@ async fn freemod_and_team_settings_are_enforced() {
     // Non-freemod: only the host sets mods (room-wide).
     assert!(matches!(
         f.service
-            .set_mods(f.alice, room_id, ModConfiguration::Stable { legacy_bits: 8 }, Fixture::t(1))
+            .set_mods(
+                f.alice,
+                room_id,
+                ModConfiguration::Stable { legacy_bits: 8 },
+                Fixture::t(1)
+            )
             .await,
         Ok(())
     ));
@@ -1339,14 +1483,21 @@ async fn freemod_and_team_settings_are_enforced() {
         .unwrap();
     assert!(matches!(
         f.service
-            .set_mods(f.bob, room_id, ModConfiguration::Stable { legacy_bits: 4 }, Fixture::t(1))
+            .set_mods(
+                f.bob,
+                room_id,
+                ModConfiguration::Stable { legacy_bits: 4 },
+                Fixture::t(1)
+            )
             .await,
         Err(MultiplayerError::NotHost)
     ));
 
     // Teams rejected outside team-vs-team rooms.
     assert!(matches!(
-        f.service.set_team(f.bob, room_id, Team::Blue, Fixture::t(1)).await,
+        f.service
+            .set_team(f.bob, room_id, Team::Blue, Fixture::t(1))
+            .await,
         Err(MultiplayerError::Forbidden(_))
     ));
 
@@ -1360,7 +1511,14 @@ async fn freemod_and_team_settings_are_enforced() {
         .await
         .unwrap();
     f.service
-        .set_mods(f.bob, room_id, ModConfiguration::Lazer { acronyms: vec!["HD".to_owned()] }, Fixture::t(2))
+        .set_mods(
+            f.bob,
+            room_id,
+            ModConfiguration::Lazer {
+                acronyms: vec!["HD".to_owned()],
+            },
+            Fixture::t(2),
+        )
         .await
         .unwrap();
     f.service
@@ -1372,6 +1530,8 @@ async fn freemod_and_team_settings_are_enforced() {
     assert_eq!(bob.team, Team::Blue);
     assert_eq!(
         bob.mods,
-        ModConfiguration::Lazer { acronyms: vec!["HD".to_owned()] }
+        ModConfiguration::Lazer {
+            acronyms: vec!["HD".to_owned()]
+        }
     );
 }

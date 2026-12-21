@@ -16,10 +16,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
+use nagoya_domain::SlotScore;
 use nagoya_domain::{
     MatchResult, Readiness, RoomChatMessage, RoomId, RoomSnapshot, SlotIndex, Timestamp, UserId,
 };
-use nagoya_domain::{SlotScore};
 
 /// Maximum events queued per session before the oldest are dropped.
 pub const MAX_QUEUED_EVENTS: usize = 256;
@@ -284,10 +284,7 @@ impl MultiplayerRouter {
 
     /// Drain a session's outbox (gateway polling). Returns the queued
     /// events in FIFO order and the drop count since the last drain.
-    pub fn drain(
-        &self,
-        session_id: nagoya_domain::SessionId,
-    ) -> (Vec<MultiplayerEvent>, u64) {
+    pub fn drain(&self, session_id: nagoya_domain::SessionId) -> (Vec<MultiplayerEvent>, u64) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(user_id) = inner.session_user.get(&session_id).copied() else {
             return (Vec::new(), 0);
@@ -346,9 +343,7 @@ mod tests {
         router.register_session(SessionId(3), uid(11));
         let report = router.deliver(
             &[uid(10), uid(11)],
-            MultiplayerEvent::MatchAborted {
-                room_id: RoomId(1),
-            },
+            MultiplayerEvent::MatchAborted { room_id: RoomId(1) },
         );
         assert_eq!(report.delivered_sessions, 3);
         assert!(report.offline_users.is_empty());
@@ -362,9 +357,7 @@ mod tests {
         router.register_session(SessionId(1), uid(10));
         let report = router.deliver(
             &[uid(10), uid(11)],
-            MultiplayerEvent::MatchAborted {
-                room_id: RoomId(1),
-            },
+            MultiplayerEvent::MatchAborted { room_id: RoomId(1) },
         );
         assert_eq!(report.delivered_sessions, 1);
         assert_eq!(report.offline_users, vec![uid(11)]);

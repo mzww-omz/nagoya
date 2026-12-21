@@ -30,14 +30,18 @@ nagoya-server          executable: wiring, CLI, lifecycle (owns all deps)
  │    ├── nagoya-ranking     ordering, pagination, aggregation (pure logic)
  │    ├── score token port   ScoreTokenRepository (v0.4.1, ADR-0010) —
  │    │                      persistent pending-submission lifecycle
- │    └── nagoya-social      social domain + service + router (v0.3.0)
+ │    ├── nagoya-social      social domain + service + router (v0.3.0)
+ │    │                      + persistent notifications (v0.6.0)
+ │    └── nagoya-multiplayer rooms/matches service + router (v0.6.0,
+ │                           ADR-0016) — ephemeral authoritative room
+ │                           state; durable results/chat via port
  ├── nagoya-bancho-protocol  reusable Bancho codec (no axum/sqlx/services)
  └── nagoya-storage          adapters: in-memory, PostgreSQL (SQLx)
 ```
 
 Crates are created incrementally as they acquire real responsibilities.
-Planned but not yet created (no empty placeholders): `nagoya-multiplayer`,
-`nagoya-spectator`, `nagoya-economy`.
+Planned but not yet created (no empty placeholders): `nagoya-spectator`,
+`nagoya-economy`. (`nagoya-multiplayer` exists since v0.6.0.)
 
 ### Client crates (foundation milestone, ADR-0015)
 
@@ -102,6 +106,10 @@ nagoya-bancho-gateway             nagoya-lazer-gateway
    accounts / sessions / presence      friends / blocks / mutes / channels
    scores / ranking                    membership / messages / reports /
                                                moderation + MessageRouter
+                                               + notifications (v0.6.0)
+                                       nagoya-multiplayer (v0.6.0)
+                                       rooms / slots / matches / results
+                                       + MultiplayerRouter
                    |  ports (traits)          |  ports (traits)
                    +------------+-------------+
                                 v
@@ -159,3 +167,4 @@ lazer consumes the same event stream merged with history
 | [0013](adr/0013-legacy-cipher-provider.md) | Isolated legacy Rijndael-256 cipher provider (v0.4.3) |
 | [0014](adr/0014-spectator-replay-transport.md) | Lazer spectator replay upload transport and operations hardening (v0.4.3) |
 | [0015](adr/0015-client-workspace.md) | nagoya! client workspace and crate boundaries (foundation milestone) |
+| [0016](adr/0016-multiplayer-semantics.md) | Multiplayer semantics, state machines and evidence model (v0.6.0) |

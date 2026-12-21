@@ -1009,35 +1009,55 @@ async fn notifications_persist_list_and_acknowledge() {
     // Create notifications for alice (one from bob as source).
     let n1 = f
         .social
-        .notify_user(
-            f.alice,
-            "room_invite",
-            Some("room"),
-            Some(42),
-            Some(f.bob),
-            "{\"room_name\":\"test\"}",
-            at,
-        )
+        .notify_user(&nagoya_social::NewNotification {
+            user_id: f.alice,
+            name: "room_invite".to_owned(),
+            object_type: Some("room".to_owned()),
+            object_id: Some(42),
+            source_user_id: Some(f.bob),
+            details: "{\"room_name\":\"test\"}".to_owned(),
+            created_at: at,
+        })
         .await
         .unwrap();
     let n2 = f
         .social
-        .notify_user(f.alice, "report_resolved", Some("report"), Some(7), None, "{}", at)
+        .notify_user(&nagoya_social::NewNotification {
+            user_id: f.alice,
+            name: "report_resolved".to_owned(),
+            object_type: Some("report".to_owned()),
+            object_id: Some(7),
+            source_user_id: None,
+            details: "{}".to_owned(),
+            created_at: at,
+        })
         .await
         .unwrap();
     assert!(!n1.is_read);
     assert_eq!(n1.source_user_id, Some(f.bob));
 
     // Unread count reflects both.
-    assert_eq!(f.social.unread_notification_count(f.alice).await.unwrap(), 2);
+    assert_eq!(
+        f.social.unread_notification_count(f.alice).await.unwrap(),
+        2
+    );
     assert_eq!(f.social.unread_notification_count(f.bob).await.unwrap(), 0);
 
     // Listing is newest-first and per-user.
-    let list = f.social.list_notifications(f.alice, 10, false).await.unwrap();
+    let list = f
+        .social
+        .list_notifications(f.alice, 10, false)
+        .await
+        .unwrap();
     assert_eq!(list.len(), 2);
     assert_eq!(list[0].id, n2.id);
     assert_eq!(list[1].id, n1.id);
-    assert!(f.social.list_notifications(f.bob, 10, false).await.unwrap().is_empty());
+    assert!(f
+        .social
+        .list_notifications(f.bob, 10, false)
+        .await
+        .unwrap()
+        .is_empty());
 
     // Acknowledge one: idempotent, only the recipient's own rows.
     assert_eq!(
@@ -1062,16 +1082,29 @@ async fn notifications_persist_list_and_acknowledge() {
             .unwrap(),
         0
     );
-    assert_eq!(f.social.unread_notification_count(f.alice).await.unwrap(), 1);
+    assert_eq!(
+        f.social.unread_notification_count(f.alice).await.unwrap(),
+        1
+    );
 
     // Unread-only listing.
-    let unread = f.social.list_notifications(f.alice, 10, true).await.unwrap();
+    let unread = f
+        .social
+        .list_notifications(f.alice, 10, true)
+        .await
+        .unwrap();
     assert_eq!(unread.len(), 1);
     assert_eq!(unread[0].id, n2.id);
 
     // Mark all read.
-    assert_eq!(f.social.mark_all_notifications_read(f.alice).await.unwrap(), 1);
-    assert_eq!(f.social.unread_notification_count(f.alice).await.unwrap(), 0);
+    assert_eq!(
+        f.social.mark_all_notifications_read(f.alice).await.unwrap(),
+        1
+    );
+    assert_eq!(
+        f.social.unread_notification_count(f.alice).await.unwrap(),
+        0
+    );
 
     // Persistence: a new service instance over the same storage sees
     // the notifications and their read state.
@@ -1082,7 +1115,10 @@ async fn notifications_persist_list_and_acknowledge() {
         router2,
         SocialConfig::default(),
     );
-    let list2 = social2.list_notifications(f.alice, 10, false).await.unwrap();
+    let list2 = social2
+        .list_notifications(f.alice, 10, false)
+        .await
+        .unwrap();
     assert_eq!(list2.len(), 2);
     assert!(list2.iter().all(|n| n.is_read));
 }
@@ -1092,24 +1128,32 @@ async fn notifications_reject_invalid_input_and_restricted_recipients() {
     let f = Fixture::new().await;
     let at = nagoya_domain::Timestamp::from_unix(1_000_000);
 
+    let base = |user_id: UserId, name: &str, details: &str| nagoya_social::NewNotification {
+        user_id,
+        name: name.to_owned(),
+        object_type: None,
+        object_id: None,
+        source_user_id: None,
+        details: details.to_owned(),
+        created_at: at,
+    };
+
     // Empty name rejected.
     assert!(f
         .social
-        .notify_user(f.alice, "", None, None, None, "{}", at)
+        .notify_user(&base(f.alice, "", "{}"))
         .await
         .is_err());
     // Over-long details rejected.
     let long = "x".repeat(5000);
     assert!(matches!(
-        f.social
-            .notify_user(f.alice, "n", None, None, None, &long, at)
-            .await,
+        f.social.notify_user(&base(f.alice, "n", &long)).await,
         Err(SocialError::TooLong { .. })
     ));
     // Unknown recipient rejected.
     assert!(matches!(
         f.social
-            .notify_user(UserId::new(999).unwrap(), "n", None, None, None, "{}", at)
+            .notify_user(&base(UserId::new(999).unwrap(), "n", "{}"))
             .await,
         Err(SocialError::NotFound)
     ));
@@ -1120,9 +1164,7 @@ async fn notifications_reject_invalid_input_and_restricted_recipients() {
     let stored = f.storage.find_user_by_id(f.carol).await.unwrap().unwrap();
     assert!(stored.user.restricted);
     assert!(matches!(
-        f.social
-            .notify_user(f.carol, "n", None, None, None, "{}", at)
-            .await,
+        f.social.notify_user(&base(f.carol, "n", "{}")).await,
         Err(SocialError::NotFound)
     ));
 }

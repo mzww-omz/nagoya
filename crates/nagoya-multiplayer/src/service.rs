@@ -319,10 +319,16 @@ impl MultiplayerService {
         kind: BucketKind,
     ) -> Result<(), MultiplayerError> {
         let (capacity, refill) = match kind {
-            BucketKind::Create => (self.config.create_capacity, self.config.create_refill_per_sec),
+            BucketKind::Create => (
+                self.config.create_capacity,
+                self.config.create_refill_per_sec,
+            ),
             BucketKind::Join => (self.config.join_capacity, self.config.join_refill_per_sec),
             BucketKind::Chat => (self.config.chat_capacity, self.config.chat_refill_per_sec),
-            BucketKind::Invite => (self.config.invite_capacity, self.config.invite_refill_per_sec),
+            BucketKind::Invite => (
+                self.config.invite_capacity,
+                self.config.invite_refill_per_sec,
+            ),
         };
         let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
         let bucket = buckets
@@ -505,9 +511,9 @@ impl MultiplayerService {
             .filter(|room| room.state == RoomState::Open)
             .filter(|room| filter.ruleset.is_none_or(|r| room.settings.ruleset == r))
             .filter(|room| {
-                query.as_ref().is_none_or(|q| {
-                    room.settings.name.to_lowercase().contains(q.as_str())
-                })
+                query
+                    .as_ref()
+                    .is_none_or(|q| room.settings.name.to_lowercase().contains(q.as_str()))
             })
             .filter(|room| {
                 !room.settings.is_private() || is_moderator || room.slot_of(actor).is_some()
@@ -898,8 +904,10 @@ impl MultiplayerService {
             let snapshot = room.snapshot();
             (participants, snapshot)
         };
-        self.router
-            .deliver(&participants, MultiplayerEvent::SlotUpdated { room_id, slot });
+        self.router.deliver(
+            &participants,
+            MultiplayerEvent::SlotUpdated { room_id, slot },
+        );
         self.router
             .deliver_lobby(MultiplayerEvent::RoomUpdated { room: snapshot });
         Ok(())
@@ -1005,8 +1013,10 @@ impl MultiplayerService {
             let snapshot = room.snapshot();
             (participants, slot, snapshot)
         };
-        self.router
-            .deliver(&participants, MultiplayerEvent::SlotUpdated { room_id, slot });
+        self.router.deliver(
+            &participants,
+            MultiplayerEvent::SlotUpdated { room_id, slot },
+        );
         self.router
             .deliver_lobby(MultiplayerEvent::RoomUpdated { room: snapshot });
         Ok(())
@@ -1056,8 +1066,10 @@ impl MultiplayerService {
             let snapshot = room.snapshot();
             (participants, slot, snapshot)
         };
-        self.router
-            .deliver(&participants, MultiplayerEvent::SlotUpdated { room_id, slot });
+        self.router.deliver(
+            &participants,
+            MultiplayerEvent::SlotUpdated { room_id, slot },
+        );
         self.router
             .deliver_lobby(MultiplayerEvent::RoomUpdated { room: snapshot });
         Ok(())
@@ -1099,8 +1111,10 @@ impl MultiplayerService {
             let snapshot = room.snapshot();
             (participants, slot, snapshot)
         };
-        self.router
-            .deliver(&participants, MultiplayerEvent::SlotUpdated { room_id, slot });
+        self.router.deliver(
+            &participants,
+            MultiplayerEvent::SlotUpdated { room_id, slot },
+        );
         self.router
             .deliver_lobby(MultiplayerEvent::RoomUpdated { room: snapshot });
         Ok(())
@@ -1139,8 +1153,10 @@ impl MultiplayerService {
             let snapshot = room.snapshot();
             (participants, slot, snapshot)
         };
-        self.router
-            .deliver(&participants, MultiplayerEvent::SlotUpdated { room_id, slot });
+        self.router.deliver(
+            &participants,
+            MultiplayerEvent::SlotUpdated { room_id, slot },
+        );
         self.router
             .deliver_lobby(MultiplayerEvent::RoomUpdated { room: snapshot });
         Ok(())
@@ -1186,8 +1202,10 @@ impl MultiplayerService {
             let participants = room.participant_ids();
             (participants, slot, all_loaded)
         };
-        self.router
-            .deliver(&participants, MultiplayerEvent::SlotUpdated { room_id, slot });
+        self.router.deliver(
+            &participants,
+            MultiplayerEvent::SlotUpdated { room_id, slot },
+        );
         if all_loaded {
             self.router.deliver(
                 &participants,

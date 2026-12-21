@@ -301,15 +301,16 @@ async fn full_match_flow_over_the_wire() {
     let mut alice = StableClient::new(server.addr);
     let mut bob = StableClient::new(server.addr);
     let login = alice.login("alice").await;
-    assert!(login
-        .packets()
-        .iter()
-        .any(|p| matches!(p, ServerPacket::LoginReply(LoginReply::Success(id)) if *id == alice_id.get())));
+    assert!(login.packets().iter().any(
+        |p| matches!(p, ServerPacket::LoginReply(LoginReply::Success(id)) if *id == alice_id.get())
+    ));
     bob.login("bob").await;
 
     // Alice joins the lobby: no rooms yet, so no NEW_MATCH.
     let packets = alice.poll(&[ClientPacket::JoinLobby]).await;
-    assert!(!packets.iter().any(|p| matches!(p, ServerPacket::NewMatch(_))));
+    assert!(!packets
+        .iter()
+        .any(|p| matches!(p, ServerPacket::NewMatch(_))));
 
     // Alice creates a match.
     let packets = alice
@@ -368,7 +369,9 @@ async fn full_match_flow_over_the_wire() {
 
     // Alice receives the PlayerJoined state update on her next poll.
     let packets = alice.poll(&[]).await;
-    assert!(packets.iter().any(|p| matches!(p, ServerPacket::UpdateMatch(_))));
+    assert!(packets
+        .iter()
+        .any(|p| matches!(p, ServerPacket::UpdateMatch(_))));
 
     // Both mark beatmap availability and ready.
     alice
@@ -379,10 +382,14 @@ async fn full_match_flow_over_the_wire() {
 
     // Alice starts the match: MATCH_START broadcast to both.
     let packets = alice.poll(&[ClientPacket::MatchStart]).await;
-    assert!(packets.iter().any(|p| matches!(p, ServerPacket::MatchStart(_))));
+    assert!(packets
+        .iter()
+        .any(|p| matches!(p, ServerPacket::MatchStart(_))));
     let packets = bob.poll(&[]).await;
     assert!(
-        packets.iter().any(|p| matches!(p, ServerPacket::MatchStart(_))),
+        packets
+            .iter()
+            .any(|p| matches!(p, ServerPacket::MatchStart(_))),
         "bob must receive MATCH_START, got {packets:?}"
     );
 
@@ -426,7 +433,9 @@ async fn full_match_flow_over_the_wire() {
     bob.poll(&[ClientPacket::MatchComplete]).await;
     let packets = alice.poll(&[]).await;
     assert!(
-        packets.iter().any(|p| matches!(p, ServerPacket::MatchComplete)),
+        packets
+            .iter()
+            .any(|p| matches!(p, ServerPacket::MatchComplete)),
         "alice receives MATCH_COMPLETE, got {packets:?}"
     );
 
@@ -444,7 +453,9 @@ async fn full_match_flow_over_the_wire() {
     // Bob leaves; the room stays open with alice as host.
     bob.poll(&[ClientPacket::PartMatch]).await;
     let packets = alice.poll(&[]).await;
-    assert!(packets.iter().any(|p| matches!(p, ServerPacket::UpdateMatch(_))));
+    assert!(packets
+        .iter()
+        .any(|p| matches!(p, ServerPacket::UpdateMatch(_))));
 
     // Alice leaves: the empty room is disposed and lobby watchers are
     // notified.
@@ -486,7 +497,9 @@ async fn host_migration_and_dispose_over_the_wire() {
     alice.poll(&[ClientPacket::PartMatch]).await;
     let packets = bob.poll(&[]).await;
     assert!(
-        packets.iter().any(|p| matches!(p, ServerPacket::MatchTransferHost)),
+        packets
+            .iter()
+            .any(|p| matches!(p, ServerPacket::MatchTransferHost)),
         "bob receives MATCH_TRANSFER_HOST, got {packets:?}"
     );
     let room_id = nagoya_domain::RoomId(match_id as u64);
@@ -534,7 +547,9 @@ async fn wrong_password_and_join_fail_over_the_wire() {
             password: "wrong".to_owned(),
         }])
         .await;
-    assert!(packets.iter().any(|p| matches!(p, ServerPacket::MatchJoinFail)));
+    assert!(packets
+        .iter()
+        .any(|p| matches!(p, ServerPacket::MatchJoinFail)));
 
     // Correct password: join success.
     let packets = bob
@@ -579,10 +594,16 @@ async fn unauthorized_host_operations_are_rejected_over_the_wire() {
     // notification, and no MATCH_START is broadcast.
     let packets = bob.poll(&[ClientPacket::MatchStart]).await;
     assert!(
-        packets.iter().any(|p| matches!(p, ServerPacket::Notification(_))),
+        packets
+            .iter()
+            .any(|p| matches!(p, ServerPacket::Notification(_))),
         "non-host start produces a notification, got {packets:?}"
     );
-    assert!(!packets.iter().any(|p| matches!(p, ServerPacket::MatchStart(_))));
+    assert!(!packets
+        .iter()
+        .any(|p| matches!(p, ServerPacket::MatchStart(_))));
     let packets = alice.poll(&[]).await;
-    assert!(!packets.iter().any(|p| matches!(p, ServerPacket::MatchStart(_))));
+    assert!(!packets
+        .iter()
+        .any(|p| matches!(p, ServerPacket::MatchStart(_))));
 }
