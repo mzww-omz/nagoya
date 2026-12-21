@@ -13,6 +13,7 @@ nagoya-auth = { path = "../nagoya-auth" }
 nagoya-bancho-protocol = { path = "../nagoya-bancho-protocol" }
 nagoya-beatmaps = { path = "../nagoya-beatmaps" }
 nagoya-social = { path = "../nagoya-social" }
+nagoya-multiplayer = { path = "../nagoya-multiplayer" }
 nagoya-ranking = { path = "../nagoya-ranking" }
 nagoya-scoring = { path = "../nagoya-scoring" }
 nagoya-legacy-crypto = { path = "../nagoya-legacy-crypto" }

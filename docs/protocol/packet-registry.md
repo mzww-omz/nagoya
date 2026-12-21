@@ -30,38 +30,38 @@ used (see `docs/compatibility.md`).
 | 20 | ERROR_REPORT | — | Uninvestigated |
 | 21 | CANT_SPECTATE | — | Uninvestigated |
 | 25 | SEND_PRIVATE_MESSAGE | message | Implemented |
-| 29 | PART_LOBBY | — | Uninvestigated |
-| 30 | JOIN_LOBBY | — | Uninvestigated |
-| 31 | CREATE_MATCH | match structure | Uninvestigated |
-| 32 | JOIN_MATCH | i32 match_id, string password | Uninvestigated |
-| 33 | PART_MATCH | — | Uninvestigated |
-| 38 | MATCH_CHANGE_SLOT | i32 slot_id | Uninvestigated |
-| 39 | MATCH_READY | — | Uninvestigated |
-| 40 | MATCH_LOCK | i32 slot_id | Uninvestigated |
-| 41 | MATCH_CHANGE_SETTINGS | match structure | Uninvestigated |
-| 44 | MATCH_START | — | Uninvestigated |
-| 47 | MATCH_SCORE_UPDATE | score frame | Uninvestigated |
-| 49 | MATCH_COMPLETE | — | Uninvestigated |
-| 51 | MATCH_CHANGE_MODS | i32 mods | Uninvestigated |
-| 52 | MATCH_LOAD_COMPLETE | — | Uninvestigated |
-| 54 | MATCH_NO_BEATMAP | — | Uninvestigated |
-| 55 | MATCH_NOT_READY | — | Uninvestigated |
-| 56 | MATCH_FAILED | — | Uninvestigated |
-| 59 | MATCH_HAS_BEATMAP | — | Uninvestigated |
-| 60 | MATCH_SKIP_REQUEST | — | Uninvestigated |
+| 29 | PART_LOBBY | — | Implemented (v0.6.0) |
+| 30 | JOIN_LOBBY | — | Implemented (v0.6.0) |
+| 31 | CREATE_MATCH | match structure | Implemented (v0.6.0) |
+| 32 | JOIN_MATCH | i32 match_id, string password | Implemented (v0.6.0) |
+| 33 | PART_MATCH | — | Implemented (v0.6.0) |
+| 38 | MATCH_CHANGE_SLOT | i32 slot_id | Implemented (v0.6.0) |
+| 39 | MATCH_READY | — | Implemented (v0.6.0) |
+| 40 | MATCH_LOCK | i32 slot_id | Implemented (v0.6.0) |
+| 41 | MATCH_CHANGE_SETTINGS | match structure | Implemented (v0.6.0) |
+| 44 | MATCH_START | — | Implemented (v0.6.0) |
+| 47 | MATCH_SCORE_UPDATE | score frame | Implemented (v0.6.0) |
+| 49 | MATCH_COMPLETE | — | Implemented (v0.6.0) |
+| 51 | MATCH_CHANGE_MODS | i32 mods | Implemented (v0.6.0) |
+| 52 | MATCH_LOAD_COMPLETE | — | Implemented (v0.6.0) |
+| 54 | MATCH_NO_BEATMAP | — | Implemented (v0.6.0) |
+| 55 | MATCH_NOT_READY | — | Implemented (v0.6.0) |
+| 56 | MATCH_FAILED | — | Implemented (v0.6.0) |
+| 59 | MATCH_HAS_BEATMAP | — | Implemented (v0.6.0) |
+| 60 | MATCH_SKIP_REQUEST | — | Implemented (v0.6.0) |
 | 63 | CHANNEL_JOIN | string channel_name | Tested |
 | 68 | BEATMAP_INFO_REQUEST | map info request (`read_mapInfoRequest` type 15) | Uninvestigated |
-| 70 | MATCH_TRANSFER_HOST | i32 slot_id | Uninvestigated |
+| 70 | MATCH_TRANSFER_HOST | i32 slot_id | Implemented (v0.6.0) |
 | 73 | FRIEND_ADD | i32 user_id | Implemented |
 | 74 | FRIEND_REMOVE | i32 user_id | Implemented |
-| 77 | MATCH_CHANGE_TEAM | i32 slot_id | Uninvestigated |
+| 77 | MATCH_CHANGE_TEAM | — (bancho.py `MatchChangeTeam.__init__` reads nothing; registry previously noted i32 slot_id) | Implemented (v0.6.0) |
 | 78 | CHANNEL_PART | string channel_name | Implemented |
 | 79 | RECEIVE_UPDATES | i32 value | Uninvestigated |
 | 82 | SET_AWAY_MESSAGE | message | Uninvestigated |
 | 84 | IRC_ONLY | — | Uninvestigated |
 | 85 | USER_STATS_REQUEST | i32_list (i16 length) of user IDs | Tested |
-| 87 | MATCH_INVITE | i32 user_id | Uninvestigated |
-| 90 | MATCH_CHANGE_PASSWORD | match structure | Uninvestigated |
+| 87 | MATCH_INVITE | i32 user_id | Implemented (v0.6.0) |
+| 90 | MATCH_CHANGE_PASSWORD | match structure | Implemented (v0.6.0) |
 | 93 | TOURNAMENT_MATCH_INFO_REQUEST | i32 match_id | Uninvestigated |
 | 97 | USER_PRESENCE_REQUEST | i32_list (i16 length) of user IDs | Tested |
 | 98 | USER_PRESENCE_REQUEST_ALL | i32 ingame_time (`UserPresenceRequestAll.__init__`; only used when >256 players visible) | Tested |
@@ -87,22 +87,22 @@ used (see `docs/compatibility.md`).
 | 22 | SPECTATOR_CANT_SPECTATE | i32 user_id | Uninvestigated |
 | 23 | GET_ATTENTION | — | Uninvestigated |
 | 24 | NOTIFICATION | string (`notification`) | Tested |
-| 26 | UPDATE_MATCH | match structure | Uninvestigated |
-| 27 | NEW_MATCH | match structure | Uninvestigated |
-| 28 | DISPOSE_MATCH | i32 match_id | Uninvestigated |
+| 26 | UPDATE_MATCH | match structure | Implemented (v0.6.0) |
+| 27 | NEW_MATCH | match structure | Implemented (v0.6.0) |
+| 28 | DISPOSE_MATCH | i32 match_id | Implemented (v0.6.0) |
 | 34 | TOGGLE_BLOCK_NON_FRIEND_DMS | — | Uninvestigated |
-| 36 | MATCH_JOIN_SUCCESS | match structure | Uninvestigated |
-| 37 | MATCH_JOIN_FAIL | — | Uninvestigated |
+| 36 | MATCH_JOIN_SUCCESS | match structure | Implemented (v0.6.0) |
+| 37 | MATCH_JOIN_FAIL | — | Implemented (v0.6.0) |
 | 42 | FELLOW_SPECTATOR_JOINED | i32 user_id | Uninvestigated |
 | 43 | FELLOW_SPECTATOR_LEFT | i32 user_id | Uninvestigated |
-| 45 | ALL_PLAYERS_LOADED | — | Uninvestigated |
-| 46 | MATCH_START | match structure | Uninvestigated |
-| 48 | MATCH_SCORE_UPDATE | score frame | Uninvestigated |
-| 50 | MATCH_TRANSFER_HOST | — | Uninvestigated |
-| 53 | MATCH_ALL_PLAYERS_LOADED | — | Uninvestigated |
-| 57 | MATCH_PLAYER_FAILED | i32 slot_id | Uninvestigated |
-| 58 | MATCH_COMPLETE | — | Uninvestigated |
-| 61 | MATCH_SKIP | — | Uninvestigated |
+| 45 | ALL_PLAYERS_LOADED | — | Implemented (v0.6.0) |
+| 46 | MATCH_START | match structure | Implemented (v0.6.0) |
+| 48 | MATCH_SCORE_UPDATE | score frame | Implemented (v0.6.0) |
+| 50 | MATCH_TRANSFER_HOST | — | Implemented (v0.6.0) |
+| 53 | MATCH_ALL_PLAYERS_LOADED | — | Implemented (v0.6.0) |
+| 57 | MATCH_PLAYER_FAILED | i32 slot_id | Implemented (v0.6.0) |
+| 58 | MATCH_COMPLETE | — | Implemented (v0.6.0) |
+| 61 | MATCH_SKIP | — | Implemented (v0.6.0) |
 | 62 | UNAUTHORIZED | — (unused per source) | Uninvestigated |
 | 64 | CHANNEL_JOIN_SUCCESS | string channel_name (`channel_join`) | Implemented |
 | 65 | CHANNEL_INFO | channel (`channel_info`) | Tested |
@@ -114,12 +114,12 @@ used (see `docs/compatibility.md`).
 | 75 | PROTOCOL_VERSION | i32 (`protocol_version`) | Tested |
 | 76 | MAIN_MENU_ICON | string "icon_url\|onclick_url" (`main_menu_icon`) | Tested |
 | 80 | MONITOR | — (deprecated) | Uninvestigated |
-| 81 | MATCH_PLAYER_SKIPPED | i32 user_id | Uninvestigated |
+| 81 | MATCH_PLAYER_SKIPPED | i32 user_id | Implemented (v0.6.0) |
 | 83 | USER_PRESENCE | see `user_presence` writer (§presence below) | Tested |
 | 86 | RESTART | i32 ms_until_reconnect (`restart_server`) | Tested |
-| 88 | MATCH_INVITE | message | Uninvestigated |
+| 88 | MATCH_INVITE | message | Implemented (v0.6.0) |
 | 89 | CHANNEL_INFO_END | — (`channel_info_end`) | Tested |
-| 91 | MATCH_CHANGE_PASSWORD | string | Uninvestigated |
+| 91 | MATCH_CHANGE_PASSWORD | string | Implemented (v0.6.0) |
 | 92 | SILENCE_END | i32 seconds (`silence_end`) | Tested |
 | 94 | USER_SILENCED | i32 user_id | Uninvestigated |
 | 95 | USER_PRESENCE_SINGLE | i32 user_id | Uninvestigated |
@@ -130,7 +130,7 @@ used (see `docs/compatibility.md`).
 | 103 | SWITCH_SERVER | i32 (`switch_server`) | Uninvestigated |
 | 104 | ACCOUNT_RESTRICTED | — (`account_restricted`) | Implemented |
 | 105 | RTX | string (deprecated) | Uninvestigated |
-| 106 | MATCH_ABORT | — | Uninvestigated |
+| 106 | MATCH_ABORT | — | Implemented (v0.6.0) |
 | 107 | SWITCH_TOURNAMENT_SERVER | string | Uninvestigated |
 
 ## Verified payload layouts (implemented packets)

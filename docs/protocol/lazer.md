@@ -121,7 +121,7 @@ stateful reconnects enabled:
 | Hub path | Purpose | Status (v0.4.3) |
 |---|---|---|
 | `/spectator` | Spectator sessions, score processing, replay upload | **Replay-upload subset implemented** (`BeginPlaySessionV2`, `SendFrameDataV2`, `EndPlaySessionV2`); live spectating not implemented (`StartWatchingUser` returns explicit error) |
-| `/multiplayer` | Lazer multiplayer rooms (playlist-based) | Not implemented — honest 404 on negotiate |
+| `/multiplayer` | Lazer multiplayer rooms (playlist-based) | Not implemented — honest 404 on negotiate. REST room discovery/details implemented (v0.6.0, docs/protocol/multiplayer.md §4); realtime hub sync future work |
 | `/metadata` | Beatmap metadata updates **and user presence** (`UserPresenceUpdated`/`FriendPresenceUpdated`) | **Implemented** (`nagoya-signalr` + gateway module; actual client connects) |
 | `/referee` | Tournament referee tooling | Not implemented — honest 404 on negotiate |
 
@@ -393,12 +393,19 @@ viewer's real pin state for their own scores. Persistence: migration
 - Persistence: migration 0011 `beatmapset_favourites`; service:
   `nagoya-core::FavouriteService` (restricted-user policy enforced).
 
-### Multiplayer rooms — `GET /api/v2/rooms`
+### Multiplayer rooms — `GET /api/v2/rooms`, `GET /api/v2/rooms/{id}`
 
-Contract: osu-web `Multiplayer\RoomsController@index` (bare array at
-the current API version). Bearer required. Nagoya has no multiplayer
-implementation, so the truthful listing is empty; the SignalR
-multiplayer hub remains an honest 404.
+Contract: osu-web `Multiplayer\RoomsController@index/@show` (bare array
+at the current API version; direct room object for show). Bearer
+required. Since v0.6.0 the endpoints are backed by the shared
+`nagoya-multiplayer` service: discovery with `mode`/`status` filters
+(fail-closed on unknown values), details, private rooms hidden from
+non-participants. JSON shape per ppy/osu @ `88a1332` `Room.cs` and
+osu-web `RoomTransformer` + multiplayer_rooms enum values; documented
+deviations (empty `playlist`, omitted `channel_id`, open-ended rooms,
+`type` from team mode) in `docs/protocol/multiplayer.md` §4. The
+SignalR multiplayer hub remains an honest 404 (realtime sync not
+implemented).
 
 ### Beatmap provider chain (operator-facing)
 

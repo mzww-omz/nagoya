@@ -412,11 +412,77 @@ Full capability matrix: `docs/research/lazer/in-app-audit.md`.
       teams — investigated, not implemented (no data model); documented
       gaps.
 
+## Milestone 13 — Social & Multiplayer (v0.6.0 branch `feat/v0.6.0`)
+
+Status: **implementation complete on `feat/v0.6.0` (2026-12-21)**;
+integration-tested with synthetic clients over real HTTP + live
+PostgreSQL. Actual-client verification of multiplayer flows is
+**NOT TESTED** in this environment (checklist in
+`docs/verification/actual-client-report.md`). Semantics: ADR-0016;
+protocol spec + state machine diagrams: `docs/protocol/multiplayer.md`.
+
+- [x] `nagoya-multiplayer` crate (P0): transport-independent shared
+      service — room creation/deletion, discovery with filtering,
+      public/private (password) rooms, join/leave/kick, host ownership
+      + deterministic migration (lowest occupied slot), 16 player
+      slots with lock/move, ready states, beatmap selection, ruleset +
+      match settings, freemod/required mods, teams, match countdown,
+      match lifecycle (Idle→Countdown→Playing→Results→Idle), live
+      score collection with validation + idempotent duplicates,
+      transactional match results with pending-retry, forfeit tracking
+      for mid-play departures, disconnect/reconnect with grace period,
+      periodic cleanup (grace expiry, max age, empty TTL), room chat
+      with retention, invites, per-action rate limits, room capacity
+      bound, authorization on every operation.
+- [x] Explicit ephemeral/durable split: authoritative room state in
+      service memory; match results + room chat durable via the
+      `MultiplayerRepository` port (migration 0012, memory +
+      PostgreSQL adapters; results written transactionally).
+- [x] Deterministic state machines with injected timestamps;
+      documented with diagrams in `docs/protocol/multiplayer.md` §2.
+- [x] 26 deterministic service integration tests (lifecycle,
+      concurrency, migration, authz, invalid transitions, duplicates,
+      reconnect, scoring/placements, forfeits, cleanup, capacity,
+      chat, discovery, pending-result retry) + live PostgreSQL tests.
+- [x] P1 stable: match structure + scoreframe codec (community-
+      verified layouts, independently derived golden bytes) and Bancho
+      gateway translation of the lobby/match packet set incl.
+      `#multiplayer` match chat, raw-forwarded score frames, invites;
+      4 wire-level HTTP integration tests. Tournament/spectator
+      packets remain unsupported (documented).
+- [x] P1 lazer: `GET /api/v2/rooms` + `GET /api/v2/rooms/{id}` backed
+      by the shared service (pinned-client JSON contract; documented
+      deviations); 6 HTTP integration tests. SignalR `/multiplayer`
+      hub remains an honest 404 (realtime sync future work, gated on
+      `research/lazer-multiplayer`).
+- [x] P2: persistent notifications (migration 0013) with unread
+      counts and recipient-scoped idempotent acknowledgment;
+      `GET /api/v2/notifications` bundle + `POST …/mark-read`;
+      service + live PostgreSQL tests.
+- [x] Room moderation and permission enforcement: host-only
+      operations, moderator override, restricted users treated as
+      nonexistent, rate limits, bounded rooms/slots/outboxes.
+- [x] nagoya-server wiring: one shared MultiplayerService for both
+      gateways; maintenance task ticks countdowns and runs cleanup.
+- [x] Docs: ADR-0016, `docs/protocol/multiplayer.md` (state machines +
+      contracts + deviations), compatibility matrix, packet registry,
+      architecture, roadmap, changelog, verification checklist.
+- [ ] Actual-client verification of multiplayer flows (stable match
+      UI, lazer rooms list) — NOT TESTED; requires a laboratory
+      environment.
+- [ ] Lazer SignalR `/multiplayer` hub (realtime room state sync,
+      playlist model) — future work gated on `research/lazer-
+      multiplayer` evidence; cross-client multiplayer requires it
+      plus actual-client verification.
+- [ ] Teams investigation (osu-web teams) — investigated, not
+      implemented (no data model); room-level team-vs-team supported.
+
 ## Later milestones (not part of v0.4.2)
 
 - Bancho TCP transport (port 13381-style listener).
-- Multiplayer rooms (stable protocol) and lazer SignalR
-  spectator/multiplayer hubs.
+- Lazer SignalR spectator/multiplayer hubs (realtime room state
+  sync, playlist model) — stable multiplayer packets and lazer REST
+  rooms are implemented in v0.6.0.
 - Spectator (stable frames + lazer hub), including the lazer
   spectator-hub replay upload transport.
 - Further stable coverage: score submission once an audited

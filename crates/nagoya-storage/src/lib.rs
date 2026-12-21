@@ -13,8 +13,11 @@
 #[cfg(feature = "postgres")]
 mod beatmap_cache;
 mod memory;
+mod multiplayer;
 #[cfg(feature = "postgres")]
 mod postgres;
+#[cfg(feature = "postgres")]
+mod postgres_multiplayer;
 #[cfg(feature = "postgres")]
 mod postgres_social;
 mod replay_blobs;

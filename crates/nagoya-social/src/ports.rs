@@ -58,6 +58,19 @@ pub struct NewModerationAction {
     pub expires_at: Option<Timestamp>,
 }
 
+/// The data required to persist a notification. The ID is assigned by
+/// the adapter.
+#[derive(Debug, Clone)]
+pub struct NewNotification {
+    pub user_id: UserId,
+    pub name: String,
+    pub object_type: Option<String>,
+    pub object_id: Option<i64>,
+    pub source_user_id: Option<UserId>,
+    pub details: String,
+    pub created_at: Timestamp,
+}
+
 /// Persistence port for the social graph, channels, messages, reports
 /// and moderation records.
 #[async_trait]
@@ -322,4 +335,38 @@ pub trait SocialRepository: Send + Sync {
 
     /// Revoke all active sessions of a user. Returns the number revoked.
     async fn revoke_user_sessions(&self, user_id: UserId) -> Result<u64, StorageError>;
+
+    // --- notifications (v0.6.0) ---
+
+    /// Persist a notification for a user, assigning the next ID.
+    async fn add_notification(
+        &self,
+        new: &NewNotification,
+    ) -> Result<crate::types::Notification, StorageError>;
+
+    /// A user's notifications, newest first, capped at `limit`. When
+    /// `unread_only` is set, only unacknowledged notifications are
+    /// returned.
+    async fn list_notifications(
+        &self,
+        user_id: UserId,
+        limit: u32,
+        unread_only: bool,
+    ) -> Result<Vec<crate::types::Notification>, StorageError>;
+
+    /// The number of unacknowledged notifications of a user.
+    async fn unread_notification_count(&self, user_id: UserId) -> Result<u64, StorageError>;
+
+    /// Acknowledge the given notifications of a user (idempotent;
+    /// notifications of other users are never touched). Returns the
+    /// number newly marked read.
+    async fn mark_notifications_read(
+        &self,
+        user_id: UserId,
+        ids: &[crate::types::NotificationId],
+    ) -> Result<u64, StorageError>;
+
+    /// Acknowledge all of a user's notifications. Returns the number
+    /// newly marked read.
+    async fn mark_all_notifications_read(&self, user_id: UserId) -> Result<u64, StorageError>;
 }

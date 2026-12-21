@@ -81,6 +81,10 @@ pub struct LazerGatewayState {
     /// endpoints and the `s=favourites` search filter (404 / fail
     /// closed).
     pub favourites: Option<Arc<nagoya_core::FavouriteService>>,
+    /// Multiplayer service (v0.6.0); `None` disables the room
+    /// endpoints (they respond 404). All room rules live in
+    /// `nagoya-multiplayer` — this gateway only translates HTTP.
+    pub multiplayer: Option<Arc<nagoya_multiplayer::MultiplayerService>>,
 }
 
 impl LazerGatewayState {
@@ -111,6 +115,7 @@ impl LazerGatewayState {
             beatmaps: None,
             replays: None,
             favourites: None,
+            multiplayer: None,
         }
     }
 
@@ -159,6 +164,16 @@ impl LazerGatewayState {
     /// blocks endpoints).
     pub fn with_social(mut self, social: Arc<SocialService>) -> Self {
         self.social = Some(social);
+        self
+    }
+
+    /// Attach the multiplayer service (enables the room endpoints,
+    /// v0.6.0).
+    pub fn with_multiplayer(
+        mut self,
+        multiplayer: Arc<nagoya_multiplayer::MultiplayerService>,
+    ) -> Self {
+        self.multiplayer = Some(multiplayer);
         self
     }
 

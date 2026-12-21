@@ -61,32 +61,87 @@ pub async fn seasonal_backgrounds() -> Response {
 /// The client uses `notification_endpoint` as the URL of its
 /// notifications WebSocket (`WebSocketNotificationsClientConnector`),
 /// which carries realtime chat events (`chat.start`,
-/// `chat.message.new`). Nagoya has no persistent notification store
-/// yet, so the list is empty; the endpoint URL is operator-configured
+/// `chat.message.new`). Since v0.6.0 the bundle carries the user's
+/// persistent notifications from the shared social service (unread
+/// count included); the endpoint URL is operator-configured
 /// ([`LazerGatewayState::notifications_ws_url`]).
+///
+/// Notification JSON contract: ppy/osu @ `88a1332` `APINotification`
+/// (`id`, `name`, `created_at`, `object_type`, `object_id` — a
+/// **string** in the client model, `source_user_id`, `is_read`,
+/// `details` — a JSON object) and `APINotificationsBundle`
+/// (`has_more`, `notifications`, `notification_endpoint`).
 pub async fn notifications(
     State(state): State<Arc<LazerGatewayState>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(response) = crate::chat::authenticate(&state, &headers).await {
-        return response;
+    let session = match crate::chat::authenticate(&state, &headers).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+
+    #[derive(Serialize)]
+    struct NotificationJson {
+        id: u64,
+        name: String,
+        created_at: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        object_type: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        object_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source_user_id: Option<i32>,
+        is_read: bool,
+        details: serde_json::Value,
     }
 
     #[derive(Serialize)]
     struct Bundle {
         has_more: bool,
-        notifications: [(); 0],
+        notifications: Vec<NotificationJson>,
         unread_count: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
         notification_endpoint: Option<String>,
     }
 
+    let (list, unread_count) = match &state.social {
+        Some(social) => {
+            let list = social
+                .list_notifications(session.user_id, 50, false)
+                .await
+                .unwrap_or_default();
+            let unread = social
+                .unread_notification_count(session.user_id)
+                .await
+                .unwrap_or(0);
+            (list, unread)
+        }
+        None => (Vec::new(), 0),
+    };
+
+    let notifications = list
+        .into_iter()
+        .map(|n| NotificationJson {
+            id: n.id.0,
+            name: n.name,
+            created_at: format!("{}+00:00", crate::me::unix_to_iso(n.created_at.unix())),
+            object_type: n.object_type,
+            // The client model types object_id as string.
+            object_id: n.object_id.map(|id| id.to_string()),
+            source_user_id: n.source_user_id.map(|u| u.get()),
+            is_read: n.is_read,
+            // details is a JSON object in the client model; fall back
+            // to an empty object for malformed stored text.
+            details: serde_json::from_str(&n.details).unwrap_or_else(|_| serde_json::json!({})),
+        })
+        .collect();
+
     let mut response = (
         StatusCode::OK,
         axum::Json(Bundle {
             has_more: false,
-            notifications: [],
-            unread_count: 0,
+            notifications,
+            unread_count,
             notification_endpoint: state.notifications_ws_url.clone(),
         }),
     )
@@ -97,6 +152,56 @@ pub async fn notifications(
         axum::http::HeaderValue::from_static("no-store"),
     );
     response
+}
+
+/// `POST /api/v2/notifications/mark-read` — notification
+/// acknowledgment (v0.6.0).
+///
+/// Contract: ppy/osu-web @ `110e9d0`
+/// `NotificationsController@markRead` (`Route::post('notifications/mark-read')`),
+/// which accepts notification IDs (or identity fields) and returns
+/// 204. Nagoya accepts a JSON body `{"ids": [...]}`; an absent or
+/// empty `ids` list acknowledges all of the user's notifications.
+/// Only the authenticated user's own notifications are affected.
+pub async fn mark_notifications_read(
+    State(state): State<Arc<LazerGatewayState>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let session = match crate::chat::authenticate(&state, &headers).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let Some(social) = &state.social else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    #[derive(serde::Deserialize, Default)]
+    struct MarkRead {
+        #[serde(default)]
+        ids: Vec<u64>,
+    }
+
+    let parsed: MarkRead = if body.is_empty() {
+        MarkRead::default()
+    } else {
+        serde_json::from_slice(&body).unwrap_or_default()
+    };
+
+    let result = if parsed.ids.is_empty() {
+        social.mark_all_notifications_read(session.user_id).await
+    } else {
+        let ids: Vec<nagoya_social::NotificationId> = parsed
+            .ids
+            .into_iter()
+            .map(nagoya_social::NotificationId)
+            .collect();
+        social.mark_notifications_read(session.user_id, &ids).await
+    };
+    match result {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 /// `POST /api/v2/chat/ack` — the chat/presence heartbeat.
@@ -183,22 +288,6 @@ pub async fn news() -> Response {
         }),
     )
         .into_response()
-}
-
-/// `GET /api/v2/rooms` — the multiplayer room listing (v0.5.0).
-///
-/// Contract: ppy/osu-web @ `110e9d0`
-/// `Multiplayer\RoomsController@index` (`Route::apiResource('rooms',
-/// ...['only' => ['index', ...]])`), which returns a bare JSON array
-/// of rooms at the current API version. Nagoya has no multiplayer
-/// implementation (the SignalR multiplayer hub answers an honest 404,
-/// docs/protocol/lazer.md), so the truthful listing is empty — no
-/// rooms exist. Authentication is required like osu-web's API group.
-pub async fn rooms(State(state): State<Arc<LazerGatewayState>>, headers: HeaderMap) -> Response {
-    if let Err(response) = crate::chat::authenticate(&state, &headers).await {
-        return response;
-    }
-    (StatusCode::OK, axum::Json(Vec::<()>::new())).into_response()
 }
 
 #[cfg(test)]

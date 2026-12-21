@@ -11,7 +11,9 @@ use crate::limits::{DecodeLimits, EncodeLimits};
 use crate::packet_id::ServerPacketId;
 use crate::primitive::{Reader, Writer};
 
-use super::types::{ChannelInfo, LoginReply, Message, UserPresence, UserStats};
+use super::types::{
+    ChannelInfo, LoginReply, Message, ScoreFrame, UserPresence, UserStats, WireMatch,
+};
 
 /// A decoded or to-be-encoded server packet.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +71,44 @@ pub enum ServerPacket {
     /// [`Self::UserDmBlocked`] (community-verified: bancho.py
     /// `target_silenced`).
     TargetIsSilenced(String),
+    // --- multiplayer (v0.6.0; layouts community-verified against
+    // bancho.py @ f10c03a3 app/packets.py writers) ---
+    /// 26 — match state update (match structure).
+    UpdateMatch(WireMatch),
+    /// 27 — a new match exists (match structure; sent to lobby
+    /// watchers on JOIN_LOBBY and on creation).
+    NewMatch(WireMatch),
+    /// 28 — a match was disposed (i32 match ID).
+    DisposeMatch(i32),
+    /// 36 — match join succeeded (match structure).
+    MatchJoinSuccess(WireMatch),
+    /// 37 — match join failed (empty payload).
+    MatchJoinFail,
+    /// 45 — all players loaded (enum member only in the reference;
+    /// honored as an empty payload).
+    AllPlayersLoaded,
+    /// 46 — the match started (match structure).
+    MatchStart(WireMatch),
+    /// 48 — live score update (score frame).
+    MatchScoreUpdate(ScoreFrame),
+    /// 50 — host transferred to the recipient (empty payload).
+    MatchTransferHost,
+    /// 53 — all players finished loading (empty payload).
+    MatchAllPlayersLoaded,
+    /// 57 — a player failed (i32 slot index).
+    MatchPlayerFailed(i32),
+    /// 58 — the match completed (empty payload).
+    MatchComplete,
+    /// 61 — skip the intro (empty payload).
+    MatchSkip,
+    /// 81 — a player skipped (i32 user ID, not slot index).
+    MatchPlayerSkipped(i32),
+    /// 88 — match invite (message-shaped payload).
+    MatchInvite(Message),
+    /// 91 — match password changed (osu! string).
+    MatchChangePassword(String),
+    /// 106 — the match was aborted (empty payload).
+    MatchAbort,
     /// A packet ID present in the registry but without an implemented
     /// structure. The raw payload is preserved.
     Unsupported(ServerPacketId, Vec<u8>),
@@ -103,6 +143,23 @@ impl ServerPacket {
             Self::AccountRestricted => ServerPacketId::AccountRestricted.as_u16(),
             Self::UserDmBlocked(_) => ServerPacketId::UserDmBlocked.as_u16(),
             Self::TargetIsSilenced(_) => ServerPacketId::TargetIsSilenced.as_u16(),
+            Self::UpdateMatch(_) => ServerPacketId::UpdateMatch.as_u16(),
+            Self::NewMatch(_) => ServerPacketId::NewMatch.as_u16(),
+            Self::DisposeMatch(_) => ServerPacketId::DisposeMatch.as_u16(),
+            Self::MatchJoinSuccess(_) => ServerPacketId::MatchJoinSuccess.as_u16(),
+            Self::MatchJoinFail => ServerPacketId::MatchJoinFail.as_u16(),
+            Self::AllPlayersLoaded => ServerPacketId::AllPlayersLoaded.as_u16(),
+            Self::MatchStart(_) => ServerPacketId::MatchStart.as_u16(),
+            Self::MatchScoreUpdate(_) => ServerPacketId::MatchScoreUpdate.as_u16(),
+            Self::MatchTransferHost => ServerPacketId::MatchTransferHost.as_u16(),
+            Self::MatchAllPlayersLoaded => ServerPacketId::MatchAllPlayersLoaded.as_u16(),
+            Self::MatchPlayerFailed(_) => ServerPacketId::MatchPlayerFailed.as_u16(),
+            Self::MatchComplete => ServerPacketId::MatchComplete.as_u16(),
+            Self::MatchSkip => ServerPacketId::MatchSkip.as_u16(),
+            Self::MatchPlayerSkipped(_) => ServerPacketId::MatchPlayerSkipped.as_u16(),
+            Self::MatchInvite(_) => ServerPacketId::MatchInvite.as_u16(),
+            Self::MatchChangePassword(_) => ServerPacketId::MatchChangePassword.as_u16(),
+            Self::MatchAbort => ServerPacketId::MatchAbort.as_u16(),
             Self::Unsupported(id, _) => id.as_u16(),
             Self::Unknown(id, _) => *id,
         }
@@ -141,6 +198,22 @@ impl ServerPacket {
                 sender_id: 0,
             }
             .encode(w),
+            Self::UpdateMatch(m)
+            | Self::NewMatch(m)
+            | Self::MatchJoinSuccess(m)
+            | Self::MatchStart(m) => m.encode(w),
+            Self::DisposeMatch(id) => w.write_i32(*id),
+            Self::MatchJoinFail
+            | Self::AllPlayersLoaded
+            | Self::MatchTransferHost
+            | Self::MatchAllPlayersLoaded
+            | Self::MatchComplete
+            | Self::MatchSkip
+            | Self::MatchAbort => Ok(()),
+            Self::MatchScoreUpdate(frame) => frame.encode(w),
+            Self::MatchPlayerFailed(slot) | Self::MatchPlayerSkipped(slot) => w.write_i32(*slot),
+            Self::MatchInvite(message) => message.encode(w),
+            Self::MatchChangePassword(password) => w.write_string(password),
             Self::Unsupported(_, payload) | Self::Unknown(_, payload) => w.write_raw(payload),
         }
     }
@@ -230,6 +303,29 @@ pub fn decode_server_packet(
             let message = Message::decode(&mut r)?;
             ServerPacket::TargetIsSilenced(message.recipient)
         }
+        Some(ServerPacketId::UpdateMatch) => ServerPacket::UpdateMatch(WireMatch::decode(&mut r)?),
+        Some(ServerPacketId::NewMatch) => ServerPacket::NewMatch(WireMatch::decode(&mut r)?),
+        Some(ServerPacketId::DisposeMatch) => ServerPacket::DisposeMatch(r.read_i32()?),
+        Some(ServerPacketId::MatchJoinSuccess) => {
+            ServerPacket::MatchJoinSuccess(WireMatch::decode(&mut r)?)
+        }
+        Some(ServerPacketId::MatchJoinFail) => ServerPacket::MatchJoinFail,
+        Some(ServerPacketId::AllPlayersLoaded) => ServerPacket::AllPlayersLoaded,
+        Some(ServerPacketId::MatchStart) => ServerPacket::MatchStart(WireMatch::decode(&mut r)?),
+        Some(ServerPacketId::MatchScoreUpdate) => {
+            ServerPacket::MatchScoreUpdate(ScoreFrame::decode(&mut r)?)
+        }
+        Some(ServerPacketId::MatchTransferHost) => ServerPacket::MatchTransferHost,
+        Some(ServerPacketId::MatchAllPlayersLoaded) => ServerPacket::MatchAllPlayersLoaded,
+        Some(ServerPacketId::MatchPlayerFailed) => ServerPacket::MatchPlayerFailed(r.read_i32()?),
+        Some(ServerPacketId::MatchComplete) => ServerPacket::MatchComplete,
+        Some(ServerPacketId::MatchSkip) => ServerPacket::MatchSkip,
+        Some(ServerPacketId::MatchPlayerSkipped) => ServerPacket::MatchPlayerSkipped(r.read_i32()?),
+        Some(ServerPacketId::MatchInvite) => ServerPacket::MatchInvite(Message::decode(&mut r)?),
+        Some(ServerPacketId::MatchChangePassword) => {
+            ServerPacket::MatchChangePassword(r.read_string()?)
+        }
+        Some(ServerPacketId::MatchAbort) => ServerPacket::MatchAbort,
         Some(other) => return Ok(ServerPacket::Unsupported(other, raw.payload.clone())),
         None => return Ok(ServerPacket::Unknown(raw.id, raw.payload.clone())),
     };
