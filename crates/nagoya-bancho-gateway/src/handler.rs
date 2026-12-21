@@ -129,6 +129,13 @@ pub struct BanchoGatewayState {
     /// Isolated legacy Rijndael-256-CBC provider (v0.4.3, ADR-0005);
     /// `None` keeps stable score submission disabled (honest 404).
     pub legacy_crypto: Option<Arc<nagoya_legacy_crypto::Rijndael256Provider>>,
+    /// The shared multiplayer service (v0.6.0). `None` keeps
+    /// multiplayer packets ignored. All room rules live in
+    /// `nagoya-multiplayer` — this gateway only translates packets.
+    pub multiplayer: Option<Arc<nagoya_multiplayer::MultiplayerService>>,
+    /// Bounded cache of raw score frames for raw-forwarding live
+    /// score updates (v0.6.0, bancho.py behavior).
+    pub multiplayer_score_frames: crate::multiplayer::ScoreFrameCache,
     pub config: BanchoGatewayConfig,
     activity: Mutex<ActivityTracker>,
 }
@@ -153,6 +160,8 @@ impl BanchoGatewayState {
             scores: None,
             replays: None,
             legacy_crypto: None,
+            multiplayer: None,
+            multiplayer_score_frames: crate::multiplayer::ScoreFrameCache::new(),
             config,
             activity: Mutex::new(ActivityTracker::default()),
         }
@@ -162,6 +171,16 @@ impl BanchoGatewayState {
     /// chat messaging for stable clients).
     pub fn with_social(mut self, social: Arc<SocialService>) -> Self {
         self.social = Some(social);
+        self
+    }
+
+    /// Attach the shared multiplayer service (enables multiplayer
+    /// packets for stable clients, v0.6.0).
+    pub fn with_multiplayer(
+        mut self,
+        multiplayer: Arc<nagoya_multiplayer::MultiplayerService>,
+    ) -> Self {
+        self.multiplayer = Some(multiplayer);
         self
     }
 
@@ -249,6 +268,9 @@ impl BanchoGatewayState {
             self.presence.sign_out(sid, uid);
             if let Some(social) = &self.social {
                 social.router().unregister_session(sid);
+            }
+            if let Some(multiplayer) = &self.multiplayer {
+                multiplayer.router().unregister_session(sid);
             }
             debug!(?sid, %uid, "pruned idle presence session");
         }
@@ -438,6 +460,12 @@ async fn build_login_response(
     if let Some(social) = &state.social {
         social.router().register_session(session.id, user.id);
     }
+    if let Some(multiplayer) = &state.multiplayer {
+        multiplayer.router().register_session(session.id, user.id);
+        let _ = multiplayer
+            .player_reconnected(user.id, nagoya_domain::Timestamp::now())
+            .await;
+    }
     state.note_activity(session.id, user.id);
     info!(%user.id, username = %user.username, client = %client_kind, "bancho login");
 
@@ -581,6 +609,14 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
                         .router()
                         .register_session(session.id, session.user_id);
                 }
+                if let Some(multiplayer) = &state.multiplayer {
+                    multiplayer
+                        .router()
+                        .register_session(session.id, session.user_id);
+                    let _ = multiplayer
+                        .player_reconnected(session.user_id, nagoya_domain::Timestamp::now())
+                        .await;
+                }
                 info!(
                     user_id = %session.user_id,
                     session_id = ?session.id,
@@ -674,7 +710,23 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
                 handle_channel_part(&state, session.user_id, &name, &mut responses).await;
             }
             ClientPacket::SendPublicMessage(message) => {
-                handle_public_message(&state, session.user_id, &message, &mut responses).await;
+                if crate::multiplayer::is_match_chat(message.recipient.trim()) {
+                    // Match chat (wire name #multiplayer) routes to the
+                    // room-scoped multiplayer chat, not social channels.
+                    if let Some(multiplayer) = &state.multiplayer {
+                        if let Err(err) = crate::multiplayer::send_match_chat(
+                            multiplayer,
+                            session.user_id,
+                            &message.text,
+                        )
+                        .await
+                        {
+                            debug!(%err, "match chat rejected");
+                        }
+                    }
+                } else {
+                    handle_public_message(&state, session.user_id, &message, &mut responses).await;
+                }
             }
             ClientPacket::SendPrivateMessage(message) => {
                 handle_private_message(&state, session.user_id, &message, &mut responses).await;
@@ -699,9 +751,16 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
                     }
                 }
             }
-            // Multiplayer/spectator packets remain unimplemented
-            // (docs/compatibility.md).
-            ClientPacket::Unsupported(_, _) | ClientPacket::Unknown(_, _) => {}
+            // Multiplayer packets (v0.6.0) translate to the shared
+            // multiplayer service; spectator and tournament packets
+            // remain unsupported (docs/compatibility.md).
+            other => {
+                if !crate::multiplayer::handle_packet(&state, &session, &other, &mut responses).await
+                {
+                    // Unsupported/Unknown and unimplemented packets are
+                    // ignored (reference behavior for unknown IDs).
+                }
+            }
         }
     }
 
@@ -710,6 +769,15 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
         state.presence.sign_out(session.id, session.user_id);
         if let Some(social) = &state.social {
             social.router().unregister_session(session.id);
+        }
+        if let Some(multiplayer) = &state.multiplayer {
+            multiplayer.router().unregister_session(session.id);
+            // Mark disconnected only when no session remains online.
+            if state.presence.get(session.user_id).is_none() {
+                let _ = multiplayer
+                    .player_disconnected(session.user_id, nagoya_domain::Timestamp::now())
+                    .await;
+            }
         }
         state.forget_activity(session.id);
         info!(%session.user_id, "bancho logout");
@@ -809,6 +877,9 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
             }
         }
     }
+
+    // Translate queued multiplayer events for this session.
+    crate::multiplayer::drain_events(&state, &session, &mut responses).await;
 
     match encode_response(&responses, &state.config) {
         Ok(body) => (StatusCode::OK, body).into_response(),

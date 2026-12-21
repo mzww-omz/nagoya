@@ -1228,6 +1228,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         bancho_config,
     )
     .with_social(social.clone())
+    .with_multiplayer(multiplayer.clone())
     .with_beatmaps(beatmap_provider.clone())
     .with_ranking(ranking_service.clone())
     .with_scores(score_service.clone());
