@@ -285,6 +285,15 @@ async fn profile_response(
     };
 
     let mut body = crate::models::user_compact_json(&state, &user);
+    // osu-web `UserTransformer` emits the ordered profile sections and
+    // the client only renders sections listed here. Nagoya lists only
+    // the sections it can back with real data: `top_ranks` (pinned /
+    // best / firsts score listings) and `historical` (recent plays,
+    // implemented by the score listing endpoint). Sections requiring
+    // unimplemented endpoints/fields (`me`, `recent_activity`,
+    // `medals`, `beatmaps`, `kudosu`) are omitted rather than emitting
+    // broken or fabricated panels.
+    body["profile_order"] = serde_json::json!(["top_ranks", "historical"]);
     // Statistics for the requested ruleset (default osu) and the
     // ruleset-keyed map — both from real stored PlayerStatistics.
     let default_ruleset = ruleset.unwrap_or(nagoya_domain::Ruleset::Osu);
@@ -302,36 +311,50 @@ async fn profile_response(
         }
     }
     body["statistics_rulesets"] = crate::models::statistics_rulesets_json(&state, user.id).await;
-    // The pinned count the profile page reads, from real pin rows.
-    body["scores_pinned_count"] = serde_json::json!(count_pinned(&state, user.id).await);
+    // Score counts the profile page reads (`UserCombinedCounts` /
+    // `UserCompactTransformer` includes): real totals from the same
+    // listing queries the tabs load, scoped to the requested ruleset
+    // (osu-web `profileCount()->get(..., $this->mode)`).
+    for (field, kind) in [
+        ("scores_best_count", nagoya_core::UserScoreKind::Best),
+        ("scores_first_count", nagoya_core::UserScoreKind::Firsts),
+        ("scores_recent_count", nagoya_core::UserScoreKind::Recent),
+        ("scores_pinned_count", nagoya_core::UserScoreKind::Pinned),
+    ] {
+        body[field] =
+            serde_json::json!(count_user_scores(&state, user.id, default_ruleset, kind).await);
+    }
     (StatusCode::OK, axum::Json(body)).into_response()
 }
 
-/// The number of the user's pinned scores (all rulesets; the profile
-/// count is not ruleset-filtered on osu-web either).
-async fn count_pinned(state: &LazerGatewayState, user_id: UserId) -> u64 {
+/// Number of entries in one of a user's score listings for a ruleset
+/// (Vanilla/Lazer bucket, the same queries `get_user_scores` serves).
+async fn count_user_scores(
+    state: &LazerGatewayState,
+    user_id: UserId,
+    ruleset: nagoya_domain::Ruleset,
+    kind: nagoya_core::UserScoreKind,
+) -> u64 {
     let Some(ranking) = state.ranking.as_ref() else {
         return 0;
     };
-    let mut total = 0u64;
-    for ruleset in nagoya_domain::Ruleset::ALL {
-        let query = nagoya_core::UserScoresQuery {
-            user_id,
-            ruleset,
-            category: nagoya_domain::RankingCategory::Vanilla,
-            partition: nagoya_domain::RankingPartition::Lazer,
-            kind: nagoya_core::UserScoreKind::Pinned,
-            include_fails: false,
-            page: nagoya_ranking::PageRequest {
-                offset: 0,
-                limit: 1,
-            },
-        };
-        if let Ok(page) = ranking.user_scores(&query).await {
-            total += page.total;
-        }
-    }
-    total
+    let query = nagoya_core::UserScoresQuery {
+        user_id,
+        ruleset,
+        category: nagoya_domain::RankingCategory::Vanilla,
+        partition: nagoya_domain::RankingPartition::Lazer,
+        kind,
+        include_fails: false,
+        page: nagoya_ranking::PageRequest {
+            offset: 0,
+            limit: 1,
+        },
+    };
+    ranking
+        .user_scores(&query)
+        .await
+        .map(|page| page.total)
+        .unwrap_or(0)
 }
 
 /// `GET /api/v2/search?mode=user&query=…` — user search (v0.5.0).

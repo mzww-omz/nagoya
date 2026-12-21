@@ -81,6 +81,11 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // 110e9d0 UsersController@show/@scores, HomeController@search.
         // Static segments (lookup) take priority over {user}.
         .route("/api/v2/users/{user}", get(users::get_user))
+        // The pinned client omits the ruleset segment as a trailing
+        // slash (`users/{id}/?key=id`) when no ruleset is selected
+        // (ppy/osu `GetUserRequest.Target`); axum treats that as a
+        // distinct path.
+        .route("/api/v2/users/{user}/", get(users::get_user))
         .route(
             "/api/v2/users/{user}/{mode}",
             get(users::get_user_with_mode),
