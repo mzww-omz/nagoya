@@ -1701,6 +1701,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nagoya-multiplayer"
+version = "0.4.2"
+dependencies = [
+ "async-trait",
+ "nagoya-core",
+ "nagoya-domain",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "nagoya-performance"
 version = "0.4.2"
 dependencies = [
@@ -1786,6 +1798,7 @@ dependencies = [
  "nagoya-beatmaps",
  "nagoya-core",
  "nagoya-domain",
+ "nagoya-multiplayer",
  "nagoya-performance",
  "nagoya-ranking",
  "nagoya-scoring",
