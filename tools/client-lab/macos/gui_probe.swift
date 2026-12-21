@@ -182,6 +182,19 @@ func postMouse(_ type: CGEventType, _ point: CGPoint) {
     guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else {
         fail("failed to create mouse event")
     }
+    // Real monotonic timestamps and motion deltas: SDL-based clients
+    // (osu!lazer) otherwise drop synthetic motion events carrying
+    // timestamp 0 / zero deltas. Deltas are relative to the current
+    // cursor location so real pointer motion between synthetic events
+    // stays in sync.
+    event.timestamp = DispatchTime.now().uptimeNanoseconds
+    if type == .mouseMoved || type == .leftMouseDragged {
+        let previous = CGEvent(source: nil)?.location ?? point
+        let dx = max(-32767.0, min(32767.0, Double(point.x - previous.x)))
+        let dy = max(-32767.0, min(32767.0, Double(point.y - previous.y)))
+        event.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx))
+        event.setIntegerValueField(.mouseEventDeltaY, value: Int64(dy))
+    }
     event.post(tap: .cghidEventTap)
 }
 
@@ -259,6 +272,15 @@ func commandInput(_ args: [String]) {
             postMouse(.leftMouseUp, point)
         }
         jsonOut(["ok": true, "action": action, "x": x, "y": y])
+    case "warp":
+        // Move the system cursor without generating a synthetic event;
+        // used to re-synchronise the OS cursor with a client's tracked
+        // pointer position between injected events.
+        guard args.count >= 3, let x = Double(args[1]), let y = Double(args[2]) else {
+            fail("usage: input warp <x> <y>")
+        }
+        CGWarpMouseCursorPosition(CGPoint(x: x, y: y))
+        jsonOut(["ok": true, "action": "warp", "x": x, "y": y])
     case "key":
         guard args.count >= 2, let code = UInt16(args[1]) else {
             fail("usage: input key <keycode> [--cmd] [--shift] [--option] [--control]")
@@ -273,6 +295,21 @@ func commandInput(_ args: [String]) {
             default: break
             }
         }
+        // Hold the physical modifier keys alongside the flags: SDL-based
+        // clients (osu!lazer) read modifier state from key events, not
+        // only from the flags on the chorded key event.
+        var modifierKeys: [UInt16] = []
+        if flags.contains(.maskCommand) { modifierKeys.append(55) }
+        if flags.contains(.maskShift) { modifierKeys.append(56) }
+        if flags.contains(.maskAlternate) { modifierKeys.append(58) }
+        if flags.contains(.maskControl) { modifierKeys.append(59) }
+        for modifierKey in modifierKeys {
+            if let down = CGEvent(keyboardEventSource: nil, virtualKey: modifierKey, keyDown: true) {
+                down.flags = flags
+                down.post(tap: .cghidEventTap)
+                usleep(20_000)
+            }
+        }
         if let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
            let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) {
             down.flags = flags
@@ -280,6 +317,12 @@ func commandInput(_ args: [String]) {
             down.post(tap: .cghidEventTap)
             usleep(30_000)
             up.post(tap: .cghidEventTap)
+        }
+        for modifierKey in modifierKeys.reversed() {
+            if let up = CGEvent(keyboardEventSource: nil, virtualKey: modifierKey, keyDown: false) {
+                up.post(tap: .cghidEventTap)
+                usleep(20_000)
+            }
         }
         jsonOut(["ok": true, "action": "key", "keycode": Int(code)])
     case "type":

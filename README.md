@@ -4,24 +4,38 @@
 osu!stable and osu!lazer — the server engine of the **oss!** project.
 Nagoya is an interoperability server, not a replacement for the game client.
 
-- Status: **v0.4.3 verification branch (`verify/v0.4.3`) — Gameplay
-  Completion & Operational Hardening** (2026-12-20/21; feature branch
-  `feat/v0.4.3` is already merged into `main`): stable score submission
-  through the isolated Bouncy Castle Rijndael-256 provider and lazer
-  spectator-hub replay upload/retrieval are now **actual-client
-  verified** on the macOS lab (live Stable submissions 235/236/239 with
-  charts/PB/leaderboard and `osu-getreplay.php` playback; live Lazer
-  scores 237/238 uploaded, fresh-home replay 238 downloaded/played in
-  ReplayPlayer). Two simultaneous actual Stable + Lazer clients,
-  shared presence/chat/read state, stable-presence bridge + user lookup
-  (`/api/v2/users/lookup`), server restart recovery and legacy-provider
-  failure/recovery (503 → 200) are verified. Original diagnostic skin
-  fixture comparison is in
+- Status: **v0.5.0 verification branch (`verify/v0.5.0`) — Lazer In-App
+  Experience** (2026-12-21; based on `feat/v0.5.0-in-app`): actual
+  osu!lazer verified dashboard/online presence, own/empty/ruleset
+  profiles (after fixing the trailing-slash route, `profile_order` and
+  real score counts), user search, Best/Firsts/Recent/Pinned listings +
+  pagination, performance/score rankings + open profile, score
+  tooltip/results details, F1 replay download → `ReplayPlayer`,
+  favourite/unfavourite + `s=favourites` search + restart persistence,
+  and local provider/discovery/search/details plus live provider-chain
+  fallback/bounds/checksum checks. Regression re-verified on the
+  actual clients: Stable social suite + score **245**, Lazer gameplay
+  score **242** + SignalR replay upload, cross-client chat/presence/
+  shared auto-read state and server restart recovery. Disclosed gaps:
+  score pin/unpin UI **BLOCKED** (absent in pinned client; owner API +
+  profile Pinned rendering verified), `include_fails` actual rendering
+  **NOT TESTED**, rankings page control absent upstream,
+  `GET /api/v2/scores/{id}` not called by the client. Full matrix:
+  [v0.5.0-in-app.md](docs/verification/v0.5.0-in-app.md); details and
+  earlier v0.4.3 evidence:
+  [actual-client verification report](docs/verification/actual-client-report.md).
+- Previous status: **v0.4.3 — Gameplay Completion & Operational
+  Hardening** (2026-12-20/21; feature branch already merged into `main`):
+  stable score submission through the isolated Bouncy Castle
+  Rijndael-256 provider and lazer spectator-hub replay upload/retrieval
+  were actual-client verified (Stable 235/236/239; Lazer 237/238),
+  two simultaneous actual clients, shared presence/chat/read state,
+  user lookup, restart recovery and legacy-provider failure/recovery.
+  Original diagnostic skin fixture comparison is in
   [client-skin-conformance.md](docs/verification/client-skin-conformance.md)
   (audio F05 BLOCKED/NOT TESTED; mania F06 actual gameplay NOT TESTED).
   Rust-first-not-Rust-only policy is recorded in AGENTS.md §5 / ADR-0005
-  with ADRs 0013–0014. Details and honest limits:
-  [actual-client verification report](docs/verification/actual-client-report.md).
+  with ADRs 0013–0014.
 - Previous status: **v0.4.2 — macOS Stable laboratory & interoperability**
   (2026-12-20): the full lazer chain (login → beatmap selection →
   gameplay → score submission → personal best → leaderboard) remains
@@ -109,17 +123,21 @@ cargo test --workspace --all-features
   `GET/POST /api/v2/chat/channels…`, `POST /api/v2/chat/new`,
   `GET /api/v2/chat/updates`, `GET/POST /api/v2/friends`,
   `GET/POST /api/v2/blocks`),
-  in-app experience endpoints (v0.5.0, integration-tested:
+  in-app experience endpoints (v0.5.0, **actual-client verified** on
+  `verify/v0.5.0`:
   `GET /api/v2/users/{user}/{mode?}` profiles,
   `GET /api/v2/search?mode=user`,
   `GET /api/v2/users/{user}/scores/{best|recent|firsts|pinned}`,
   `GET /api/v2/rankings/{mode}/{performance|score}`,
-  `GET /api/v2/scores/{id}` details,
-  `PUT/DELETE /api/v2/score-pins/{id}`,
+  `GET /api/v2/scores/{id}` details (integration/direct HTTP; client
+  renders inline details),
+  `PUT/DELETE /api/v2/score-pins/{id}` (API/profile reflection verified;
+  client pin UI BLOCKED),
   `POST /api/v2/beatmapsets/{id}/favourites` +
   `GET /api/v2/me/beatmapset-favourites`, honest empty
   `GET /api/v2/rooms`; capability matrix:
-  `docs/research/lazer/in-app-audit.md`)
+  `docs/research/lazer/in-app-audit.md`, verification matrix:
+  `docs/verification/v0.5.0-in-app.md`)
 - Shared social layer (v0.3.0): persistent friends, blocks, mutes,
   public/private channels, direct messages, reports and auditable
   moderation — one `nagoya-social` service consumed by both gateways
