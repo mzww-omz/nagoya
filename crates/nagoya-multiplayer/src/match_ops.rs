@@ -478,8 +478,10 @@ impl MultiplayerService {
     /// Finalize a match when every occupied slot is terminal:
     /// `Playing → Results`, persist the result transactionally, and
     /// deliver `MatchCompleted`. Forfeit entries of players removed
-    /// mid-play (retained on the room) are included. Returns the
-    /// persisted result when the match finalized in this call.
+    /// mid-play (retained on the room) are included; a room emptied
+    /// by a final mid-play departure finalizes from those retained
+    /// entries alone. Returns the persisted result when the match
+    /// finalized in this call.
     pub(crate) async fn try_finalize(
         &self,
         room_id: RoomId,
@@ -490,7 +492,12 @@ impl MultiplayerService {
             let Some(room) = inner.rooms.get_mut(&room_id) else {
                 return Ok(None);
             };
-            if room.phase != MatchPhase::Playing || !room.all_terminal() {
+            // A room emptied by a final mid-play departure has no
+            // occupied slots left; its retained forfeit entries still
+            // constitute a complete result.
+            let all_done =
+                room.all_terminal() || (room.is_empty() && !room.forfeited.is_empty());
+            if room.phase != MatchPhase::Playing || !all_done {
                 return Ok(None);
             }
             let entries = Self::build_entries(room);
