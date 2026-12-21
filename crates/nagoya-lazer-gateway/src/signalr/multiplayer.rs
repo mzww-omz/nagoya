@@ -267,23 +267,21 @@ impl Hub for MultiplayerHub {
                             .unwrap_or(nagoya_domain::Ruleset::Osu);
                     settings.beatmap_id = nagoya_domain::BeatmapId::new(first.beatmap_id as u64);
                 }
-                let room = match multiplayer.create_room(user_id, settings, now).await {
-                    Ok(room) => room,
-                    Err(err) => return map_error(&err),
-                };
+                let mut items = Vec::with_capacity(input.playlist.len());
                 for item in &input.playlist {
-                    let domain_item = match item.to_domain(0, user_id) {
-                        Ok(item) => item,
+                    match item.to_domain(0, user_id) {
+                        Ok(domain_item) => items.push(domain_item),
                         Err(err) => return codec_error(err),
-                    };
-                    if let Err(err) = multiplayer
-                        .add_playlist_item(user_id, room.id, domain_item, now)
-                        .await
-                    {
-                        return map_error(&err);
                     }
                 }
-                match multiplayer.get_full_room(user_id, room.id).await {
+                // Creation-time items go in without per-item pushes:
+                // the response snapshot already carries them, and
+                // upstream clients would apply queued pushes on top of
+                // it (duplicating the items client-side).
+                match multiplayer
+                    .create_room_with_playlist(user_id, settings, items, now)
+                    .await
+                {
                     Ok(room) => CompletionResult::Value(codec::encode_room_snapshot(&room)),
                     Err(err) => map_error(&err),
                 }

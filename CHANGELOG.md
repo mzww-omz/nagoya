@@ -9,11 +9,14 @@ ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 v0.7.0 matures the v0.6.0 multiplayer foundation: 16 audited stable
 multiplayer defects fixed, the researched lazer SignalR `/multiplayer`
 hub implemented on the shared `MultiplayerService`, the room REST
-surface completed, and 7 notification defects fixed. All new and
-changed behavior is **integration-tested** (synthetic clients over
-real HTTP + WebSocket + live PostgreSQL; codec byte-exact against the
-independent research fixtures); actual-client verification of
-multiplayer flows remains **NOT TESTED** (see
+surface completed, and 7 notification defects fixed. New and changed
+behavior is integration-tested (synthetic clients over real
+HTTP + WebSocket + live PostgreSQL; codec byte-exact against the
+independent research fixtures), and the lazer login, hub connect,
+lounge listing and room creation flows are **actual-client verified**
+(2026-12-21 lab run, which also found and fixed one real defect —
+see Fixed); stable actual-client and full match-journey verification
+remain NOT TESTED/BLOCKED (see
 `docs/verification/actual-client-report.md`, v0.7.0 section).
 Semantics and deviations: `docs/protocol/multiplayer.md` §4, ADR-0016
 amendments and ADR-0018.
@@ -70,6 +73,15 @@ amendments and ADR-0018.
   error responses, honest `has_more`, restricted-user policy,
   details validation, idempotent creation with migration 0014,
   retention prune port).
+- **Lazer room creation crashed the actual client** (found during
+  the 2026-12-21 actual-client lab run): creation-time playlist
+  items were pushed as `PlaylistItemAdded` events while the
+  `CreateRoom` invocation was in flight, and upstream clients apply
+  such queued pushes on top of the response snapshot — duplicating
+  the items and crashing on `CurrentPlaylistItem`'s `Single(...)`.
+  Fixed with atomic `create_room_with_playlist` (no per-item pushes
+  at creation; hub and REST create both use it), regression-tested,
+  and re-verified with the actual client (room creates and renders).
 
 ### Notification defect fixes (detail, merged from `fix/v07-notifications`)
 

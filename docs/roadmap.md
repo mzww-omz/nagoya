@@ -481,8 +481,13 @@ protocol spec + state machine diagrams: `docs/protocol/multiplayer.md`.
 
 Status: **implementation complete on `feat/v0.7.0`**; integration-tested
 with synthetic clients over real HTTP + WebSocket + live PostgreSQL.
-Actual-client verification of multiplayer flows is **NOT TESTED** in
-this environment (v0.7.0 section in
+Actual-client verification (2026-12-21 lab run, actual osu!lazer):
+login, `/signalr/multiplayer` negotiate + connect, lounge room list
+and hub room creation **PASS**; that run found and fixed one real
+defect (creation-time playlist duplicate pushes crashing the client).
+Ready-up/match journey **BLOCKED** by lab content state (beatmap .osz
+not downloaded client-side); stable actual-client and reconnect
+flows **NOT TESTED** (v0.7.0 section in
 `docs/verification/actual-client-report.md`). Semantics and deviations:
 `docs/protocol/multiplayer.md` §4, ADR-0016 amendments, ADR-0018.
 

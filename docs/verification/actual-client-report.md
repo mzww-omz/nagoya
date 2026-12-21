@@ -932,18 +932,61 @@ service tests. Full workspace suite green.
 ## v0.7.0 — Multiplayer Maturity & Compatibility (feat/v0.7.0) — verification record (2026-12-21)
 
 Scope: stable multiplayer defect fixes (16), the lazer SignalR
-`/multiplayer` hub, room REST completion, notification hardening (7).
+`/multiplayer` hub, room REST completion, notification hardening (7),
+plus one actual-client-found defect fixed during this session's lab
+run (creation-time playlist pushes, see below).
 Semantics/deviations: `docs/protocol/multiplayer.md` §4, ADR-0018.
+
+Lab environment: Xvfb display, lab TLS proxy, the v0.7.0 release
+binary against a disposable PostgreSQL lab database; actual osu!lazer
+debug build from the pinned ppy/osu @ `88a1332` source with the
+recorded lab-only endpoint patch (`tools/client-lab/`). Test accounts
+were session-local lab accounts; credentials were never committed.
 
 | # | Scenario | Method | Status |
 |---|----------|--------|--------|
-| 1 | Stable multiplayer flows (lobby, create/join, ready/start, scores, completion, chat, host migration, passwords, reconnect) with actual osu!stable clients | actual client lab | NOT TESTED (no lab run this session; synthetic wire + service suites green) |
-| 2 | Lazer lounge: rooms list renders created rooms (`GET /api/v2/rooms?category=realtime`) | actual osu!lazer | NOT TESTED |
-| 3 | Lazer: create/join a realtime room through the `/signalr/multiplayer` hub; snapshots and callbacks render | actual osu!lazer | NOT TESTED |
-| 4 | Lazer: ready → start → play → results through the hub | actual osu!lazer | NOT TESTED (room score REST routes deferred, so a full actual match journey is not yet possible) |
-| 5 | Lazer: reconnect mid-room returns a fresh snapshot (idempotent rejoin) | actual osu!lazer | NOT TESTED (integration-tested synthetically) |
-| 6 | Notifications bundle renders; mark-read clears unread | actual osu!lazer | NOT TESTED |
-| 7 | Cross-client multiplayer (stable + lazer in one room) | two actual clients | NOT CLAIMED — shared service/router only; wire interop unverified |
+| 1 | Stable multiplayer flows (lobby, create/join, ready/start, scores, completion, chat, host migration, passwords, reconnect) with actual osu!stable clients | actual client lab | NOT TESTED (stable not installed in the lab wineprefix this session; synthetic wire + service suites green) |
+| 2 | Lazer OAuth login with the client's real token request (multipart/form-data incl. `client_secret`/`scope`) | actual osu!lazer | PASS (2026-12-21; password grant 200, `GET /api/v2/me` + chat REST 200 as the lab user) |
+| 3 | Lazer `/signalr/multiplayer` negotiate + WebSocket + SignalR handshake | actual osu!lazer | PASS (negotiate 200 — honest 404 before v0.7.0; client log `OnlineMultiplayerClient connected!`) |
+| 4 | Lazer lounge: rooms list renders (`GET /api/v2/rooms?category=realtime`) | actual osu!lazer | PASS (200, lounge UI rendered) |
+| 5 | Lazer: create a realtime room through the hub; snapshot renders (participants, playlist queue, chat) | actual osu!lazer | PASS after fixing the defect below (room UI rendered, no client crash) |
+| 6 | Lazer: ready → start → play → results through the hub | actual osu!lazer | BLOCKED (lab content state: the client had not downloaded the beatmap .osz locally, so it refused to ready up — "Beatmap not downloaded"; not a server failure). Room score REST routes are also deferred, so a full actual match journey is not yet possible |
+| 7 | Lazer: reconnect mid-room returns a fresh snapshot (idempotent rejoin) | actual osu!lazer | NOT TESTED (integration-tested synthetically) |
+| 8 | Notifications bundle renders; mark-read clears unread | actual osu!lazer | NOT TESTED |
+| 9 | Cross-client multiplayer (stable + lazer in one room) | two actual clients | NOT CLAIMED — shared service/router only; wire interop unverified |
+
+### Actual-client defect found and fixed this session
+
+The first actual-client room-creation attempt **crashed the client**:
+`System.InvalidOperationException: Sequence contains more than one
+matching element` in `MultiplayerRoom.CurrentPlaylistItem`
+(`.Single(item => item.ID == Settings.PlaylistItemId)`), via
+`MultiplayerRoomPanel.onRoomUpdated`.
+
+Root cause: the server pushed `PlaylistItemAdded` for creation-time
+playlist items while the `CreateRoom` invocation was still in flight.
+Upstream clients queue pushes that arrive during an invocation and
+apply them **on top of** the response snapshot once the join
+completes — so the item existed twice client-side with the same ID.
+
+Fix: `MultiplayerService::create_room_with_playlist` creates the room
+and inserts the initial items atomically **without per-item realtime
+events** (the response snapshot already carries them; no other
+participants exist yet, so no notification is lost). `create_room`
+delegates to it; both the hub `CreateRoom` handler and
+`POST /api/v2/rooms` use it. Regression test:
+`create_room_playlist_items_are_not_pushed_to_the_creator`
+(`nagoya-lazer-gateway/tests/multiplayer_hub.rs`). Re-verified with
+the actual client: room created and rendered, zero unhandled
+exceptions.
+
+### Observed gaps (honest, not claimed)
+
+- `GET /api/v2/beatmaps/?ids[]=…` (batch beatmap lookup) is not
+  implemented (honest 404). Observed effect in the actual client: the
+  room shows "currently playing unknown beatmap", the playlist panel
+  renders without metadata, and the player status stays "no map".
+- See row 6 for the ready-up blocker.
 
 Integration-tested evidence (this session, all green):
 
@@ -954,12 +997,12 @@ Integration-tested evidence (this session, all green):
   incl. 13 new regression tests for the 16 fixed defects.
 - Lazer hub: 11 codec golden/round-trip tests byte-exact against the
   independent research fixtures
-  (`nagoya-lazer-gateway/tests/multiplayer_codec.rs`); 7 hub
+  (`nagoya-lazer-gateway/tests/multiplayer_codec.rs`); 8 hub
   integration tests over real HTTP + WebSocket covering create/join/
   leave, the full ready→countdown→play→finish→results lifecycle,
   host transfer, kick, rolls, password join, unsupported-method
-  errors, malformed input and reconnect/rejoin
-  (`nagoya-lazer-gateway/tests/multiplayer_hub.rs`).
+  errors, malformed input, reconnect/rejoin and the creation-push
+  regression (`nagoya-lazer-gateway/tests/multiplayer_hub.rs`).
 - Lazer REST: 13 HTTP scenarios (`nagoya-lazer-gateway/tests/
   multiplayer_rooms.rs`) covering public discovery, researched
   filters, creation, join/part/close, validation errors, realtime
@@ -968,11 +1011,12 @@ Integration-tested evidence (this session, all green):
   PostgreSQL (malformed mark-read 400, honest 404/500, has_more,
   restricted users, details validation, idempotent creation via
   migration 0014, retention prune).
-- Full workspace suite green; clippy `-D warnings` clean; fmt clean.
+- Live PostgreSQL suite (`nagoya-storage`, `NAGOYA_TEST_DATABASE_URL`
+  against a disposable container): all suites green.
+- Full workspace suite green; clippy `-D warnings` clean; fmt clean;
+  release build green.
 
-Honest limitations: no actual-client run was performed this session;
-all multiplayer compatibility statements remain at the
-integration-tested evidence level (ADR-0006). Room score
-token/submission, leaderboard and events REST routes are not
-implemented, so a complete actual lazer match journey is not yet
-possible even in a lab.
+Evidence levels (ADR-0006): rows 2–5 are actual-client PASS for the
+specific flows listed; everything else remains at the
+integration-tested level or NOT TESTED/BLOCKED as marked. No
+compatibility claim is made from synthetic tests alone.

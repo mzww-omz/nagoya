@@ -10,13 +10,15 @@
 //! All rules are enforced here, once: host/owner authorization, phase
 //! restrictions, bounds and validation. Gateways only map wire types.
 
+use std::sync::atomic::Ordering;
+
 use nagoya_domain::{
-    BeatmapId, MatchPhase, PlaylistError, PlaylistItem, RoomId, RoomState, SlotState, Timestamp,
-    UserId, MAX_SLOTS,
+    BeatmapId, MatchPhase, MultiplayerRoom, PlaylistError, PlaylistItem, RoomId, RoomSettings,
+    RoomState, SlotState, Timestamp, UserId, MAX_SLOTS,
 };
 
 use crate::router::MultiplayerEvent;
-use crate::service::{MultiplayerError, MultiplayerService};
+use crate::service::{BucketKind, MultiplayerError, MultiplayerService};
 
 /// The details an invitee needs to join a room directly (the lazer
 /// `Invited` callback carries the room password). Returned only for
@@ -38,6 +40,66 @@ pub const MAX_ROLL_MAX: u32 = 100;
 /// Default roll maximum when the client sends none.
 pub const DEFAULT_ROLL_MAX: u32 = 100;
 
+/// Insert a playlist item into a locked room, assigning the
+/// server-owned fields (id, order, expiry, played time, owner).
+///
+/// Shared by [`MultiplayerService::add_playlist_item`] (in-room adds,
+/// which notify participants) and
+/// [`MultiplayerService::create_room_with_playlist`] (creation-time
+/// items, which must not emit per-item events — see there). All
+/// host/phase/capacity rules are enforced here, once.
+fn insert_playlist_item_locked(
+    room: &mut MultiplayerRoom,
+    actor: UserId,
+    mut item: PlaylistItem,
+    now: Timestamp,
+) -> Result<PlaylistItem, MultiplayerError> {
+    item.validate()?;
+    if let Some(attempts) = item.max_attempts {
+        if attempts == 0 || attempts > RoomSettings::MAX_ATTEMPTS_LIMIT {
+            return Err(PlaylistError::BadMaxAttempts.into());
+        }
+    }
+    if room.host != actor {
+        return Err(MultiplayerError::NotHost);
+    }
+    if room.state != RoomState::Open || room.phase != MatchPhase::Idle {
+        return Err(MultiplayerError::InvalidTransition(
+            "playlist items can only be added while the room is open and idle",
+        ));
+    }
+    if room.playlist.len() >= PlaylistItem::MAX_ITEMS_PER_ROOM {
+        return Err(PlaylistError::TooManyItems {
+            max: PlaylistItem::MAX_ITEMS_PER_ROOM,
+        }
+        .into());
+    }
+    let id = room.next_playlist_item_id;
+    room.next_playlist_item_id = room.next_playlist_item_id.wrapping_add(1).max(1);
+    let order = room
+        .playlist
+        .iter()
+        .map(|existing| existing.playlist_order)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    item.id = id;
+    item.owner_id = actor;
+    item.playlist_order = order;
+    item.expired = false;
+    item.played_at = None;
+    if room.current_item_id.is_none() {
+        room.current_item_id = Some(id);
+        if room.settings.beatmap_id.is_none() {
+            room.settings.beatmap_id = Some(item.beatmap_id);
+            room.settings.ruleset = item.ruleset;
+        }
+    }
+    room.playlist.push(item.clone());
+    room.last_activity = now;
+    Ok(item)
+}
+
 impl MultiplayerService {
     // --- playlist items -------------------------------------------------
 
@@ -50,61 +112,19 @@ impl MultiplayerService {
         &self,
         actor: UserId,
         room_id: RoomId,
-        mut item: PlaylistItem,
+        item: PlaylistItem,
         now: Timestamp,
     ) -> Result<PlaylistItem, MultiplayerError> {
         self.load_user(actor).await?;
-        item.validate()?;
-        if let Some(attempts) = item.max_attempts {
-            if attempts == 0 || attempts > nagoya_domain::RoomSettings::MAX_ATTEMPTS_LIMIT {
-                return Err(PlaylistError::BadMaxAttempts.into());
-            }
-        }
         let (participants, stored, snapshot) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room) = inner.rooms.get_mut(&room_id) else {
                 return Err(MultiplayerError::NotFound);
             };
-            if room.host != actor {
-                return Err(MultiplayerError::NotHost);
-            }
-            if room.state != RoomState::Open || room.phase != MatchPhase::Idle {
-                return Err(MultiplayerError::InvalidTransition(
-                    "playlist items can only be added while the room is open and idle",
-                ));
-            }
-            if room.playlist.len() >= PlaylistItem::MAX_ITEMS_PER_ROOM {
-                return Err(PlaylistError::TooManyItems {
-                    max: PlaylistItem::MAX_ITEMS_PER_ROOM,
-                }
-                .into());
-            }
-            let id = room.next_playlist_item_id;
-            room.next_playlist_item_id = room.next_playlist_item_id.wrapping_add(1).max(1);
-            let order = room
-                .playlist
-                .iter()
-                .map(|existing| existing.playlist_order)
-                .max()
-                .unwrap_or(0)
-                .saturating_add(1);
-            item.id = id;
-            item.owner_id = actor;
-            item.playlist_order = order;
-            item.expired = false;
-            item.played_at = None;
-            if room.current_item_id.is_none() {
-                room.current_item_id = Some(id);
-                if room.settings.beatmap_id.is_none() {
-                    room.settings.beatmap_id = Some(item.beatmap_id);
-                    room.settings.ruleset = item.ruleset;
-                }
-            }
-            room.playlist.push(item.clone());
-            room.last_activity = now;
+            let stored = insert_playlist_item_locked(room, actor, item, now)?;
             let participants = room.participant_ids();
             let snapshot = room.snapshot();
-            (participants, item.clone(), snapshot)
+            (participants, stored, snapshot)
         };
         self.router.deliver(
             &participants,
@@ -116,6 +136,74 @@ impl MultiplayerService {
         self.router
             .deliver_lobby(MultiplayerEvent::RoomUpdated { room: snapshot });
         Ok(stored)
+    }
+
+    /// Create a room together with its initial playlist items, as one
+    /// atomic operation.
+    ///
+    /// Creation-time items are inserted **without** per-item realtime
+    /// events: the creating client receives the full room snapshot as
+    /// the operation response, and upstream clients apply `PlaylistItemAdded`
+    /// pushes that arrive while the create invocation is in flight on
+    /// top of that snapshot once the join completes — delivering both
+    /// would duplicate the items client-side. (Observed 2026-12-21
+    /// against the actual lazer client: duplicate IDs made
+    /// `MultiplayerRoom.CurrentPlaylistItem`'s `Single(...)` throw
+    /// "Sequence contains more than one matching element", crashing the
+    /// client.) No other participants exist at creation time, so no
+    /// realtime notification is lost; the lobby still receives the
+    /// single `RoomCreated` event.
+    ///
+    /// All items are validated before the room is created, so a
+    /// rejected item never leaves a partially-initialized room behind.
+    pub async fn create_room_with_playlist(
+        &self,
+        actor: UserId,
+        settings: RoomSettings,
+        items: Vec<PlaylistItem>,
+        now: Timestamp,
+    ) -> Result<MultiplayerRoom, MultiplayerError> {
+        self.load_user(actor).await?;
+        self.check_rate(actor, BucketKind::Create)?;
+        settings.validate()?;
+        if items.len() > PlaylistItem::MAX_ITEMS_PER_ROOM {
+            return Err(PlaylistError::TooManyItems {
+                max: PlaylistItem::MAX_ITEMS_PER_ROOM,
+            }
+            .into());
+        }
+        // Validate every item up front: insertion below is infallible
+        // for a fresh room (host matches, open + idle, capacity OK).
+        for item in &items {
+            let mut probe = item.clone();
+            probe.validate()?;
+            if let Some(attempts) = probe.max_attempts {
+                if attempts == 0 || attempts > RoomSettings::MAX_ATTEMPTS_LIMIT {
+                    return Err(PlaylistError::BadMaxAttempts.into());
+                }
+            }
+        }
+        let (room, snapshot) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if inner.rooms.len() >= self.config.max_rooms {
+                return Err(MultiplayerError::CapacityReached);
+            }
+            if let Some(existing) = inner.user_room.get(&actor) {
+                return Err(MultiplayerError::AlreadyInRoom(*existing));
+            }
+            let id = RoomId(self.next_room_id.fetch_add(1, Ordering::Relaxed));
+            let mut room = MultiplayerRoom::new(id, actor, settings, now);
+            for item in items {
+                insert_playlist_item_locked(&mut room, actor, item, now)?;
+            }
+            let snapshot = room.snapshot();
+            inner.user_room.insert(actor, id);
+            inner.rooms.insert(id, room.clone());
+            (room, snapshot)
+        };
+        self.router
+            .deliver_lobby(MultiplayerEvent::RoomCreated { room: snapshot });
+        Ok(room)
     }
 
     /// Edit a playlist item. The item owner or the room host may edit;
