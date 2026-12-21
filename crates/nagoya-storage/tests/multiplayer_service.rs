@@ -488,6 +488,83 @@ async fn reconnect_after_the_grace_deadline_is_rejected() {
 }
 
 #[tokio::test]
+async fn leaving_during_countdown_is_not_a_forfeit() {
+    let f = Fixture::new().await;
+    let room_id = f.room_with_beatmap().await;
+    f.join_ready(room_id, f.bob, 1).await;
+    f.service
+        .set_beatmap_available(f.alice, room_id, true, Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .set_ready(f.alice, room_id, true, Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .start_match(f.alice, room_id, Fixture::t(2))
+        .await
+        .unwrap();
+
+    // Bob leaves during the countdown: no forfeit entry, no result.
+    let outcome = f
+        .service
+        .leave_room(f.bob, room_id, Fixture::t(3))
+        .await
+        .unwrap();
+    assert!(outcome.match_result.is_none());
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert!(full.forfeited.is_empty());
+    assert_eq!(full.phase, nagoya_domain::MatchPhase::Countdown);
+    assert!(f
+        .service
+        .room_match_results(room_id, 10)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // The countdown can still begin play with the remaining player.
+    assert!(f.service.begin_play(room_id, Fixture::t(3)).await.unwrap());
+
+    // A solo room whose only player leaves during the countdown closes
+    // without persisting a result (the match never reached play).
+    let solo = f
+        .service
+        .create_room(f.carol, RoomSettings::new("solo countdown".to_owned()), Fixture::t(4))
+        .await
+        .unwrap()
+        .id;
+    f.service
+        .select_beatmap(f.carol, solo, Some(BeatmapId::new(75).unwrap()), Fixture::t(4))
+        .await
+        .unwrap();
+    f.service
+        .set_beatmap_available(f.carol, solo, true, Fixture::t(4))
+        .await
+        .unwrap();
+    f.service
+        .set_ready(f.carol, solo, true, Fixture::t(4))
+        .await
+        .unwrap();
+    f.service
+        .start_match(f.carol, solo, Fixture::t(5))
+        .await
+        .unwrap();
+    let outcome = f
+        .service
+        .leave_room(f.carol, solo, Fixture::t(6))
+        .await
+        .unwrap();
+    assert!(outcome.room_closed);
+    assert!(outcome.match_result.is_none());
+    assert!(f
+        .service
+        .room_match_results(solo, 10)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn last_player_leaving_closes_the_room() {
     let f = Fixture::new().await;
     let room_id = f
