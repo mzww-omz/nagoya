@@ -1,0 +1,11 @@
+# Independent original frames, one complete frame per line
+# C30 subscribe
+1e 00 00 00 00 00 00
+# C32 join synthetic room 7, open password
+20 00 00 05 00 00 00 07 00 00 00 00
+# C38 move to slot 15
+26 00 00 04 00 00 00 0f 00 00 00
+# S57 slot 2 failed
+39 00 00 04 00 00 00 02 00 00 00
+# S81 user 1002 voted skip
+51 00 00 04 00 00 00 ea 03 00 00
