@@ -171,7 +171,8 @@ pub enum Readiness {
     Failed,
     /// Skipped the play.
     Skipped,
-    /// Did not have the beatmap when the match started.
+    /// No beatmap: reported while idle (the slot shows the no-map
+    /// status), or did not have the beatmap when the match started.
     NoMap,
 }
 
@@ -610,7 +611,21 @@ impl RoomSettings {
         if self.name.chars().any(|c| c.is_control()) {
             return Err(RoomSettingsError::ControlCharacters);
         }
-        if let Some(password) = &self.password {
+        Self::validate_password(self.password.as_deref())?;
+        if let Some(attempts) = self.max_attempts {
+            if attempts == 0 || attempts > Self::MAX_ATTEMPTS_LIMIT {
+                return Err(RoomSettingsError::BadMaxAttempts);
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate a room password on its own (length bound and control
+    /// character rejection). Used by [`Self::validate`] and by the
+    /// service's dedicated password-change operation so both enforce
+    /// the same rules.
+    pub fn validate_password(password: Option<&str>) -> Result<(), RoomSettingsError> {
+        if let Some(password) = password {
             let len = password.chars().count();
             if len > Self::MAX_PASSWORD_LEN {
                 return Err(RoomSettingsError::BadPasswordLength {
@@ -620,11 +635,6 @@ impl RoomSettings {
             }
             if password.chars().any(|c| c.is_control()) {
                 return Err(RoomSettingsError::ControlCharacters);
-            }
-        }
-        if let Some(attempts) = self.max_attempts {
-            if attempts == 0 || attempts > Self::MAX_ATTEMPTS_LIMIT {
-                return Err(RoomSettingsError::BadMaxAttempts);
             }
         }
         Ok(())
@@ -705,6 +715,11 @@ pub struct MultiplayerRoom {
     /// `Failed` with their last live score) when the match finalizes.
     /// Cleared on abort, return-to-lobby and beatmap changes.
     pub forfeited: Vec<(SlotIndex, PlayerSlot)>,
+    /// Whether the loading barrier (`AllPlayersLoaded`) was already
+    /// released for the current round. Guards against duplicate
+    /// release on repeated load reports; reset when a new round
+    /// begins and when the room returns to idle.
+    pub loading_released: bool,
 }
 
 /// Countdown bookkeeping for a started match.
@@ -740,6 +755,7 @@ impl MultiplayerRoom {
             last_activity: at,
             empty_since: None,
             forfeited: Vec::new(),
+            loading_released: false,
         }
     }
 

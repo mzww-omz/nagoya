@@ -60,6 +60,10 @@ pub struct SocialConfig {
     pub public_read_requires_membership: bool,
     /// Whether writing to a public channel requires membership.
     pub public_write_requires_membership: bool,
+    /// Maximum tracked rate-limit buckets across all users; the
+    /// least-recently-used bucket is evicted beyond this bound
+    /// (bounded resource consumption).
+    pub max_rate_limit_buckets: usize,
 }
 
 impl Default for SocialConfig {
@@ -74,6 +78,7 @@ impl Default for SocialConfig {
             history_limit: DEFAULT_HISTORY_LIMIT,
             public_read_requires_membership: false,
             public_write_requires_membership: true,
+            max_rate_limit_buckets: 4096,
         }
     }
 }
@@ -170,6 +175,30 @@ impl TokenBucket {
     }
 }
 
+/// Insert-or-get a rate-limit bucket, evicting the least-recently-used
+/// entry when the map is at its bound (bounded resource consumption;
+/// an evicted user simply starts over with a fresh bucket, which never
+/// weakens the limit for tracked users).
+fn bucket_for(
+    buckets: &mut HashMap<UserId, TokenBucket>,
+    user_id: UserId,
+    capacity: u32,
+    max_entries: usize,
+) -> &mut TokenBucket {
+    if !buckets.contains_key(&user_id) && buckets.len() >= max_entries {
+        if let Some(oldest) = buckets
+            .iter()
+            .min_by_key(|(_, bucket)| bucket.last_refill)
+            .map(|(id, _)| *id)
+        {
+            buckets.remove(&oldest);
+        }
+    }
+    buckets
+        .entry(user_id)
+        .or_insert_with(|| TokenBucket::new(capacity))
+}
+
 /// The social service. Shared by all gateways.
 pub struct SocialService {
     repo: Arc<dyn SocialRepository>,
@@ -251,9 +280,12 @@ impl SocialService {
             .message_buckets
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let bucket = buckets
-            .entry(user_id)
-            .or_insert_with(|| TokenBucket::new(self.config.rate_capacity));
+        let bucket = bucket_for(
+            &mut buckets,
+            user_id,
+            self.config.rate_capacity,
+            self.config.max_rate_limit_buckets,
+        );
         bucket
             .try_consume(self.config.rate_capacity, self.config.rate_refill_per_sec)
             .map_err(SocialError::RateLimited)
@@ -264,9 +296,12 @@ impl SocialService {
             .report_buckets
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let bucket = buckets
-            .entry(user_id)
-            .or_insert_with(|| TokenBucket::new(self.config.report_capacity));
+        let bucket = bucket_for(
+            &mut buckets,
+            user_id,
+            self.config.report_capacity,
+            self.config.max_rate_limit_buckets,
+        );
         bucket
             .try_consume(
                 self.config.report_capacity,
@@ -1456,5 +1491,40 @@ impl SocialService {
     pub async fn mark_all_notifications_read(&self, user_id: UserId) -> Result<u64, SocialError> {
         self.load_user(user_id).await?;
         Ok(self.repo.mark_all_notifications_read(user_id).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bucket_idle_for(seconds: u64) -> TokenBucket {
+        TokenBucket {
+            tokens: 0.0,
+            last_refill: Instant::now() - std::time::Duration::from_secs(seconds),
+        }
+    }
+
+    #[test]
+    fn rate_limit_buckets_are_bounded_with_lru_eviction() {
+        let alice = UserId::new(1).unwrap();
+        let bob = UserId::new(2).unwrap();
+        let carol = UserId::new(3).unwrap();
+        let mut buckets: HashMap<UserId, TokenBucket> = HashMap::new();
+        buckets.insert(alice, bucket_idle_for(30));
+        buckets.insert(bob, bucket_idle_for(20));
+
+        // At the bound (2): inserting a new key evicts the
+        // least-recently-used bucket (alice's).
+        let _ = bucket_for(&mut buckets, carol, 5, 2);
+        assert_eq!(buckets.len(), 2);
+        assert!(!buckets.contains_key(&alice));
+        assert!(buckets.contains_key(&bob));
+        assert!(buckets.contains_key(&carol));
+
+        // Existing keys are never evicted.
+        let _ = bucket_for(&mut buckets, bob, 5, 2);
+        assert_eq!(buckets.len(), 2);
+        assert!(buckets.contains_key(&bob));
     }
 }

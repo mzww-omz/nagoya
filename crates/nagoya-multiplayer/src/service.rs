@@ -34,6 +34,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use subtle::ConstantTimeEq;
+
 use nagoya_core::{StorageError, UserRepository};
 use nagoya_domain::{
     BeatmapId, MatchPhase, MatchResult, MatchScoreEntry, ModConfiguration, MultiplayerRoom,
@@ -84,6 +86,10 @@ pub struct MultiplayerConfig {
     /// Invite rate limit: bucket capacity / refill per second.
     pub invite_capacity: u32,
     pub invite_refill_per_sec: f64,
+    /// Maximum tracked rate-limit buckets across all users and kinds;
+    /// the least-recently-used bucket is evicted beyond this bound
+    /// (bounded resource consumption).
+    pub max_rate_limit_buckets: usize,
 }
 
 impl Default for MultiplayerConfig {
@@ -105,6 +111,7 @@ impl Default for MultiplayerConfig {
             chat_refill_per_sec: 5.0,
             invite_capacity: 10,
             invite_refill_per_sec: 0.5,
+            max_rate_limit_buckets: 4096,
         }
     }
 }
@@ -241,6 +248,30 @@ impl TokenBucket {
     }
 }
 
+/// Insert-or-get a rate-limit bucket, evicting the least-recently-used
+/// entry when the map is at its bound (bounded resource consumption;
+/// an evicted user simply starts over with a fresh bucket, which never
+/// weakens the limit for tracked users).
+fn bucket_for(
+    buckets: &mut HashMap<(UserId, BucketKind), TokenBucket>,
+    key: (UserId, BucketKind),
+    capacity: u32,
+    max_entries: usize,
+) -> &mut TokenBucket {
+    if !buckets.contains_key(&key) && buckets.len() >= max_entries {
+        if let Some(oldest) = buckets
+            .iter()
+            .min_by_key(|(_, bucket)| bucket.last_refill)
+            .map(|(key, _)| *key)
+        {
+            buckets.remove(&oldest);
+        }
+    }
+    buckets
+        .entry(key)
+        .or_insert_with(|| TokenBucket::new(capacity))
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Inner {
     pub(crate) rooms: HashMap<RoomId, MultiplayerRoom>,
@@ -335,9 +366,12 @@ impl MultiplayerService {
             ),
         };
         let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
-        let bucket = buckets
-            .entry((user_id, kind))
-            .or_insert_with(|| TokenBucket::new(capacity));
+        let bucket = bucket_for(
+            &mut buckets,
+            (user_id, kind),
+            capacity,
+            self.config.max_rate_limit_buckets,
+        );
         bucket
             .try_consume(capacity, refill)
             .map_err(MultiplayerError::RateLimited)
@@ -398,6 +432,7 @@ impl MultiplayerService {
         room.countdown = None;
         room.started_at = None;
         room.forfeited.clear();
+        room.loading_released = false;
     }
 
     /// Reset all slots when the beatmap changes: readiness, beatmap
@@ -669,7 +704,13 @@ impl MultiplayerService {
                 ));
             }
             if let Some(expected) = &room.settings.password {
-                if !is_moderator && password != Some(expected.as_str()) {
+                // Constant-time comparison (AGENTS.md §8): the password
+                // check must not leak the expected value through timing.
+                // A missing password never matches a set one.
+                let matches = password.is_some_and(|provided| {
+                    bool::from(provided.as_bytes().ct_eq(expected.as_bytes()))
+                });
+                if !is_moderator && !matches {
                     return Err(MultiplayerError::WrongPassword);
                 }
             }
@@ -709,7 +750,9 @@ impl MultiplayerService {
     /// remaining player; an empty room is closed immediately. Leaving
     /// during play forfeits: the player's entry is recorded as failed
     /// with their last live score, and the match finalizes when no
-    /// non-terminal players remain.
+    /// non-terminal players remain. Leaving during the countdown is
+    /// not a forfeit (ADR-0016 limits forfeit semantics to actual
+    /// play).
     pub async fn leave_room(
         &self,
         actor: UserId,
@@ -725,7 +768,9 @@ impl MultiplayerService {
             let Some(slot_index) = room.slot_of(actor) else {
                 return Err(MultiplayerError::NotInRoom);
             };
-            let in_play = matches!(room.phase, MatchPhase::Countdown | MatchPhase::Playing);
+            // Forfeit semantics apply to actual play only (ADR-0016
+            // sections 5/9), not to the countdown.
+            let in_play = room.phase == MatchPhase::Playing;
             let forfeited = if in_play {
                 let player_data = match &room.slots[slot_index as usize] {
                     SlotState::Occupied(player) => Some(player.clone()),
@@ -759,12 +804,17 @@ impl MultiplayerService {
             let room_closed = room.is_empty();
             if room_closed {
                 room.state = RoomState::Closed;
+                // Mark when the room became empty so the empty-room
+                // TTL cleanup can close it (e.g. when a failed
+                // finalization left the empty room behind). Cleared
+                // on join.
+                room.empty_since = Some(now);
             }
             inner.user_room.remove(&actor);
-            if room_closed {
-                inner.rooms.remove(&room_id);
-                inner.pending_results.remove(&room_id);
-            }
+            // NOTE: room removal is deferred until after the
+            // finalization attempt below — a final mid-play departure
+            // must still persist its match result before the room is
+            // removed.
             (
                 recipients,
                 new_host,
@@ -782,7 +832,20 @@ impl MultiplayerService {
             room_closed,
             match_result: None,
         };
+        // A final mid-play departure finalizes from the retained
+        // forfeit entries; attempt it BEFORE the room is removed.
+        // On persistence failure the error propagates and the room
+        // (now empty and closed) is left for cleanup, which retries
+        // the pending result.
+        if room_closed && forfeited {
+            outcome.match_result = self.try_finalize(room_id, now).await?;
+        }
         if room_closed {
+            {
+                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.rooms.remove(&room_id);
+                inner.pending_results.remove(&room_id);
+            }
             let _ = self.repo.delete_room_chat(room_id).await;
             self.router.deliver(
                 &recipients,
@@ -795,14 +858,10 @@ impl MultiplayerService {
                 .deliver_lobby(MultiplayerEvent::RoomClosed { room_id, name });
             return Ok(outcome);
         }
-        self.router.deliver(
-            &recipients,
-            MultiplayerEvent::PlayerLeft {
-                room_id,
-                user_id: actor,
-                slot: slot_index,
-            },
-        );
+        // Host transfer notification first, then the departure: the
+        // research (docs/research/multiplayer/stable/host-migration.md)
+        // requires the new host to receive the transfer packet (S50)
+        // BEFORE the updated match snapshot (S26).
         if let Some(new_host) = new_host {
             self.router.deliver(
                 &recipients,
@@ -813,12 +872,29 @@ impl MultiplayerService {
                 },
             );
         }
+        self.router.deliver(
+            &recipients,
+            MultiplayerEvent::PlayerLeft {
+                room_id,
+                user_id: actor,
+                slot: slot_index,
+            },
+        );
         self.router
             .deliver_lobby(MultiplayerEvent::RoomUpdated { room: snapshot });
         // A leave during play may complete the match (the forfeit entry
         // is retained on the room until finalization).
         if forfeited {
             outcome.match_result = self.try_finalize(room_id, now).await?;
+            // A departure may leave every remaining playing slot
+            // loaded: re-evaluate the loading barrier so survivors
+            // are not left waiting on the departed player.
+            if let Some(participants) = self.release_loading_barrier_if_met(room_id) {
+                self.router.deliver(
+                    &participants,
+                    MultiplayerEvent::AllPlayersLoaded { room_id },
+                );
+            }
         }
         Ok(outcome)
     }
@@ -1209,7 +1285,9 @@ impl MultiplayerService {
 
     /// Mark the actor's client as having finished loading the beatmap.
     /// Playing phase only. When every playing slot has loaded, an
-    /// `AllPlayersLoaded` event is delivered.
+    /// `AllPlayersLoaded` event is delivered — once per round (a
+    /// per-round released flag guards against duplicate release on
+    /// repeated load reports).
     pub async fn set_loaded(
         &self,
         actor: UserId,
@@ -1217,7 +1295,7 @@ impl MultiplayerService {
         now: Timestamp,
     ) -> Result<(), MultiplayerError> {
         self.load_user(actor).await?;
-        let (participants, slot, all_loaded) = {
+        let (participants, slot, release) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room) = inner.rooms.get_mut(&room_id) else {
                 return Err(MultiplayerError::NotFound);
@@ -1244,20 +1322,49 @@ impl MultiplayerService {
                 .players()
                 .iter()
                 .all(|(_, p)| p.readiness != Readiness::Playing || p.loaded);
+            let release = all_loaded && !room.loading_released;
+            if release {
+                room.loading_released = true;
+            }
             let participants = room.participant_ids();
-            (participants, slot, all_loaded)
+            (participants, slot, release)
         };
         self.router.deliver(
             &participants,
             MultiplayerEvent::SlotUpdated { room_id, slot },
         );
-        if all_loaded {
+        if release {
             self.router.deliver(
                 &participants,
                 MultiplayerEvent::AllPlayersLoaded { room_id },
             );
         }
         Ok(())
+    }
+
+    /// Re-evaluate the loading barrier after a departure (leave, kick
+    /// or disconnect cleanup): when every remaining playing slot has
+    /// loaded, release `AllPlayersLoaded` once for the round so the
+    /// survivors are not left waiting on a departed player. Returns
+    /// the participants to notify when the barrier was newly met.
+    pub(crate) fn release_loading_barrier_if_met(&self, room_id: RoomId) -> Option<Vec<UserId>> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let room = inner.rooms.get_mut(&room_id)?;
+        if room.phase != MatchPhase::Playing || room.loading_released {
+            return None;
+        }
+        let players = room.players();
+        let any_playing = players
+            .iter()
+            .any(|(_, p)| p.readiness == Readiness::Playing);
+        let all_loaded = players
+            .iter()
+            .all(|(_, p)| p.readiness != Readiness::Playing || p.loaded);
+        if !any_playing || !all_loaded {
+            return None;
+        }
+        room.loading_released = true;
+        Some(room.participant_ids())
     }
 
     // --- settings ------------------------------------------------------
@@ -1351,7 +1458,10 @@ impl MultiplayerService {
         Ok(())
     }
 
-    /// Set or clear the room password. Host only, idle phase.
+    /// Set or clear the room password. Host only, idle phase. The
+    /// password is validated with the same rules as
+    /// [`RoomSettings::validate`] (length bound and control-character
+    /// rejection).
     pub async fn set_password(
         &self,
         actor: UserId,
@@ -1360,17 +1470,7 @@ impl MultiplayerService {
         now: Timestamp,
     ) -> Result<(), MultiplayerError> {
         self.load_user(actor).await?;
-        if let Some(password) = &password {
-            let actual = password.chars().count();
-            if actual > RoomSettings::MAX_PASSWORD_LEN {
-                return Err(MultiplayerError::Settings(
-                    RoomSettingsError::BadPasswordLength {
-                        max: RoomSettings::MAX_PASSWORD_LEN,
-                        actual,
-                    },
-                ));
-            }
-        }
+        RoomSettings::validate_password(password.as_deref())?;
         let (participants, snapshot) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room) = inner.rooms.get_mut(&room_id) else {
@@ -1439,5 +1539,40 @@ impl MultiplayerService {
             },
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bucket_idle_for(seconds: u64) -> TokenBucket {
+        TokenBucket {
+            tokens: 0.0,
+            last_refill: Instant::now() - std::time::Duration::from_secs(seconds),
+        }
+    }
+
+    #[test]
+    fn rate_limit_buckets_are_bounded_with_lru_eviction() {
+        let alice = UserId::new(1).unwrap();
+        let bob = UserId::new(2).unwrap();
+        let carol = UserId::new(3).unwrap();
+        let mut buckets: HashMap<(UserId, BucketKind), TokenBucket> = HashMap::new();
+        buckets.insert((alice, BucketKind::Create), bucket_idle_for(30));
+        buckets.insert((bob, BucketKind::Create), bucket_idle_for(20));
+
+        // At the bound (2): inserting a new key evicts the
+        // least-recently-used bucket (alice's).
+        let _ = bucket_for(&mut buckets, (carol, BucketKind::Create), 5, 2);
+        assert_eq!(buckets.len(), 2);
+        assert!(!buckets.contains_key(&(alice, BucketKind::Create)));
+        assert!(buckets.contains_key(&(bob, BucketKind::Create)));
+        assert!(buckets.contains_key(&(carol, BucketKind::Create)));
+
+        // Existing keys are never evicted.
+        let _ = bucket_for(&mut buckets, (bob, BucketKind::Create), 5, 2);
+        assert_eq!(buckets.len(), 2);
+        assert!(buckets.contains_key(&(bob, BucketKind::Create)));
     }
 }
