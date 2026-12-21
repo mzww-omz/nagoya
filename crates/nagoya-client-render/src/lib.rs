@@ -67,12 +67,24 @@
 
 #![forbid(unsafe_code)]
 
+pub mod batch;
 mod command;
+pub mod font;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 mod pacer;
 mod renderer;
 mod snapshot;
+pub mod telemetry;
 
-pub use command::{DrawCommand, TextureHandle};
+pub use batch::{
+    quad_corners, tessellate, BatchStats, ClipRect, DrawBatch, Quad, TessellatedFrame,
+};
+pub use command::{BlendMode, DrawCommand, TextAnchor, TextureHandle};
+#[cfg(feature = "gpu")]
+pub use gpu::{
+    GpuError, GpuFrameStats, GpuRenderer, NullTextureSource, TextureImage, TextureSource,
+};
 pub use pacer::FramePacer;
 pub use renderer::{RecordingRenderer, Renderer};
 pub use snapshot::{
@@ -80,3 +92,4 @@ pub use snapshot::{
     APPROACH_MIN_SCALE, APPROACH_TINT_ALPHA, CLEAR_COLOR, HIT_CIRCLE_NAME, HIT_TINT, MISS_TINT,
     REFERENCE_RADIUS_PX,
 };
+pub use telemetry::{FrameSample, FrameTimeRecorder, FrameTimeSummary, TextureUploadStats};

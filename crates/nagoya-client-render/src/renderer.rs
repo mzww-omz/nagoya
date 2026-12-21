@@ -29,6 +29,10 @@ pub trait Renderer {
     fn submit(&mut self, commands: &[DrawCommand]);
     /// Completes the current frame and presents it.
     fn present(&mut self);
+    /// Notifies the backend of a logical/physical viewport change.
+    fn resize(&mut self, width_px: u32, height_px: u32) {
+        let _ = (width_px, height_px);
+    }
 }
 
 /// A headless renderer that records every submitted frame's commands.
@@ -47,6 +51,10 @@ pub struct RecordingRenderer {
     pub frames: Vec<Vec<DrawCommand>>,
     /// Commands submitted for the frame currently being built.
     pending: Vec<DrawCommand>,
+    /// Last viewport width reported through `Renderer::resize`.
+    pub width_px: u32,
+    /// Last viewport height reported through `Renderer::resize`.
+    pub height_px: u32,
 }
 
 impl RecordingRenderer {
@@ -79,6 +87,11 @@ impl Renderer for RecordingRenderer {
     fn present(&mut self) {
         let frame = std::mem::take(&mut self.pending);
         self.frames.push(frame);
+    }
+
+    fn resize(&mut self, width_px: u32, height_px: u32) {
+        self.width_px = width_px;
+        self.height_px = height_px;
     }
 }
 
