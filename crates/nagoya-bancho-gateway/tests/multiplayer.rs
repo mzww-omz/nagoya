@@ -703,6 +703,52 @@ async fn wrong_password_and_join_fail_over_the_wire() {
 }
 
 #[tokio::test]
+async fn private_room_invite_carries_the_password_over_the_wire() {
+    let server = TestServer::start().await;
+    let alice_id = server.register("alice").await;
+    let bob_id = server.register("bob").await;
+
+    let mut alice = StableClient::new(server.addr);
+    let mut bob = StableClient::new(server.addr);
+    alice.login("alice").await;
+    bob.login("bob").await;
+
+    // Alice creates a password-protected room through the service.
+    let mut settings = RoomSettings::new("private invite".to_owned());
+    settings.password = Some("secret".to_owned());
+    let room = server
+        .multiplayer
+        .create_room(alice_id, settings, nagoya_domain::Timestamp::now())
+        .await
+        .unwrap();
+
+    // Alice invites bob (online): the invite link must carry the
+    // password so bob can join directly (previously it was built from
+    // the invitee's view, which is rejected for private rooms, and
+    // the password was dropped).
+    server
+        .multiplayer
+        .invite_player(alice_id, room.id, bob_id, nagoya_domain::Timestamp::now())
+        .await
+        .unwrap();
+    let packets = bob.poll(&[]).await;
+    let invite = packets
+        .iter()
+        .find_map(|p| match p {
+            ServerPacket::MatchInvite(m) => Some(m),
+            _ => None,
+        })
+        .expect("bob receives the invite");
+    assert!(
+        invite
+            .text
+            .contains(&format!("osump://{}/secret", room.id.0)),
+        "invite link carries the password, got {:?}",
+        invite.text
+    );
+}
+
+#[tokio::test]
 async fn unauthorized_host_operations_are_rejected_over_the_wire() {
     let server = TestServer::start().await;
     server.register("alice").await;

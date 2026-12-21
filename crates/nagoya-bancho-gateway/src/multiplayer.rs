@@ -776,9 +776,13 @@ async fn translate_event(
             // bancho.py `match_invite`: "Come join my game:
             // [osump://<id>/<password> <name>]." — the password is
             // included so the invitee can join directly; the invite is
-            // only delivered to the invited user.
+            // only delivered to the invited user. The link is built
+            // from the INVITER's participant view: the invitee's view
+            // of a private room is rejected (and would redact the
+            // password), which previously dropped it from the link
+            // (docs/research/multiplayer/stable/room-lifecycle.md).
             let password = multiplayer
-                .get_room_view(user_id, room_id)
+                .get_room_view(from, room_id)
                 .await
                 .ok()
                 .and_then(|room| room.settings.password.clone())
