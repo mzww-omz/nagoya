@@ -1,0 +1,17 @@
+[package]
+name = "nagoya-multiplayer"
+description = "Transport-independent multiplayer rooms and matches for Nagoya (v0.6.0)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-domain = { path = "../nagoya-domain" }
+nagoya-core = { path = "../nagoya-core" }
+async-trait = "0.1"
+thiserror.workspace = true
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "time"] }

@@ -13,6 +13,7 @@ nagoya-auth = { path = "../nagoya-auth" }
 nagoya-beatmaps = { path = "../nagoya-beatmaps" }
 nagoya-ranking = { path = "../nagoya-ranking" }
 nagoya-social = { path = "../nagoya-social" }
+nagoya-multiplayer = { path = "../nagoya-multiplayer" }
 async-trait = "0.1"
 md-5 = "0.11"
 rand = "0.8"
