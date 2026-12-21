@@ -10,3 +10,15 @@ Use the [macOS lab instructions](../../../../tools/client-lab/macos/README.md) t
 6. Use a third account to spectate A while B plays. Compare spectator frames and match score messages by connection. Stop spectating and verify delivery ceases.
 
 Record direction, packet ID, length, decoded non-sensitive fields, recipient role, relative timestamp, HTTP batch, UI effect and run ID per transition. Report missing packets only for a recorded interval. Preserve partial observations if the server lacks a handler. Verify synthetic fixtures separately. Never classify synthetic peer behavior as a Stable UI result.
+
+## Reproducing the 2026-12-21 trace
+
+Run from the repository root with the provisioned isolated lab. Back up the idle prefix and lab state before launch.
+
+```sh
+python3 tools/client-lab/macos/lab.py experiment --name multi-retry --login --duration-secs 15 --launch-timeout-secs 45 --attempts 3 --keep-running
+```
+
+Check the positive login reply. If username entry missed the field, verify the managed window and retry sign-in after the form settles. From the idle logo use P, P, M to open multiplayer. Select New Game, keep the eight-player default and submit Start Game. Observe for 20 seconds, cancel and return to menu. Read the live proxy log for interactions after the harness has finalized the experiment. Filter HTTP response records by time and extract only IDs and lengths from bancho_client_packets and bancho_server_packets. The request records duplicate the client side of each batch.
+
+For the separate labpeer session use lab.py peer_stable_login and stable_peer_http with the lab CA. Send the C30 and C32 frames from fixtures/control.hex separately, poll with C4, leave with C29 and log out. Repeat the experiment as multi-cold without --keep-running to verify clean restart and teardown.
