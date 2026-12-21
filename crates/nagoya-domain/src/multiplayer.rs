@@ -391,7 +391,15 @@ impl RoomSettings {
         if self.name.chars().any(|c| c.is_control()) {
             return Err(RoomSettingsError::ControlCharacters);
         }
-        if let Some(password) = &self.password {
+        Self::validate_password(self.password.as_deref())
+    }
+
+    /// Validate a room password on its own (length bound and control
+    /// character rejection). Used by [`Self::validate`] and by the
+    /// service's dedicated password-change operation so both enforce
+    /// the same rules.
+    pub fn validate_password(password: Option<&str>) -> Result<(), RoomSettingsError> {
+        if let Some(password) = password {
             let len = password.chars().count();
             if len > Self::MAX_PASSWORD_LEN {
                 return Err(RoomSettingsError::BadPasswordLength {

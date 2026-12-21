@@ -1314,7 +1314,10 @@ impl MultiplayerService {
         Ok(())
     }
 
-    /// Set or clear the room password. Host only, idle phase.
+    /// Set or clear the room password. Host only, idle phase. The
+    /// password is validated with the same rules as
+    /// [`RoomSettings::validate`] (length bound and control-character
+    /// rejection).
     pub async fn set_password(
         &self,
         actor: UserId,
@@ -1323,17 +1326,7 @@ impl MultiplayerService {
         now: Timestamp,
     ) -> Result<(), MultiplayerError> {
         self.load_user(actor).await?;
-        if let Some(password) = &password {
-            let actual = password.chars().count();
-            if actual > RoomSettings::MAX_PASSWORD_LEN {
-                return Err(MultiplayerError::Settings(
-                    RoomSettingsError::BadPasswordLength {
-                        max: RoomSettings::MAX_PASSWORD_LEN,
-                        actual,
-                    },
-                ));
-            }
-        }
+        RoomSettings::validate_password(password.as_deref())?;
         let (participants, snapshot) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room) = inner.rooms.get_mut(&room_id) else {

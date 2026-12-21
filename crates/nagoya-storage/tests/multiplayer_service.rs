@@ -607,6 +607,56 @@ async fn private_rooms_are_hidden_and_password_protected() {
         .unwrap();
 }
 
+#[tokio::test]
+async fn set_password_applies_full_settings_validation() {
+    let f = Fixture::new().await;
+    let room_id = f
+        .service
+        .create_room(f.alice, RoomSettings::new("pw room".to_owned()), Fixture::t(0))
+        .await
+        .unwrap()
+        .id;
+
+    // Control characters are rejected (previously only the length was
+    // checked, bypassing RoomSettings::validate).
+    assert!(matches!(
+        f.service
+            .set_password(f.alice, room_id, Some("a\u{0}b".to_owned()), Fixture::t(1))
+            .await,
+        Err(MultiplayerError::Settings(
+            nagoya_domain::RoomSettingsError::ControlCharacters
+        ))
+    ));
+    // The length bound is still enforced.
+    assert!(matches!(
+        f.service
+            .set_password(f.alice, room_id, Some("p".repeat(65)), Fixture::t(1))
+            .await,
+        Err(MultiplayerError::Settings(
+            nagoya_domain::RoomSettingsError::BadPasswordLength { .. }
+        ))
+    ));
+    // A rejected password leaves the room unchanged.
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert_eq!(full.settings.password, None);
+
+    // A valid password is accepted and protects the room.
+    f.service
+        .set_password(f.alice, room_id, Some("secret".to_owned()), Fixture::t(2))
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service
+            .join_room(f.bob, room_id, Some("wrong"), Fixture::t(3))
+            .await,
+        Err(MultiplayerError::WrongPassword)
+    ));
+    f.service
+        .join_room(f.bob, room_id, Some("secret"), Fixture::t(3))
+        .await
+        .unwrap();
+}
+
 // --- invalid state transitions ----------------------------------------------
 
 #[tokio::test]
