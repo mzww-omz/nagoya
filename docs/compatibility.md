@@ -13,7 +13,36 @@ Evidence sources: **primary** (ppy repositories), **community-verified**
 (independent community implementations, cross-checked), **assumed**
 (not allowed for implemented behavior).
 
-> **Honest status (v0.4.3 final verification, `verify/v0.4.3`, 2026-12-20/21):**
+> **Honest status (v0.5.0 in-app verification, `verify/v0.5.0`, 2026-12-21):**
+> the actual osu!lazer client (pinned ppy/osu `88a1332` + existing
+> lab-test-only endpoint/CA patches) exercised the v0.5.0 in-app journeys
+> against the macOS laboratory: dashboard/presence (`labstable Online` +
+> `lablazer Online`), own/empty/ruleset profiles (after fixing the
+> trailing-slash profile route, `profile_order` and real score counts),
+> exact/prefix/partial/unknown/empty user search + open profile,
+> Best/Firsts/Recent/Pinned listings + Show More pagination, global
+> performance and ranked-score rankings + open profile, score
+> tooltip/results details + F1 replay download → `ReplayPlayer` (score
+> 238), favourite/unfavourite + `s=favourites` search + client/server
+> restart persistence, and local-provider listing/search/details/import
+> plus live provider-chain fallback/bounds/checksum checks. Regression:
+> actual Stable social suite, Stable score **245** (server-computed,
+> replay), Lazer score **242** + SignalR replay upload, cross-client
+> chat/presence/shared auto-read state and restart recovery are
+> actual-client verified. **Disclosed gaps:** client score pin/unpin UI
+> is absent in pinned ppy/osu `88a1332` (API + profile Pinned reflection
+> verified; UI **BLOCKED**); `include_fails` actual rendering **NOT
+> TESTED** (integration-tested; no failed genuine lab score); rankings
+> page-2 control absent upstream (API cursor tested);
+> `GET /api/v2/scores/{id}` not called by the client (inline details
+> verified); non-empty mods UI and official-provider live timeout not
+> re-exercised; Stable keyboard gameplay lab automation failed this run
+> (mouse gameplay + submission passed) and Stable-triggered
+> `osu-markasread.php` remains **NOT TESTED**. Details:
+> [verification/v0.5.0-in-app.md](verification/v0.5.0-in-app.md) and
+> [verification/actual-client-report.md](verification/actual-client-report.md).
+>
+> **Earlier status (v0.4.3 final verification, `verify/v0.4.3`, 2026-12-20/21):**
 > the **actual osu!stable** client (Stable40 `b20261118.1`, macOS 27.2.1
 > Apple M5, Whisky 4.8.11 = Wine 11.19) completed live gameplay →
 > `/web/osu-submit-modular-selector.php` → Rijndael-256 provider →
@@ -126,18 +155,18 @@ ppy/osu-server-spectator @ `69129dd`).
 | Spectator / multiplayer / referee hubs (unimplemented parts) | primary | Honest 404 / explicit error | `/signalr/multiplayer` and `/signalr/referee` answer 404; spectator live-watching methods error honestly; full live spectating remains out of scope |
 | Replay download (`GET /api/v2/scores/{id}/download`) | primary | **Actual-client verified** (v0.4.3) | `f209219` (ADR-0011): honest 404 when no replay exists; 200 with MD5 re-verification at serve time; blob re-checked for `has_replay`. Actual Lazer in fresh home: F1 issued `DownloadReplayRequest GET /api/v2/scores/238/download` → 200, imported replay and entered `ReplayPlayer` (`Watching lablazer play …`) |
 | Client version checks | primary | Investigated | osu-server-spectator `CLIENT_CHECK_VERSION`; not implemented |
-| User profiles (`GET /api/v2/users/{user}/{mode?}`) | primary | Integration-tested (v0.5.0) | id/`key=username`/`@username` lookup; real `statistics` + `statistics_rulesets` + `scores_pinned_count`; restricted → 404; unstored fields omitted, never fabricated; actual-client NOT TESTED |
-| User search (`GET /api/v2/search?mode=user`) | primary | Integration-tested (v0.5.0) | deterministic exact/prefix/substring ordering; restricted excluded; empty query matches nothing; other modes honest empty |
-| Per-user score listings (`GET /api/v2/users/{user}/scores/{best,recent,firsts,pinned}`) | primary | Integration-tested (v0.5.0) | real stored scores in the (ruleset, Vanilla, Lazer) bucket; offset+limit pagination; `include_fails`; beatmap/beatmapset/user includes; Vanilla-category only (no `variant` param yet) |
-| Global rankings (`GET /api/v2/rankings/{mode}/{performance,score}`) | primary | Integration-tested (v0.5.0) | weighted-pp and ranked-score sorts over stored statistics; page + cursor pagination; deterministic; `country` type → honest 404, country/variant/friend filters → 400 (no country data stored) |
-| Country rankings | primary | Not supported (honest 404/400) | Nagoya stores no country data; fails closed rather than fabricating |
-| Score details (`GET /api/v2/scores/{id}`) | primary | Integration-tested (v0.5.0) | bearer; user/beatmap/beatmapset includes; real `rank_global`; restricted owner → 404 |
-| Score pins (`PUT/DELETE /api/v2/score-pins/{id}`) | primary | Integration-tested (v0.5.0) | migration 0011 `score_pins`; owner-enforced (204 idempotent / 422 unknown / 403 foreign); `current_user_attributes.pin` honored in score JSON |
-| Beatmapset favourites (`POST /api/v2/beatmapsets/{id}/favourites`, `GET /api/v2/me/beatmapset-favourites`, `s=favourites` search) | primary | Integration-tested (v0.5.0) | migration 0011 `beatmapset_favourites`; set existence validated against the provider (404 unknown); idempotent; `has_favourited`/`favourite_count` from real marks; filter fails closed without a viewer |
-| Multiplayer room discovery (`GET /api/v2/rooms`) | primary | Integration-tested (v0.5.0) | honest empty list — no multiplayer implementation; SignalR multiplayer hub remains honest 404 |
+| User profiles (`GET /api/v2/users/{user}/{mode?}`) | primary | **Actual-client verified** (v0.5.0) | after fix `443cabe`: trailing-slash `users/{id}/?key=id`, real `statistics` + `statistics_rulesets`, `profile_order` with implemented sections, real `scores_best/first/recent/pinned_count`; own/empty/taiko-switch profiles render; restricted → 404; unstored fields omitted, never fabricated |
+| User search (`GET /api/v2/search?mode=user`) | primary | **Actual-client verified** (v0.5.0) | exact/prefix/partial/unknown/empty rendered in dashboard user search; selecting result opens profile; deterministic ordering; restricted excluded; empty query no request; other modes honest empty |
+| Per-user score listings (`GET /api/v2/users/{user}/scores/{best,recent,firsts,pinned}`) | primary | **Actual-client verified** (v0.5.0; include_fails actual NOT TESTED) | real stored scores in (ruleset, Vanilla, Lazer) bucket; Best/Firsts/Recent/Pinned rendered with beatmap metadata + counts; Recent Show More `offset=5&limit=51` works; `include_fails` integration-tested only (no failed genuine score); Vanilla-only (no `variant`) |
+| Global rankings (`GET /api/v2/rankings/{mode}/{performance,score}`) | primary | **Actual-client verified** (v0.5.0; pagination API-level) | performance + ranked-score tabs 200 and render matching DB; player link opens profile; page + cursor integration-tested (client has no page control); `country` → honest 404, filters → 400 |
+| Country rankings | primary | Not supported (honest 404/400) | Nagoya stores no country data; fails closed rather than fabricating; not exercised in v0.5 UI |
+| Score details (`GET /api/v2/scores/{id}`) | primary | Integration-tested + direct HTTP (v0.5.0); client uses inline details (actual verified) | bearer; user/beatmap/beatmapset includes; real `rank_global`; restricted owner → 404; pinned client renders tooltip/SoloResultsScreen details from embedded score objects and never calls this endpoint |
+| Score pins (`PUT/DELETE /api/v2/score-pins/{id}`) | primary | Integration-tested + owner-API/profile actual verified (v0.5.0); UI pin/unpin **BLOCKED** | migration 0011 `score_pins`; owner-enforced (204 idempotent / 422 unknown / 403 foreign); `current_user_attributes.pin` honored; actual client lacks any pin UI/request in ppy/osu `88a1332`; profile Pinned section/count reflected HTTP pin state and cleared on unpin |
+| Beatmapset favourites (`POST /api/v2/beatmapsets/{id}/favourites`, `GET /api/v2/me/beatmapset-favourites`, `s=favourites` search) | primary | **Actual-client verified** (v0.5.0) | heart favourite/unfavourite toggles DB + list + search filter; count refreshes on reload/search (client ignores POST count); restart persistence verified; migration 0011; unknown set 404; filter fails closed without viewer |
+| Multiplayer room discovery (`GET /api/v2/rooms`) | primary | Integration-tested (v0.5.0) | honest empty list — no multiplayer implementation; SignalR multiplayer hub honest 404 observed in actual client trace; rooms UI not opened |
 | Rank history | primary | Not supported | no time-series storage; profile field omitted, never fabricated |
 | Notifications store | primary | Investigated | transport actual-client verified (v0.3.1+); list honestly empty (`unread_count: 0`) — no notification persistence yet |
-| Beatmap provider chain (`NAGOYA_BEATMAP_PROVIDERS`) | — (Nagoya architecture) | Unit-tested (v0.5.0) | priority-ordered `ProviderChain` across all three ports; Unknown fall-through, Unavailable-wins, per-attempt timeouts, bounded downloads, capability discovery; local provider re-verifies difficulty MD5s at serve time |
+| Beatmap provider chain (`NAGOYA_BEATMAP_PROVIDERS`) | — (Nagoya architecture) | Unit-tested + live chain/actual local use (v0.5.0) | priority-ordered `ProviderChain`; Unknown fall-through, Unavailable-wins, per-attempt timeout, bounded downloads, capability discovery; live `mock,local` fallback + download checksum/bound + corrupt-file 503 verified; actual client discovery/search/details/import uses local provider; official live timeout unit-tested only |
 
 ## Shared / crossplay
 

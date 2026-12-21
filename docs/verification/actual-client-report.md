@@ -1,14 +1,69 @@
-# Actual-Client Verification Report — Nagoya v0.3.1 / v0.4.0 / v0.4.1 / v0.4.2 / v0.4.3
+# Actual-Client Verification Report — Nagoya v0.3.1 / v0.4.0 / v0.4.1 / v0.4.2 / v0.4.3 / v0.5.0
 
 Milestone: verify Nagoya against the **actual** osu!stable and osu!lazer
 clients (synthetic clients are not promoted to actual-client verification).
 
 Report dates: 2026-12-19 (v0.3.1), **2026-12-20/21 (v0.4.0, v0.4.1, v0.4.2
-and v0.4.3 — see the sections below)**. Nagoya commits: `9871f88` … `6003af4`
-(v0.3.1), `b351675` … `ad43383` (v0.4.0), `9eac507` … `32c81b5` (v0.4.1),
-`411538c` … v0.4.2 release, plus the v0.4.3 verification branch
-(`verify/v0.4.3`, based on merged `origin/main` `5c74893` — see the
-verification sections and the compatibility-driven fix log).
+and v0.4.3 — see the sections below)**, **2026-12-21 (v0.5.0)**. Nagoya
+commits: `9871f88` … `6003af4` (v0.3.1), `b351675` … `ad43383` (v0.4.0),
+`9eac507` … `32c81b5` (v0.4.1), `411538c` … v0.4.2 release, plus the
+v0.4.3 verification branch (`verify/v0.4.3`, based on merged
+`origin/main` `5c74893`), and the v0.5.0 verification branch
+(`verify/v0.5.0`, based on `origin/feat/v0.5.0-in-app` `8050632`;
+compatibility fix `443cabe`, lab helpers `a6a2b9b`/`97f3eef`/`a81aa53`).
+**The detailed v0.5.0 capability matrix, evidence and gaps are in
+[v0.5.0-in-app.md](v0.5.0-in-app.md).**
+
+## v0.5.0 final verification — `verify/v0.5.0` (2026-12-21 UTC)
+
+Reused the existing native macOS Apple M5 laboratory (PostgreSQL `55433`,
+Nagoya release `127.0.0.1:8080`, TLS observability proxy `:443`) with the
+actual lab osu!lazer build (pinned ppy/osu `88a1332` + existing test-only
+endpoint/CA commits) and actual osu!stable `b20261118.1` (Whisky 4.8.11).
+Only synthetic lab accounts and synthetic beatmaps were used.
+
+### Result summary (honest classification)
+
+| Requirement / area | Result | Evidence |
+|---|---|---|
+| A Dashboard + profiles + ruleset stats | **PASS** (profile route/counts fix `443cabe`) | Lazer dashboard renders friends, currently online (`users/lookup?ids[]=3&ids[]=5` 200 → `labstable Online`, `lablazer Online`) and search. Profile request `GET /api/v2/users/5/?key=id` initially 404 (trailing slash) and sections were absent; after `443cabe` own profile rendered `#1`, pp 10, ranked score 197,311,999, 78.34 %, 199 play count matching DB, empty other profile rendered zeros/`-`, taiko ruleset switch sent `mode=taiko` and rendered consistent empty stats/listings, counts `Best 2 / Firsts 2 / Recent 199 / Pinned 0→1→0` from real rows. |
+| B User search | **PASS** | `GET /api/v2/search?mode=user&query=…` 200 for partial/exact/prefix/partial/unknown/empty; rendered result counts/order; selecting result opened the other profile. |
+| C Score listings | **PASS** (include_fails actual **NOT TESTED**) | Profile Best/Firsts/Recent/Pinned rendered real shapes; Recent newest-first included genuine Lazer 238/237/242; `SHOW MORE` pagination `offset=5&limit=51` 200 appended rows; Pinned listing rendered score 238 pinned through the owner API (`PUT /api/v2/score-pins/238` 204) and cleared after `DELETE`. No genuine failed score existed in the lab; `include_fails` is server/integration-tested only (Lazer intentionally skips zero-hit failed submissions). |
+| D Rankings | **PASS** (pagination API-level) | Rankings overlay performance + ranked score requests 200, rendered `#1 lablazer` accuracy/play count/score matching DB; clicking player opened profile (`GET /users/5/?key=id` 200) showing DB-matching stats. Client has no page-2 control; server page/cursor pagination integration-tested. |
+| E Score details + replay + pins | **PASS** details/replay; pin/unpin UI **BLOCKED** | Leaderboard hover tooltip and `SoloResultsScreen` for score 238 showed date, GREAT 3/OK 1/MISS 2, combo 4x, 55.55 %, 0pp, multiplier 1.00x, 18,408, D and beatmap metadata (92011 Playback, 0:15, 120 BPM, 0.14★, circles 6, CS4/AR6/OD6/HP6) matching DB; mods empty as stored. F1 `GET /api/v2/scores/238/download` 200 9,928 B → imported; F1 again `ReplayPlayer` `Watching lablazer play …` with score 18,408 / 55.55 %. Pinned ppy/osu `88a1332` has no pin UI/request; server pin state + actual profile Pinned section reflection verified via owner API (above) and `GET /api/v2/scores/238` integration/direct HTTP (client never calls it). |
+| F Beatmap favourites | **PASS** | Set details 9001; heart POST favourite 200 → DB row + `GET /me/beatmapset-favourites` `[9001]` + filled heart; unfavourite POST 200 → DB 0 + empty array + outline heart; re-favourite; `q=Nagoya&s=favourites` returned only set 9001; client + **server restart** preserved DB row, startup favourites list `[9001]`, and UI favourites search after restart. |
+| G Beatmap provider chain | **PASS** (official live timeout scenario unit-tested) | Actual Lazer used local provider for listing/search/details/leaderboard/import metadata lookup. Live chain server (`NAGOYA_BEATMAP_PROVIDERS=mock,local`): startup capabilities logged; mock Unknown fell through to local for detail/search/download (download 200 2,912,469 B zip, MD5 matched); `NAGOYA_BEATMAP_MAX_ARCHIVE_BYTES` rejected over-bound archive 503; corrupting `.osu` on disk made serve-time checksum re-verification fail 503. Six provider-chain unit tests PASS (priority, fallback, timeout continuation, Unavailable-wins, capabilities, bound). |
+| H Regression (Stable + Lazer + social + restart) | **PASS** (Stable keyboard gameplay lab run FAIL; Stable mark-as-read NOT TESTED) | Stable social suite PASS: login, public/PM chat packets + DB + render, peer copies, channel join/part, friend add/remove/list, peer status, presence, explicit logout/relogin, restart recovery. Stable gameplay suite: mouse gameplay + results screen + **actual submission HTTP 200 → score 245** (`server_computed`, `competitive`, replay `245.osr` 1,540 B); keyboard-input sub-run failed in lab automation (mouse path + submission passed). Lazer actual gameplay submitted **score 242** (97,361 / 19.44 %, `PUT …/solo/scores/{token}` 200) with SignalR replay `bytes=9988 frames=1121` attached; replay 238 download/playback PASS. Cross-client: Lazer message id 19 delivered to Stable polling `SEND_MESSAGE` from `lablazer` exact text; Lazer dashboard showed `labstable Online`; sender auto-read `last_read_message_id=19`. Server restart under both clients: Stable polling continued, Lazer re-negotiated metadata/spectator/notifications WebSockets and chat updates 200. |
+
+### Defects found and fixed during v0.5.0 verification
+
+1. **Profile trailing-slash route 404** (`443cabe`): actual
+   `GetUserRequest` requests `users/{id}/?key=id` (no ruleset); added
+   the axum route + integration assertion.
+2. **Profile `profile_order` missing** (`443cabe`): profile sections were
+   not rendered; emitted ordered implemented sections
+   `["top_ranks","historical"]` (avoids unimplemented section panels and
+   the `Kudosu` null-field crash observed with a full default order).
+3. **Profile score counts missing/unscoped** (`443cabe`): emitted real
+   `scores_best_count`, `scores_first_count`, `scores_recent_count` and
+   ruleset-scoped `scores_pinned_count` from the listing queries.
+4. **Laboratory pointer/chord helpers** (`a6a2b9b`, `97f3eef`,
+   `a81aa53`): lab-only `gui_probe` improvements; no client binary or
+   normal installation was modified.
+
+### Quality gates (final `verify/v0.5.0`)
+
+- `cargo fmt --all -- --check` — **PASS**.
+- `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` — **PASS**.
+- `cargo test --locked --workspace --all-features --no-fail-fast` — **PASS**: 868 tests across 85 suites.
+- `NAGOYA_TEST_DATABASE_URL=… cargo test --locked -p nagoya-storage --all-features --no-fail-fast` — **PASS**: 83 tests across 10 suites (disposable PostgreSQL).
+- `cargo build --locked --workspace --all-features --release` — **PASS**.
+- `python3 -m unittest discover -s tools/client-lab/macos/tests` — **PASS** (42 tests); `tools/quality/tests` — **PASS** (3 tests); legacy provider `--self-test` — ok.
+- NuGet audit/license check — **PASS** (BouncyCastle 2.6.2 MIT, ILLink.Tasks 10.0.10 MIT).
+- gitleaks v8.24.3 (docker) — **PASS** (no leaks, 169 commits scanned). `cargo deny` unavailable locally (not installed); dependency graph unchanged.
+
+Full matrix, evidence file names, reproduction commands and limitations:
+[docs/verification/v0.5.0-in-app.md](v0.5.0-in-app.md).
 
 ## v0.4.3 final verification — `verify/v0.4.3` (2026-12-20/21 UTC)
 

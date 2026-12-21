@@ -294,20 +294,28 @@ same shared state (integration-tested).
 ## 7. In-app experience endpoints (v0.5.0)
 
 Full audit with the capability matrix: `docs/research/lazer/in-app-audit.md`.
-All endpoints below are **integration-tested** (synthetic client);
-actual-client verification is NOT TESTED on the v0.5.0 branch.
+All endpoints below are **integration-tested** (synthetic client) and
+the observed actual-client journeys are recorded in
+`docs/verification/v0.5.0-in-app.md` (`verify/v0.5.0`, 2026-12-21).
 
 ### User profiles — `GET /api/v2/users/{user}/{mode?}`
 
 Contract: ppy/osu @ `88a1332` `GetUserRequest`
 (`users/{Lookup}/{Ruleset?.ShortName}?key={id|username}`, `@`-prefix
 username) + `APIUser`; ppy/osu-web @ `110e9d0` `UsersController@show`.
-Public; restricted accounts answer 404 (treated as nonexistent). The
-response carries the honored `APIUser` subset plus `statistics` and
-`statistics_rulesets` computed from real stored `PlayerStatistics`
-(Lazer partition, Vanilla category) and `scores_pinned_count` from real
-pin rows. Fields Nagoya does not store (hit counts, level, rank
-history, country) are **omitted** — never fabricated.
+Public; restricted accounts answer 404 (treated as nonexistent). With
+no ruleset the pinned client targets `users/{id}/?key=id` with a
+trailing slash (supported by both `/api/v2/users/{user}` and
+`/api/v2/users/{user}/`). The response carries the honored `APIUser`
+subset plus `statistics`, `statistics_rulesets`, real
+`profile_order` (only implemented sections: `top_ranks`, `historical`),
+and ruleset-scoped real `scores_best_count`/`scores_first_count`/
+`scores_recent_count`/`scores_pinned_count` from the listing queries.
+Fields Nagoya does not store (hit counts, level, rank history, country)
+are **omitted** — never fabricated. Actual-client note:
+`profile_order` is required for the client to create profile sections;
+omitting unavailable sections avoids broken panels and null-field
+dereferences.
 
 ### User search — `GET /api/v2/search?mode=user&query=…`
 
@@ -352,7 +360,10 @@ Contract: osu-web `ScoresController@show` (bearer; visible users
 only — restricted owners answer 404). Response: the current score
 format plus `user`, `beatmap`, `beatmapset` includes (provider
 failures omit the include honestly) and `rank_global` — the score's
-real position on its own beatmap leaderboard.
+real position on its own beatmap leaderboard. Actual-client note: the
+pinned client renders score details from embedded leaderboard/profile
+score objects and does not call this endpoint; the endpoint is
+integration/direct-HTTP verified.
 
 ### Score pins — `PUT/DELETE /api/v2/score-pins/{score}`
 
