@@ -182,6 +182,19 @@ func postMouse(_ type: CGEventType, _ point: CGPoint) {
     guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else {
         fail("failed to create mouse event")
     }
+    // Real monotonic timestamps and motion deltas: SDL-based clients
+    // (osu!lazer) otherwise drop synthetic motion events carrying
+    // timestamp 0 / zero deltas. Deltas are relative to the current
+    // cursor location so real pointer motion between synthetic events
+    // stays in sync.
+    event.timestamp = DispatchTime.now().uptimeNanoseconds
+    if type == .mouseMoved || type == .leftMouseDragged {
+        let previous = CGEvent(source: nil)?.location ?? point
+        let dx = max(-32767.0, min(32767.0, Double(point.x - previous.x)))
+        let dy = max(-32767.0, min(32767.0, Double(point.y - previous.y)))
+        event.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx))
+        event.setIntegerValueField(.mouseEventDeltaY, value: Int64(dy))
+    }
     event.post(tap: .cghidEventTap)
 }
 
