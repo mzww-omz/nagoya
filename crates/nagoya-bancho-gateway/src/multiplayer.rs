@@ -401,10 +401,14 @@ pub async fn handle_packet(
         ClientPacket::MatchStart => {
             if let Some(room_id) = multiplayer.user_room(user_id) {
                 match multiplayer.start_match(user_id, room_id, now).await {
-                    Ok(starts_at) => {
+                    Ok(_) => {
                         // The stable wire has no countdown; begin play
-                        // immediately (bancho.py starts immediately).
-                        let _ = multiplayer.begin_play(room_id, starts_at).await;
+                        // immediately at the ACTUAL time (bancho.py
+                        // starts immediately). The scheduled countdown
+                        // deadline remains a separate field for
+                        // maintenance-driven flows, and started_at is
+                        // never stamped in the future.
+                        let _ = multiplayer.begin_play(room_id, now).await;
                     }
                     Err(err) => {
                         if let Some(text) = error_notification(&err) {

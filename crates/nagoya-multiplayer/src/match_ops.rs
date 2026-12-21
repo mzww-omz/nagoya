@@ -69,7 +69,8 @@ impl MultiplayerService {
 
     /// Advance all countdowns whose start time has elapsed (system
     /// operation, called by the maintenance task). Returns the number
-    /// of matches that began play.
+    /// of matches that began play. This is the path that enforces the
+    /// scheduled countdown deadline (`countdown.starts_at`).
     pub async fn tick_countdowns(&self, now: Timestamp) -> Result<u32, MultiplayerError> {
         let due: Vec<RoomId> = {
             let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -94,11 +95,21 @@ impl MultiplayerService {
         Ok(begun)
     }
 
-    /// Begin play: `Countdown → Playing`. Called by gateways or the
-    /// maintenance task once the countdown has elapsed (system
-    /// operation — not driven by client input). Occupied slots with the
-    /// beatmap start playing; slots without it become `NoMap`
-    /// (terminal). Returns whether the transition happened.
+    /// Begin play: `Countdown → Playing`. System operation — called by
+    /// gateways (the stable gateway begins play immediately on
+    /// MATCH_START, per the documented wire behavior) or by the
+    /// maintenance task via [`MultiplayerService::tick_countdowns`],
+    /// which enforces the scheduled countdown deadline.
+    ///
+    /// `now` is the **actual** transition time and is recorded as the
+    /// match's `started_at`; the scheduled deadline stays in the
+    /// separate `countdown.starts_at` field. (Previously the stable
+    /// gateway passed the future deadline as `now`, so a fast finish
+    /// could record `ended_at < started_at`.)
+    ///
+    /// Occupied slots with the beatmap start playing; slots without it
+    /// become `NoMap` (terminal). Returns whether the transition
+    /// happened.
     pub async fn begin_play(
         &self,
         room_id: RoomId,
@@ -112,10 +123,7 @@ impl MultiplayerService {
             if room.phase != MatchPhase::Countdown {
                 return Ok(false);
             }
-            let Some(countdown) = room.countdown else {
-                return Ok(false);
-            };
-            if now < countdown.starts_at {
+            if room.countdown.is_none() {
                 return Ok(false);
             }
             room.phase = MatchPhase::Playing;
