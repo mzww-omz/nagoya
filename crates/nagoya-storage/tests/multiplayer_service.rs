@@ -143,13 +143,12 @@ impl Fixture {
             .await
             .unwrap();
         self.join_ready(room_id, self.bob, 3).await;
-        let starts_at = self
-            .service
+        self.service
             .start_match(self.alice, room_id, Self::t(4))
             .await
             .unwrap();
-        assert!(!self.service.begin_play(room_id, Self::t(4)).await.unwrap());
-        assert!(self.service.begin_play(room_id, starts_at).await.unwrap());
+        // Gateway-style immediate begin at the actual time.
+        assert!(self.service.begin_play(room_id, Self::t(4)).await.unwrap());
     }
 
     fn score(total: u64, accuracy: f64) -> SlotScore {
@@ -216,7 +215,8 @@ async fn complete_room_lifecycle() {
         .await
         .unwrap();
     assert_eq!(starts_at.unix(), Fixture::t(3).unix() + 5);
-    assert!(f.service.begin_play(room_id, starts_at).await.unwrap());
+    // Gateway-style immediate begin at the actual time.
+    assert!(f.service.begin_play(room_id, Fixture::t(3)).await.unwrap());
 
     // Scores during play.
     f.service
@@ -754,8 +754,7 @@ async fn invalid_state_transitions_are_rejected() {
         .set_ready(f.alice, room_id, true, Fixture::t(2))
         .await
         .unwrap();
-    let starts_at = f
-        .service
+    f.service
         .start_match(f.alice, room_id, Fixture::t(3))
         .await
         .unwrap();
@@ -786,7 +785,7 @@ async fn invalid_state_transitions_are_rejected() {
         Err(MultiplayerError::InvalidTransition(_))
     ));
 
-    assert!(f.service.begin_play(room_id, starts_at).await.unwrap());
+    assert!(f.service.begin_play(room_id, Fixture::t(3)).await.unwrap());
     // Join during play rejected.
     assert!(matches!(
         f.service
@@ -823,7 +822,7 @@ async fn invalid_state_transitions_are_rejected() {
 }
 
 #[tokio::test]
-async fn begin_play_before_countdown_elapsed_does_not_transition() {
+async fn countdown_deadline_is_enforced_by_the_maintenance_tick() {
     let f = Fixture::new().await;
     let room_id = f.room_with_beatmap().await;
     f.join_ready(room_id, f.bob, 1).await;
@@ -840,15 +839,77 @@ async fn begin_play_before_countdown_elapsed_does_not_transition() {
         .start_match(f.alice, room_id, Fixture::t(2))
         .await
         .unwrap();
-    assert!(!f.service.begin_play(room_id, Fixture::t(2)).await.unwrap());
-    assert!(!f
-        .service
-        .begin_play(room_id, Timestamp::from_unix(starts_at.unix() - 1))
+    // Before the scheduled deadline the maintenance tick does not
+    // begin play.
+    assert_eq!(f.service.tick_countdowns(Fixture::t(2)).await.unwrap(), 0);
+    assert_eq!(
+        f.service
+            .tick_countdowns(Timestamp::from_unix(starts_at.unix() - 1))
+            .await
+            .unwrap(),
+        0
+    );
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert_eq!(full.phase, nagoya_domain::MatchPhase::Countdown);
+    // At the deadline play begins, stamped with the actual time.
+    assert_eq!(f.service.tick_countdowns(starts_at).await.unwrap(), 1);
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert_eq!(full.phase, nagoya_domain::MatchPhase::Playing);
+    assert_eq!(full.started_at, Some(starts_at));
+    // Idempotent: no double transition.
+    assert_eq!(f.service.tick_countdowns(starts_at).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn begin_play_records_the_actual_start_time() {
+    let f = Fixture::new().await;
+    let room_id = f.room_with_beatmap().await;
+    f.join_ready(room_id, f.bob, 1).await;
+    f.service
+        .set_beatmap_available(f.alice, room_id, true, Fixture::t(1))
         .await
-        .unwrap());
-    assert!(f.service.begin_play(room_id, starts_at).await.unwrap());
-    // Idempotent: a second call does not re-transition.
-    assert!(!f.service.begin_play(room_id, starts_at).await.unwrap());
+        .unwrap();
+    f.service
+        .set_ready(f.alice, room_id, true, Fixture::t(1))
+        .await
+        .unwrap();
+    let starts_at = f
+        .service
+        .start_match(f.alice, room_id, Fixture::t(2))
+        .await
+        .unwrap();
+    // The scheduled deadline is separate from the actual start.
+    assert_eq!(starts_at.unix(), Fixture::t(2).unix() + 5);
+
+    // Gateway-style immediate begin at the ACTUAL time (the stable
+    // gateway used to pass the future deadline here, stamping
+    // started_at in the future).
+    assert!(f.service.begin_play(room_id, Fixture::t(2)).await.unwrap());
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert_eq!(full.started_at, Some(Fixture::t(2)));
+
+    // A fast finish cannot record ended_at < started_at.
+    f.service
+        .submit_score(f.alice, room_id, Fixture::score(1000, 0.9), Fixture::t(3))
+        .await
+        .unwrap();
+    f.service
+        .submit_score(f.bob, room_id, Fixture::score(500, 0.8), Fixture::t(3))
+        .await
+        .unwrap();
+    f.service
+        .player_finished(f.alice, room_id, Fixture::t(3))
+        .await
+        .unwrap();
+    let result = f
+        .service
+        .player_finished(f.bob, room_id, Fixture::t(3))
+        .await
+        .unwrap()
+        .expect("match finalizes when all players are terminal");
+    assert_eq!(result.started_at, Fixture::t(2));
+    assert_eq!(result.ended_at, Fixture::t(3));
+    assert!(result.started_at.unix() <= result.ended_at.unix());
 }
 
 // --- duplicate events --------------------------------------------------------
@@ -1497,8 +1558,12 @@ async fn failed_result_persistence_is_retained_and_retried_by_cleanup() {
         .await
         .unwrap();
     service.set_ready(alice, room_id, true, t(1)).await.unwrap();
-    let starts_at = service.start_match(alice, room_id, t(2)).await.unwrap();
-    assert!(service.begin_play(room_id, starts_at).await.unwrap());
+    service
+        .start_match(alice, room_id, t(2))
+        .await
+        .unwrap();
+    // Gateway-style immediate begin at the actual time.
+    assert!(service.begin_play(room_id, t(2)).await.unwrap());
     service
         .submit_score(alice, room_id, Fixture::score(1000, 0.9), t(3))
         .await
