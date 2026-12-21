@@ -1,0 +1,31 @@
+{
+  "name": "Nagoya Research Playlist",
+  "type": "playlists",
+  "category": "normal",
+  "max_attempts": 5,
+  "duration": 90,
+  "max_participants": 4,
+  "queue_mode": "host_only",
+  "auto_skip": false,
+  "auto_start_duration": 0,
+  "playlist": [
+    {
+      "beatmap_id": 9001,
+      "ruleset_id": 0,
+      "freestyle": false,
+      "max_attempts": 3,
+      "allowed_mods": [
+        {
+          "acronym": "HD",
+          "settings": {}
+        }
+      ],
+      "required_mods": [
+        {
+          "acronym": "NF",
+          "settings": {}
+        }
+      ]
+    }
+  ]
+}
