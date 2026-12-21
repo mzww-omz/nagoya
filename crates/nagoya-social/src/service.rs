@@ -179,12 +179,12 @@ impl TokenBucket {
 /// entry when the map is at its bound (bounded resource consumption;
 /// an evicted user simply starts over with a fresh bucket, which never
 /// weakens the limit for tracked users).
-fn bucket_for<'a>(
-    buckets: &'a mut HashMap<UserId, TokenBucket>,
+fn bucket_for(
+    buckets: &mut HashMap<UserId, TokenBucket>,
     user_id: UserId,
     capacity: u32,
     max_entries: usize,
-) -> &'a mut TokenBucket {
+) -> &mut TokenBucket {
     if !buckets.contains_key(&user_id) && buckets.len() >= max_entries {
         if let Some(oldest) = buckets
             .iter()

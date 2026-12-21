@@ -248,12 +248,12 @@ impl TokenBucket {
 /// entry when the map is at its bound (bounded resource consumption;
 /// an evicted user simply starts over with a fresh bucket, which never
 /// weakens the limit for tracked users).
-fn bucket_for<'a>(
-    buckets: &'a mut HashMap<(UserId, BucketKind), TokenBucket>,
+fn bucket_for(
+    buckets: &mut HashMap<(UserId, BucketKind), TokenBucket>,
     key: (UserId, BucketKind),
     capacity: u32,
     max_entries: usize,
-) -> &'a mut TokenBucket {
+) -> &mut TokenBucket {
     if !buckets.contains_key(&key) && buckets.len() >= max_entries {
         if let Some(oldest) = buckets
             .iter()
@@ -1304,9 +1304,7 @@ impl MultiplayerService {
     /// the participants to notify when the barrier was newly met.
     pub(crate) fn release_loading_barrier_if_met(&self, room_id: RoomId) -> Option<Vec<UserId>> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(room) = inner.rooms.get_mut(&room_id) else {
-            return None;
-        };
+        let room = inner.rooms.get_mut(&room_id)?;
         if room.phase != MatchPhase::Playing || room.loading_released {
             return None;
         }
