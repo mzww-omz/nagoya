@@ -1075,6 +1075,105 @@ async fn player_no_map_validates_phase_before_mutating() {
     );
 }
 
+#[tokio::test]
+async fn all_players_loaded_is_released_once_per_round() {
+    let f = Fixture::new().await;
+    let room_id = f.room_with_beatmap().await;
+    f.drive_to_playing(room_id).await;
+    f.router.register_session(SessionId(1), f.alice);
+    f.router.register_session(SessionId(2), f.bob);
+
+    f.service
+        .set_loaded(f.alice, room_id, Fixture::t(10))
+        .await
+        .unwrap();
+    f.service
+        .set_loaded(f.bob, room_id, Fixture::t(10))
+        .await
+        .unwrap();
+    let (events, _) = f.router.drain(SessionId(1));
+    let releases = events
+        .iter()
+        .filter(|e| matches!(e, nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }))
+        .count();
+    assert_eq!(releases, 1);
+
+    // A duplicate load report (C52) does not re-release the barrier.
+    f.service
+        .set_loaded(f.bob, room_id, Fixture::t(11))
+        .await
+        .unwrap();
+    let (events, _) = f.router.drain(SessionId(1));
+    let releases = events
+        .iter()
+        .filter(|e| matches!(e, nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }))
+        .count();
+    assert_eq!(releases, 0);
+}
+
+#[tokio::test]
+async fn departure_reevaluates_the_loading_barrier() {
+    let f = Fixture::new().await;
+    let room_id = f.room_with_beatmap().await;
+    // Three players: alice (host), bob and carol.
+    f.join_ready(room_id, f.bob, 2).await;
+    f.join_ready(room_id, f.carol, 2).await;
+    f.service
+        .set_beatmap_available(f.alice, room_id, true, Fixture::t(2))
+        .await
+        .unwrap();
+    f.service
+        .set_ready(f.alice, room_id, true, Fixture::t(2))
+        .await
+        .unwrap();
+    f.service
+        .start_match(f.alice, room_id, Fixture::t(3))
+        .await
+        .unwrap();
+    assert!(f.service.begin_play(room_id, Fixture::t(3)).await.unwrap());
+    f.router.register_session(SessionId(1), f.alice);
+    f.router.register_session(SessionId(2), f.bob);
+
+    // Alice and bob load; carol still waits, so no release yet.
+    f.service
+        .set_loaded(f.alice, room_id, Fixture::t(10))
+        .await
+        .unwrap();
+    f.service
+        .set_loaded(f.bob, room_id, Fixture::t(10))
+        .await
+        .unwrap();
+    let (events, _) = f.router.drain(SessionId(1));
+    assert!(!events
+        .iter()
+        .any(|e| matches!(e, nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. })));
+
+    // Carol departs mid-play: the survivors' barrier is re-evaluated
+    // and released exactly once for both of them.
+    f.service
+        .leave_room(f.carol, room_id, Fixture::t(11))
+        .await
+        .unwrap();
+    for session in [SessionId(1), SessionId(2)] {
+        let (events, _) = f.router.drain(session);
+        let releases = events
+            .iter()
+            .filter(|e| matches!(e, nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }))
+            .count();
+        assert_eq!(releases, 1, "session {session:?} gets one release");
+    }
+
+    // No duplicate release on further load reports.
+    f.service
+        .set_loaded(f.alice, room_id, Fixture::t(12))
+        .await
+        .unwrap();
+    let (events, _) = f.router.drain(SessionId(1));
+    assert!(!events
+        .iter()
+        .any(|e| matches!(e, nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. })));
+}
+
 // --- duplicate events --------------------------------------------------------
 
 #[tokio::test]
