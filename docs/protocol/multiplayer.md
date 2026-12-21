@@ -250,9 +250,23 @@ implemented), `pinned` (false), `auto_skip` (false).
   `APINotification`/`NotificationTransformer`: `id`, `name`,
   `created_at`, `object_type`, `object_id` (**string** in the client
   model), `source_user_id`, `is_read`, `details` (JSON object).
+  (v0.7) The page is 50 notifications; `has_more` is computed from a
+  page-size + 1 fetch, and storage failures return an honest error
+  (404 unknown/restricted reader, 500 otherwise) instead of an empty
+  success.
 - `POST /api/v2/notifications/mark-read` — body `{"ids": [...]}`
   (absent/empty acknowledges all), 204; recipient-scoped, idempotent
-  (osu-web `NotificationsController@markRead`).
+  (osu-web `NotificationsController@markRead`). (v0.7) A malformed
+  JSON body returns 400 with an `{"error": ...}` body and acknowledges
+  nothing — it never falls back to "acknowledge all".
+
+(v0.7) Creation validates `details` as a JSON object (typed error
+otherwise), treats restricted readers and sources as nonexistent
+(ADR-0008), and accepts an optional caller-supplied idempotency key
+(recipient-scoped uniqueness, migration 0014 partial unique index;
+absent key keeps the original behavior). A `prune_notifications`
+retention port (newest N per user) exists in both storage adapters;
+no scheduled job wires it up yet.
 
 Storage deviation (ADR-0016 §12): per-recipient rows with `is_read`
 on the same row instead of osu-web's shared row + `user_notifications`.
