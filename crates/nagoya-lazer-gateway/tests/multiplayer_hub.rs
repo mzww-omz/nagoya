@@ -124,7 +124,11 @@ impl TestServer {
             &[],
         )
         .await;
-        assert_eq!(response.status, 200, "negotiate failed: {:?}", response.body);
+        assert_eq!(
+            response.status, 200,
+            "negotiate failed: {:?}",
+            response.body
+        );
         response.json()["connectionToken"]
             .as_str()
             .unwrap()
@@ -330,47 +334,46 @@ impl HubClient {
     }
 }
 
-
 /// The settings positional array for a head-to-head room.
 fn settings_value(name: &str) -> Value {
     Value::Array(vec![
         Value::Str(name.to_owned()),
-        Value::Int(0),           // PlaylistItemId (server-owned)
+        Value::Int(0),             // PlaylistItemId (server-owned)
         Value::Str(String::new()), // Password
-        Value::Int(1),           // MatchType HeadToHead
-        Value::Int(0),           // QueueMode HostOnly
-        Value::Int(0),           // AutoStartDuration
-        Value::Bool(false),      // AutoSkip
-        Value::Nil,              // MaxParticipants
+        Value::Int(1),             // MatchType HeadToHead
+        Value::Int(0),             // QueueMode HostOnly
+        Value::Int(0),             // AutoStartDuration
+        Value::Bool(false),        // AutoSkip
+        Value::Nil,                // MaxParticipants
     ])
 }
 
 /// A room creation payload with one playlist item.
 fn create_room_value(name: &str, beatmap_id: i64) -> Value {
     let item = Value::Array(vec![
-        Value::Int(0),                               // ID (server-owned)
-        Value::Int(0),                               // OwnerID (server-owned)
-        Value::Int(beatmap_id),                      // BeatmapID
-        Value::Str(String::new()),                   // BeatmapChecksum
-        Value::Int(0),                               // RulesetID
-        Value::Array(vec![]),                        // RequiredMods
-        Value::Array(vec![]),                        // AllowedMods
-        Value::Bool(false),                          // Expired
-        Value::Int(0),                               // PlaylistOrder
-        Value::Nil,                                  // PlayedAt
-        Value::F64(0.0),                             // StarRating
-        Value::Bool(false),                          // Freestyle
+        Value::Int(0),             // ID (server-owned)
+        Value::Int(0),             // OwnerID (server-owned)
+        Value::Int(beatmap_id),    // BeatmapID
+        Value::Str(String::new()), // BeatmapChecksum
+        Value::Int(0),             // RulesetID
+        Value::Array(vec![]),      // RequiredMods
+        Value::Array(vec![]),      // AllowedMods
+        Value::Bool(false),        // Expired
+        Value::Int(0),             // PlaylistOrder
+        Value::Nil,                // PlayedAt
+        Value::F64(0.0),           // StarRating
+        Value::Bool(false),        // Freestyle
     ]);
     Value::Array(vec![
-        Value::Int(0),                               // RoomID (server-owned)
-        Value::Int(0),                               // State
-        settings_value(name),                        // Settings
-        Value::Array(vec![]),                        // Users
-        Value::Nil,                                  // Host
-        Value::Nil,                                  // MatchState
-        Value::Array(vec![item]),                    // Playlist
-        Value::Array(vec![]),                        // ActiveCountdowns
-        Value::Int(0),                               // ChannelID
+        Value::Int(0),            // RoomID (server-owned)
+        Value::Int(0),            // State
+        settings_value(name),     // Settings
+        Value::Array(vec![]),     // Users
+        Value::Nil,               // Host
+        Value::Nil,               // MatchState
+        Value::Array(vec![item]), // Playlist
+        Value::Array(vec![]),     // ActiveCountdowns
+        Value::Int(0),            // ChannelID
     ])
 }
 
@@ -543,18 +546,14 @@ async fn host_transfer_and_kick_callbacks() {
     let _ = alice.wait_event("UserJoined").await;
 
     // Non-host transfer is refused with the researched error framing.
-    let (result, _) = bob
-        .invoke("TransferHost", vec![Value::Int(bob_id)])
-        .await;
+    let (result, _) = bob.invoke("TransferHost", vec![Value::Int(bob_id)]).await;
     let CompletionResult::Error(message) = result else {
         panic!("expected an error completion");
     };
     assert!(message.starts_with("NotHostException:"), "{message}");
 
     // The host transfers ownership; both clients see HostChanged.
-    let (result, _) = alice
-        .invoke("TransferHost", vec![Value::Int(bob_id)])
-        .await;
+    let (result, _) = alice.invoke("TransferHost", vec![Value::Int(bob_id)]).await;
     assert_eq!(result, CompletionResult::Void);
     for client in [&mut alice, &mut bob] {
         let args = client.wait_event("HostChanged").await;
@@ -562,9 +561,7 @@ async fn host_transfer_and_kick_callbacks() {
     }
 
     // The new host kicks alice; alice gets UserKicked, bob UserLeft.
-    let (result, _) = bob
-        .invoke("KickUser", vec![Value::Int(alice_id)])
-        .await;
+    let (result, _) = bob.invoke("KickUser", vec![Value::Int(alice_id)]).await;
     assert_eq!(result, CompletionResult::Void);
     let _ = alice.wait_event("UserKicked").await;
     let _ = bob.wait_event("UserLeft").await;
@@ -619,7 +616,12 @@ async fn unsupported_methods_and_malformed_input_error_honestly() {
     assert!(matches!(result, CompletionResult::Value(_)));
 
     // Unsupported methods fail with explicit errors, never fake success.
-    for target in ["VoteToSkipIntro", "ChangeUserStyle", "MatchmakingJoinQueue", "DiscardCards"] {
+    for target in [
+        "VoteToSkipIntro",
+        "ChangeUserStyle",
+        "MatchmakingJoinQueue",
+        "DiscardCards",
+    ] {
         let (result, _) = alice.invoke(target, vec![]).await;
         let CompletionResult::Error(message) = result else {
             panic!("{target} must error, got {result:?}");
@@ -635,7 +637,9 @@ async fn unsupported_methods_and_malformed_input_error_honestly() {
     // Malformed arguments error without killing the connection.
     let (result, _) = alice.invoke("CreateRoom", vec![Value::Int(42)]).await;
     assert!(matches!(result, CompletionResult::Error(_)));
-    let (result, _) = alice.invoke("JoinRoom", vec![Value::Str("not a number".to_owned())]).await;
+    let (result, _) = alice
+        .invoke("JoinRoom", vec![Value::Str("not a number".to_owned())])
+        .await;
     assert!(matches!(result, CompletionResult::Error(_)));
 
     // The connection still works afterwards.
@@ -651,7 +655,10 @@ async fn reconnect_rejoin_returns_fresh_snapshot() {
     let mut alice = HubClient::connect(&server, &access).await;
 
     let (result, _) = alice
-        .invoke("CreateRoom", vec![create_room_value("reconnect room", 9001)])
+        .invoke(
+            "CreateRoom",
+            vec![create_room_value("reconnect room", 9001)],
+        )
         .await;
     let room_id = snapshot_room_id(&result);
 
@@ -706,7 +713,10 @@ async fn wrong_password_and_unknown_room_error() {
     let CompletionResult::Error(message) = result else {
         panic!("expected an error");
     };
-    assert!(message.starts_with("InvalidPasswordException:"), "{message}");
+    assert!(
+        message.starts_with("InvalidPasswordException:"),
+        "{message}"
+    );
 
     // The correct password joins.
     let (result, _) = bob

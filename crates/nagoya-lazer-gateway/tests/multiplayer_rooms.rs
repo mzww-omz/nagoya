@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nagoya_core::{AccountService, AuthRateLimit, PresenceService, SessionService};
-use nagoya_domain::{CredentialKind, RoomSettings, Ruleset, TeamMode, Timestamp, UserId};
+use nagoya_domain::{CredentialKind, RoomSettings, Timestamp, UserId};
 use nagoya_lazer_gateway::{router as lazer_router, LazerGatewayState};
 use nagoya_multiplayer::{MultiplayerConfig, MultiplayerRouter, MultiplayerService};
 use nagoya_social::{MessageRouter, SocialConfig, SocialService};
@@ -150,6 +150,30 @@ impl TestServer {
         )
         .await
     }
+
+    async fn put_json(&self, path: &str, token: &str, body: &str) -> RawResponse {
+        let auth = Box::leak(format!("Bearer {token}").into_boxed_str()) as &str;
+        request(
+            self.addr,
+            "PUT",
+            path,
+            &[("Authorization", auth)],
+            body.as_bytes(),
+            Some("application/json"),
+        )
+        .await
+    }
+
+    async fn delete(&self, path: &str, token: Option<&str>) -> RawResponse {
+        let headers: Vec<(&str, &str)> = match token {
+            Some(t) => {
+                let auth = Box::leak(format!("Bearer {t}").into_boxed_str()) as &str;
+                vec![("Authorization", auth)]
+            }
+            None => vec![],
+        };
+        request(self.addr, "DELETE", path, &headers, &[], None).await
+    }
 }
 
 impl Drop for TestServer {
@@ -215,10 +239,16 @@ fn t(seconds: i64) -> Timestamp {
 }
 
 #[tokio::test]
-async fn rooms_require_authentication() {
+async fn rooms_are_public_with_optional_viewer() {
+    // Researched contract: discovery and details are public
+    // (require-scopes:public); the viewer only affects
+    // viewer-specific data and private-room visibility.
     let server = TestServer::new().await;
     let response = server.get("/api/v2/rooms", None).await;
-    assert_eq!(response.status, 401);
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json().as_array().map(Vec::len), Some(0));
+    let response = server.get("/api/v2/rooms/999999", None).await;
+    assert_eq!(response.status, 404);
 }
 
 #[tokio::test]
@@ -242,7 +272,12 @@ async fn room_listing_and_details_follow_the_client_contract() {
         .unwrap();
 
     // Listing: bare array (osu-web index at the current API version).
-    let response = server.get("/api/v2/rooms", Some(&alice_token)).await;
+    // The default type_group is playlists; this service-created room
+    // is realtime, so it is listed under type_group=realtime (the
+    // lazer lounge sends category=realtime).
+    let response = server
+        .get("/api/v2/rooms?type_group=realtime", Some(&alice_token))
+        .await;
     assert_eq!(response.status, 200, "{}", response.body);
     let rooms = response.json();
     let arr = rooms.as_array().expect("bare array");
@@ -264,6 +299,15 @@ async fn room_listing_and_details_follow_the_client_contract() {
     assert_eq!(room_json["host"]["username"].as_str(), Some("alice"));
     assert!(room_json["starts_at"].as_str().unwrap_or("").contains('T'));
     assert_eq!(room_json["playlist"].as_array().map(Vec::len), Some(0));
+
+    // The default (playlists) group does not list realtime rooms.
+    let response = server.get("/api/v2/rooms", Some(&alice_token)).await;
+    assert_eq!(response.json().as_array().map(Vec::len), Some(0));
+    // category=realtime selects the realtime group too.
+    let response = server
+        .get("/api/v2/rooms?category=realtime", Some(&alice_token))
+        .await;
+    assert_eq!(response.json().as_array().map(Vec::len), Some(1));
 
     // Details: direct room object.
     let response = server
@@ -303,7 +347,9 @@ async fn private_rooms_are_hidden_from_non_participants() {
         .unwrap();
 
     // Hidden from carol's listing and details.
-    let response = server.get("/api/v2/rooms", Some(&carol_token)).await;
+    let response = server
+        .get("/api/v2/rooms?type_group=realtime", Some(&carol_token))
+        .await;
     assert_eq!(response.json().as_array().map(Vec::len), Some(0));
     let response = server
         .get(&format!("/api/v2/rooms/{}", room.id.0), Some(&carol_token))
@@ -311,7 +357,9 @@ async fn private_rooms_are_hidden_from_non_participants() {
     assert_eq!(response.status, 404);
 
     // Visible to the participant bob, with has_password set.
-    let response = server.get("/api/v2/rooms", Some(&bob_token)).await;
+    let response = server
+        .get("/api/v2/rooms?type_group=realtime", Some(&bob_token))
+        .await;
     let arr = response.json();
     assert_eq!(arr.as_array().map(Vec::len), Some(1));
     assert_eq!(arr[0]["has_password"].as_bool(), Some(true));
@@ -322,50 +370,97 @@ async fn private_rooms_are_hidden_from_non_participants() {
 }
 
 #[tokio::test]
-async fn room_filters_honor_ruleset_and_fail_closed() {
+async fn room_filters_honor_status_type_group_and_mode() {
     let server = TestServer::new().await;
     let alice = server.register("alice").await;
     let token = server.login("alice").await;
 
-    let mut osu_settings = RoomSettings::new("osu room".to_owned());
-    osu_settings.ruleset = Ruleset::Osu;
+    // A realtime room and a playlist room.
     server
         .multiplayer
-        .create_room(alice, osu_settings, t(0))
+        .create_room(alice, RoomSettings::new("realtime room".to_owned()), t(0))
         .await
         .unwrap();
-    // Second room by another user (one room per user).
     let bob = server.register("bob").await;
-    let mut mania_settings = RoomSettings::new("mania room".to_owned());
-    mania_settings.ruleset = Ruleset::Mania;
-    mania_settings.team_mode = TeamMode::TeamVsTeam;
+    let mut playlist_settings = RoomSettings::new("playlist room".to_owned());
+    playlist_settings.kind = nagoya_domain::RoomKind::Playlist;
     server
         .multiplayer
-        .create_room(bob, mania_settings, t(0))
+        .create_room(bob, playlist_settings, t(0))
         .await
         .unwrap();
 
-    // mode filter.
-    let response = server.get("/api/v2/rooms?mode=mania", Some(&token)).await;
+    // type_group selects the room kind.
+    let response = server
+        .get("/api/v2/rooms?type_group=realtime", Some(&token))
+        .await;
     let arr = response.json();
     assert_eq!(arr.as_array().map(Vec::len), Some(1));
-    assert_eq!(arr[0]["name"].as_str(), Some("mania room"));
-    assert_eq!(arr[0]["type"].as_str(), Some("team_versus"));
-
-    // Unknown mode fails closed.
-    let response = server.get("/api/v2/rooms?mode=unknown", Some(&token)).await;
-    assert_eq!(response.json().as_array().map(Vec::len), Some(0));
-
-    // status filter: no room is playing, so status=playing is empty and
-    // status=idle lists both.
+    assert_eq!(arr[0]["name"].as_str(), Some("realtime room"));
+    assert_eq!(arr[0]["type"].as_str(), Some("head_to_head"));
     let response = server
-        .get("/api/v2/rooms?status=playing", Some(&token))
+        .get("/api/v2/rooms?type_group=playlists", Some(&token))
+        .await;
+    let arr = response.json();
+    assert_eq!(arr.as_array().map(Vec::len), Some(1));
+    assert_eq!(arr[0]["type"].as_str(), Some("playlists"));
+
+    // Unsupported groups answer an honest empty list.
+    let response = server
+        .get("/api/v2/rooms?type_group=ranked-play", Some(&token))
         .await;
     assert_eq!(response.json().as_array().map(Vec::len), Some(0));
-    let response = server.get("/api/v2/rooms?status=idle", Some(&token)).await;
-    assert_eq!(response.json().as_array().map(Vec::len), Some(2));
-    // Unknown status fails closed.
-    let response = server.get("/api/v2/rooms?status=bogus", Some(&token)).await;
+
+    // status filter: no room is playing, so status=playing is empty
+    // and status=idle lists both rooms of the group.
+    let response = server
+        .get(
+            "/api/v2/rooms?type_group=realtime&status=playing",
+            Some(&token),
+        )
+        .await;
+    assert_eq!(response.json().as_array().map(Vec::len), Some(0));
+    let response = server
+        .get(
+            "/api/v2/rooms?type_group=realtime&status=idle",
+            Some(&token),
+        )
+        .await;
+    assert_eq!(response.json().as_array().map(Vec::len), Some(1));
+    // Unknown status values are ignored (researched contract).
+    let response = server
+        .get(
+            "/api/v2/rooms?type_group=realtime&status=bogus",
+            Some(&token),
+        )
+        .await;
+    assert_eq!(response.json().as_array().map(Vec::len), Some(1));
+
+    // mode=ended honestly returns an empty list (ephemeral rooms that
+    // ended no longer exist); unknown modes fall back to active.
+    let response = server
+        .get("/api/v2/rooms?type_group=realtime&mode=ended", Some(&token))
+        .await;
+    assert_eq!(response.json().as_array().map(Vec::len), Some(0));
+    let response = server
+        .get("/api/v2/rooms?type_group=realtime&mode=bogus", Some(&token))
+        .await;
+    assert_eq!(response.json().as_array().map(Vec::len), Some(1));
+
+    // mode=owned lists the viewer's own rooms only.
+    let response = server
+        .get("/api/v2/rooms?type_group=realtime&mode=owned", Some(&token))
+        .await;
+    let arr = response.json();
+    assert_eq!(arr.as_array().map(Vec::len), Some(1));
+    assert_eq!(arr[0]["name"].as_str(), Some("realtime room"));
+    let bob_token = server.login("bob").await;
+    let response = server
+        .get(
+            "/api/v2/rooms?type_group=realtime&mode=owned",
+            Some(&bob_token),
+        )
+        .await;
     assert_eq!(response.json().as_array().map(Vec::len), Some(0));
 }
 
@@ -485,4 +580,225 @@ async fn notifications_require_authentication() {
     let server = TestServer::new().await;
     let response = server.get("/api/v2/notifications", None).await;
     assert_eq!(response.status, 401);
+}
+
+#[tokio::test]
+async fn create_join_part_close_flow() {
+    let server = TestServer::new().await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let alice_token = server.login("alice").await;
+    let bob_token = server.login("bob").await;
+
+    // Create a playlist room with two items (the researched REST
+    // creation path).
+    let body = r#"{
+        "name": "my playlist",
+        "type": "playlists",
+        "queue_mode": "host_only",
+        "max_attempts": 3,
+        "playlist": [
+            {"beatmap_id": 9001, "ruleset_id": 0, "freestyle": false,
+             "required_mods": [{"acronym": "HD"}], "allowed_mods": []},
+            {"beatmap_id": 9002, "ruleset_id": 0}
+        ]
+    }"#;
+    let response = server.post_json("/api/v2/rooms", &alice_token, body).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let room = response.json();
+    let room_id = room["id"].as_u64().unwrap();
+    assert_eq!(room["name"].as_str(), Some("my playlist"));
+    assert_eq!(room["type"].as_str(), Some("playlists"));
+    assert_eq!(room["queue_mode"].as_str(), Some("host_only"));
+    assert_eq!(room["max_attempts"].as_u64(), Some(3));
+    assert_eq!(room["participant_count"].as_u64(), Some(1));
+    let playlist = room["playlist"].as_array().unwrap();
+    assert_eq!(playlist.len(), 2);
+    assert_eq!(playlist[0]["beatmap_id"].as_u64(), Some(9001));
+    assert_eq!(playlist[0]["required_mods"][0].as_str(), Some("HD"));
+    assert_eq!(playlist[1]["beatmap_id"].as_u64(), Some(9002));
+    assert_eq!(room["host"]["id"].as_i64(), Some(i64::from(alice.get())));
+
+    // The room is listed in the playlists group.
+    let response = server.get("/api/v2/rooms", Some(&alice_token)).await;
+    assert_eq!(response.json().as_array().map(Vec::len), Some(1));
+
+    // Bob joins via PUT (self only).
+    let response = server
+        .put_json(
+            &format!("/api/v2/rooms/{room_id}/users/{}", bob.get()),
+            &bob_token,
+            "",
+        )
+        .await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    assert_eq!(response.json()["participant_count"].as_u64(), Some(2));
+
+    // Joining as someone else is forbidden.
+    let response = server
+        .put_json(
+            &format!("/api/v2/rooms/{room_id}/users/{}", alice.get()),
+            &bob_token,
+            "",
+        )
+        .await;
+    assert_eq!(response.status, 403);
+
+    // Bob parts (204), then the owner closes the room (204).
+    let response = server
+        .delete(
+            &format!("/api/v2/rooms/{room_id}/users/{}", bob.get()),
+            Some(&bob_token),
+        )
+        .await;
+    assert_eq!(response.status, 204);
+    let response = server
+        .delete(&format!("/api/v2/rooms/{room_id}"), Some(&bob_token))
+        .await;
+    assert_eq!(response.status, 403, "non-owner close is forbidden");
+    let response = server
+        .delete(&format!("/api/v2/rooms/{room_id}"), Some(&alice_token))
+        .await;
+    assert_eq!(response.status, 204);
+    let response = server
+        .get(&format!("/api/v2/rooms/{room_id}"), Some(&alice_token))
+        .await;
+    assert_eq!(response.status, 404);
+}
+
+#[tokio::test]
+async fn create_room_validation_errors() {
+    let server = TestServer::new().await;
+    server.register("alice").await;
+    let alice_token = server.login("alice").await;
+
+    // Unauthenticated creation is refused.
+    let response = server
+        .post_json(
+            "/api/v2/rooms",
+            "invalid-token",
+            r#"{"name":"x","playlist":[{"beatmap_id":1}]}"#,
+        )
+        .await;
+    assert_eq!(response.status, 401);
+
+    // Missing playlist.
+    let response = server
+        .post_json("/api/v2/rooms", &alice_token, r#"{"name":"x"}"#)
+        .await;
+    assert_eq!(response.status, 422);
+    assert!(response.json()["error"].as_str().is_some());
+
+    // Empty name.
+    let response = server
+        .post_json(
+            "/api/v2/rooms",
+            &alice_token,
+            r#"{"name":"","playlist":[{"beatmap_id":1}]}"#,
+        )
+        .await;
+    assert_eq!(response.status, 422);
+
+    // Realtime rooms require exactly one playlist item.
+    let response = server
+        .post_json(
+            "/api/v2/rooms",
+            &alice_token,
+            r#"{"name":"x","type":"head_to_head","playlist":[{"beatmap_id":1},{"beatmap_id":2}]}"#,
+        )
+        .await;
+    assert_eq!(response.status, 422);
+
+    // Unsupported room types are rejected honestly.
+    let response = server
+        .post_json(
+            "/api/v2/rooms",
+            &alice_token,
+            r#"{"name":"x","type":"matchmaking","playlist":[{"beatmap_id":1}]}"#,
+        )
+        .await;
+    assert_eq!(response.status, 422);
+
+    // Invalid mod acronyms fail closed.
+    let response = server
+        .post_json(
+            "/api/v2/rooms",
+            &alice_token,
+            r#"{"name":"x","playlist":[{"beatmap_id":1,"required_mods":[{"acronym":""}]}]}"#,
+        )
+        .await;
+    assert_eq!(response.status, 422);
+}
+
+#[tokio::test]
+async fn realtime_room_close_rejected_and_password_join() {
+    let server = TestServer::new().await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let alice_token = server.login("alice").await;
+    let bob_token = server.login("bob").await;
+
+    // A password-protected realtime room created over REST.
+    let body = r#"{
+        "name": "private realtime",
+        "type": "head_to_head",
+        "password": "secret",
+        "playlist": [{"beatmap_id": 9001, "ruleset_id": 0}]
+    }"#;
+    let response = server.post_json("/api/v2/rooms", &alice_token, body).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let room_id = response.json()["id"].as_u64().unwrap();
+    assert_eq!(response.json()["has_password"].as_bool(), Some(true));
+    assert_eq!(response.json()["type"].as_str(), Some("head_to_head"));
+
+    // Realtime rooms cannot be closed over REST (researched contract).
+    let response = server
+        .delete(&format!("/api/v2/rooms/{room_id}"), Some(&alice_token))
+        .await;
+    assert_eq!(response.status, 422);
+    assert_eq!(
+        response.json()["error"].as_str(),
+        Some("Realtime rooms cannot be closed.")
+    );
+
+    // Wrong password fails; the correct password joins.
+    let response = server
+        .put_json(
+            &format!("/api/v2/rooms/{room_id}/users/{}?password=wrong", bob.get()),
+            &bob_token,
+            "",
+        )
+        .await;
+    assert_eq!(response.status, 422);
+    let response = server
+        .put_json(
+            &format!(
+                "/api/v2/rooms/{room_id}/users/{}?password=secret",
+                bob.get()
+            ),
+            &bob_token,
+            "",
+        )
+        .await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    assert_eq!(response.json()["participant_count"].as_u64(), Some(2));
+
+    // The private room is hidden from anonymous discovery/details.
+    let response = server.get("/api/v2/rooms?type_group=realtime", None).await;
+    assert_eq!(response.json().as_array().map(Vec::len), Some(0));
+    let response = server.get(&format!("/api/v2/rooms/{room_id}"), None).await;
+    assert_eq!(response.status, 404);
+    // ...but visible to the participant.
+    let response = server
+        .get(&format!("/api/v2/rooms/{room_id}"), Some(&bob_token))
+        .await;
+    assert_eq!(response.status, 200);
+
+    // Leave alice's room state clean for other tests: alice parts.
+    let _ = server
+        .delete(
+            &format!("/api/v2/rooms/{room_id}/users/{}", alice.get()),
+            Some(&alice_token),
+        )
+        .await;
 }

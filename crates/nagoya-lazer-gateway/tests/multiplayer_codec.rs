@@ -7,9 +7,7 @@
 //! from the encoder under test). Evidence level: synthetic fixtures
 //! per ADR-0006; actual-client verification is tracked separately.
 
-use nagoya_domain::{
-    BeatmapId, PlaylistItem, RoomKind, RoomSettings, Ruleset, TeamMode, UserId,
-};
+use nagoya_domain::{BeatmapId, PlaylistItem, RoomKind, RoomSettings, Ruleset, TeamMode, UserId};
 use nagoya_lazer_gateway::signalr::multiplayer_codec as codec;
 use nagoya_signalr::msgpack::{decode_exact, encode, DecodeLimits};
 use nagoya_signalr::Value;
@@ -82,10 +80,7 @@ fn fixture_playlist_item_decodes_to_documented_shape() {
     assert_eq!(array[0].as_i64(), Some(9100)); // ID
     assert_eq!(array[1].as_i64(), Some(101)); // OwnerID
     assert_eq!(array[2].as_i64(), Some(9001)); // BeatmapID
-    assert_eq!(
-        array[3].as_str(),
-        Some("0123456789abcdef0123456789abcdef")
-    );
+    assert_eq!(array[3].as_str(), Some("0123456789abcdef0123456789abcdef"));
     assert_eq!(array[4].as_i64(), Some(0)); // RulesetID
     assert_eq!(array[5].as_array().unwrap().len(), 0); // RequiredMods
     let allowed = array[6].as_array().unwrap();
@@ -242,11 +237,7 @@ fn match_request_union_decodes_all_supported_keys() {
 #[test]
 fn mod_decoding_fail_closed_on_settings() {
     // Empty settings forms are accepted.
-    for settings in [
-        Value::Nil,
-        Value::Array(vec![]),
-        Value::Map(vec![]),
-    ] {
+    for settings in [Value::Nil, Value::Array(vec![]), Value::Map(vec![])] {
         let mods = Value::Array(vec![Value::Array(vec![
             Value::Str("HD".to_owned()),
             settings,

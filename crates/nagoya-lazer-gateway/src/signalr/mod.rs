@@ -89,7 +89,10 @@ pub fn router() -> Router<Arc<LazerGatewayState>> {
         .route("/signalr/metadata", get(metadata_socket))
         .route("/signalr/spectator/negotiate", post(negotiate_spectator))
         .route("/signalr/spectator", get(spectator_socket))
-        .route("/signalr/multiplayer/negotiate", post(negotiate_multiplayer))
+        .route(
+            "/signalr/multiplayer/negotiate",
+            post(negotiate_multiplayer),
+        )
         .route("/signalr/multiplayer", get(multiplayer_socket))
         // Honest 404s for the unimplemented hubs: the actual client
         // negotiates all of them at startup and retries harmlessly.

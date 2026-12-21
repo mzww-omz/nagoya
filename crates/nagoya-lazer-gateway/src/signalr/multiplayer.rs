@@ -52,8 +52,7 @@ use crate::oauth::LazerGatewayState;
 /// Fallback forwarder poll interval (the notify hook is the primary
 /// wake-up; this bound guarantees progress if a notification is
 /// missed between drain and wait).
-const FORWARDER_FALLBACK_INTERVAL: std::time::Duration =
-    std::time::Duration::from_millis(250);
+const FORWARDER_FALLBACK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The multiplayer hub for one authenticated lazer connection.
 pub struct MultiplayerHub {
@@ -79,10 +78,12 @@ impl MultiplayerHub {
     }
 
     fn multiplayer(&self) -> Result<&Arc<MultiplayerService>, CompletionResult> {
-        self.gateway
-            .multiplayer
-            .as_ref()
-            .ok_or_else(|| CompletionResult::Error(hub_error("InvalidStateException", "multiplayer is not enabled on this server")))
+        self.gateway.multiplayer.as_ref().ok_or_else(|| {
+            CompletionResult::Error(hub_error(
+                "InvalidStateException",
+                "multiplayer is not enabled on this server",
+            ))
+        })
     }
 
     /// The room the user currently occupies, if any.
@@ -98,7 +99,11 @@ impl MultiplayerHub {
 
     /// Spawn the timer that begins play when a countdown elapses (the
     /// maintenance tick remains the fallback sweeper).
-    fn spawn_play_timer(multiplayer: Arc<MultiplayerService>, room_id: RoomId, starts_at: Timestamp) {
+    fn spawn_play_timer(
+        multiplayer: Arc<MultiplayerService>,
+        room_id: RoomId,
+        starts_at: Timestamp,
+    ) {
         let delay = (starts_at.unix() - Timestamp::now().unix()).max(0) as u64;
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
@@ -257,10 +262,9 @@ impl Hub for MultiplayerHub {
                 // The first playlist item selects the beatmap/ruleset
                 // (keeps the shared single-beatmap invariant).
                 if let Some(first) = input.playlist.first() {
-                    settings.ruleset = nagoya_domain::Ruleset::from_stable_mode_byte(
-                        first.ruleset_id as u8,
-                    )
-                    .unwrap_or(nagoya_domain::Ruleset::Osu);
+                    settings.ruleset =
+                        nagoya_domain::Ruleset::from_stable_mode_byte(first.ruleset_id as u8)
+                            .unwrap_or(nagoya_domain::Ruleset::Osu);
                     settings.beatmap_id = nagoya_domain::BeatmapId::new(first.beatmap_id as u64);
                 }
                 let room = match multiplayer.create_room(user_id, settings, now).await {
@@ -294,10 +298,7 @@ impl Hub for MultiplayerHub {
                 let Some(room_id) = args.first().and_then(Value::as_i64) else {
                     return codec_error(codec::CodecError("missing room id".to_owned()));
                 };
-                let password = args
-                    .get(1)
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let password = args.get(1).and_then(Value::as_str).unwrap_or("");
                 self.join_room(multiplayer, room_id, password, now).await
             }
             "LeaveRoom" => {
@@ -452,7 +453,10 @@ impl Hub for MultiplayerHub {
                     Err(err) => return codec_error(err),
                 };
                 let result = if matches!(
-                    multiplayer.get_full_room(user_id, room_id).await.map(|r| r.phase),
+                    multiplayer
+                        .get_full_room(user_id, room_id)
+                        .await
+                        .map(|r| r.phase),
                     Ok(nagoya_domain::MatchPhase::Idle)
                 ) {
                     multiplayer
@@ -481,12 +485,7 @@ impl Hub for MultiplayerHub {
                     Err(err) => return codec_error(err),
                 };
                 match multiplayer
-                    .set_mods(
-                        user_id,
-                        room_id,
-                        ModConfiguration::Lazer { acronyms },
-                        now,
-                    )
+                    .set_mods(user_id, room_id, ModConfiguration::Lazer { acronyms }, now)
                     .await
                 {
                     Ok(_) => CompletionResult::Void,
@@ -694,7 +693,12 @@ impl Hub for MultiplayerHub {
     }
 
     async fn on_disconnected(&self, _ctx: &ConnectionContext) {
-        if let Some(handle) = self.forwarder.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(handle) = self
+            .forwarder
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
             handle.abort();
         }
         if let Ok(multiplayer) = self.multiplayer() {
@@ -793,9 +797,7 @@ async fn translate_event(
                 }
             }
         }
-        MultiplayerEvent::PlayerLeft {
-            user_id: left, ..
-        } => {
+        MultiplayerEvent::PlayerLeft { user_id: left, .. } => {
             push("UserLeft", vec![minimal_user(*left)]);
         }
         MultiplayerEvent::Kicked { .. } => {
@@ -854,10 +856,7 @@ async fn translate_event(
                             Team::Blue => 1,
                             _ => 0,
                         };
-                        Value::Array(vec![
-                            Value::Int(0),
-                            Value::Array(vec![Value::Int(team_id)]),
-                        ])
+                        Value::Array(vec![Value::Int(0), Value::Array(vec![Value::Int(team_id)])])
                     } else {
                         Value::Nil
                     };
@@ -898,7 +897,10 @@ async fn translate_event(
             let event = codec::MatchEventWire::CountdownStopped(i64::from(*countdown_id));
             push("MatchEvent", vec![event.encode()]);
             if let Ok(room) = service.get_full_room(user_id, *room_id).await {
-                push("RoomStateChanged", vec![Value::Int(codec::wire_room_state(&room))]);
+                push(
+                    "RoomStateChanged",
+                    vec![Value::Int(codec::wire_room_state(&room))],
+                );
                 for (_, player) in room.players() {
                     push(
                         "UserStateChanged",
@@ -950,8 +952,7 @@ async fn translate_event(
             push("GameplayAborted", vec![Value::Int(1)]);
         }
         MultiplayerEvent::PlayerFinished {
-            user_id: finisher,
-            ..
+            user_id: finisher, ..
         } => {
             push(
                 "UserStateChanged",
@@ -990,9 +991,7 @@ async fn translate_event(
             }
             push("RoomStateChanged", vec![Value::Int(0)]);
         }
-        MultiplayerEvent::Invited {
-            room_id, from, ..
-        } => {
+        MultiplayerEvent::Invited { room_id, from, .. } => {
             let password = service
                 .invite_details(*room_id)
                 .and_then(|details| details.password)
@@ -1010,7 +1009,10 @@ async fn translate_event(
             push("PlaylistItemAdded", vec![codec::encode_playlist_item(item)]);
         }
         MultiplayerEvent::PlaylistItemChanged { item, .. } => {
-            push("PlaylistItemChanged", vec![codec::encode_playlist_item(item)]);
+            push(
+                "PlaylistItemChanged",
+                vec![codec::encode_playlist_item(item)],
+            );
         }
         MultiplayerEvent::PlaylistItemRemoved { item_id, .. } => {
             push("PlaylistItemRemoved", vec![Value::Int(*item_id as i64)]);
