@@ -1,0 +1,387 @@
+{
+  "handshake": {
+    "request_hex": "7b2270726f746f636f6c223a226d6573736167657061636b222c2276657273696f6e223a317d1e",
+    "response_hex": "7b7d1e"
+  },
+  "messages": [
+    {
+      "name": "invocation_CreateRoom",
+      "description": "Client -> server CreateRoom argument snapshot",
+      "payload_hex": "960180a131aa437265617465526f6f6d9199cd10920098b44e61676f796120526573656172636820526f6f6dcd238ca00100ce23c34600c2c0919965019200c090c0c0c0c2009965019200c090c0c0c0c200920393c0c29165919ccd238c65cd2329d920303132333435363738396162636465663031323334353637383961626364656600909192a2484490c200c0cb4011000000000000c29192009207ce23c34600cd030990",
+      "framed_hex": "a701960180a131aa437265617465526f6f6d9199cd10920098b44e61676f796120526573656172636820526f6f6dcd238ca00100ce23c34600c2c0919965019200c090c0c0c0c2009965019200c090c0c0c0c200920393c0c29165919ccd238c65cd2329d920303132333435363738396162636465663031323334353637383961626364656600909192a2484490c200c0cb4011000000000000c29192009207ce23c34600cd030990",
+      "decoded_shape": [
+        1,
+        {},
+        "1",
+        "CreateRoom",
+        [
+          [
+            4242,
+            0,
+            [
+              "Nagoya Research Room",
+              9100,
+              "",
+              1,
+              0,
+              600000000,
+              false,
+              null
+            ],
+            [
+              [
+                101,
+                1,
+                [
+                  0,
+                  null
+                ],
+                [],
+                null,
+                null,
+                null,
+                false,
+                0
+              ]
+            ],
+            [
+              101,
+              1,
+              [
+                0,
+                null
+              ],
+              [],
+              null,
+              null,
+              null,
+              false,
+              0
+            ],
+            [
+              3,
+              [
+                null,
+                false,
+                [
+                  101
+                ]
+              ]
+            ],
+            [
+              [
+                9100,
+                101,
+                9001,
+                "0123456789abcdef0123456789abcdef",
+                0,
+                [],
+                [
+                  [
+                    "HD",
+                    []
+                  ]
+                ],
+                false,
+                0,
+                null,
+                4.25,
+                false
+              ]
+            ],
+            [
+              [
+                0,
+                [
+                  7,
+                  600000000
+                ]
+              ]
+            ],
+            777
+          ]
+        ],
+        []
+      ]
+    },
+    {
+      "name": "invocation_JoinRoomWithPassword",
+      "description": "Client -> server JoinRoomWithPassword(42, \"pw\")",
+      "payload_hex": "960180a132b44a6f696e526f6f6d5769746850617373776f7264922aa2707790",
+      "framed_hex": "20960180a132b44a6f696e526f6f6d5769746850617373776f7264922aa2707790",
+      "decoded_shape": [
+        1,
+        {},
+        "2",
+        "JoinRoomWithPassword",
+        [
+          42,
+          "pw"
+        ],
+        []
+      ]
+    },
+    {
+      "name": "invocation_ChangeState",
+      "description": "Client -> server ChangeState(Ready=1)",
+      "payload_hex": "960180a133ab4368616e67655374617465910190",
+      "framed_hex": "14960180a133ab4368616e67655374617465910190",
+      "decoded_shape": [
+        1,
+        {},
+        "3",
+        "ChangeState",
+        [
+          1
+        ],
+        []
+      ]
+    },
+    {
+      "name": "invocation_SendMatchRequest_ChangeSlot",
+      "description": "Union MatchUserRequest key 7 ChangeSlotRequest",
+      "payload_hex": "960180a134b053656e644d6174636852657175657374919207910390",
+      "framed_hex": "1c960180a134b053656e644d6174636852657175657374919207910390",
+      "decoded_shape": [
+        1,
+        {},
+        "4",
+        "SendMatchRequest",
+        [
+          [
+            7,
+            [
+              3
+            ]
+          ]
+        ],
+        []
+      ]
+    },
+    {
+      "name": "invocation_BeginPlaySessionV2",
+      "description": "Spectator hub BeginPlaySessionV2(token, SpectatorState)",
+      "payload_hex": "960180a135b2426567696e506c617953657373696f6e563292cd141e95cd2329009192a248449001820578010290",
+      "framed_hex": "2e960180a135b2426567696e506c617953657373696f6e563292cd141e95cd2329009192a248449001820578010290",
+      "decoded_shape": [
+        1,
+        {},
+        "5",
+        "BeginPlaySessionV2",
+        [
+          5150,
+          [
+            9001,
+            0,
+            [
+              [
+                "HD",
+                []
+              ]
+            ],
+            1,
+            {
+              "5": 120,
+              "1": 2
+            }
+          ]
+        ],
+        []
+      ]
+    },
+    {
+      "name": "invocation_SendFrameDataV2",
+      "description": "Spectator hub SendFrameDataV2(token, FrameDataBundle)",
+      "payload_hex": "960180a136af53656e644672616d6544617461563292cd141e929ace000debd9cb3fef3333333333337878820575010295cb408f400000000000cb4092c0000000000078cb406f400000000000cb405900000000000092c704ff6b28fc243c9192a2484490ce000d6d8091cd0bb89294cb4059200000000000ca42800000ca430000000194cb4069080000000000ca42820000ca430100000090",
+      "framed_hex": "9a01960180a136af53656e644672616d6544617461563292cd141e929ace000debd9cb3fef3333333333337878820575010295cb408f400000000000cb4092c0000000000078cb406f400000000000cb405900000000000092c704ff6b28fc243c9192a2484490ce000d6d8091cd0bb89294cb4059200000000000ca42800000ca430000000194cb4069080000000000ca42820000ca430100000090",
+      "decoded_shape": [
+        1,
+        {},
+        "6",
+        "SendFrameDataV2",
+        [
+          5150,
+          [
+            [
+              912345,
+              0.975,
+              120,
+              120,
+              {
+                "5": 117,
+                "1": 2
+              },
+              [
+                1000.0,
+                1200.0,
+                120,
+                250.0,
+                100.0
+              ],
+              [
+                {
+                  "__ext__": {
+                    "type": -1,
+                    "hex": "6b28fc24"
+                  }
+                },
+                60
+              ],
+              [
+                [
+                  "HD",
+                  []
+                ]
+              ],
+              880000,
+              [
+                3000
+              ]
+            ],
+            [
+              [
+                100.5,
+                {
+                  "__f32__": 64.0
+                },
+                {
+                  "__f32__": 128.0
+                },
+                1
+              ],
+              [
+                200.25,
+                {
+                  "__f32__": 65.0
+                },
+                {
+                  "__f32__": 129.0
+                },
+                0
+              ]
+            ]
+          ]
+        ],
+        []
+      ]
+    },
+    {
+      "name": "invocation_EndPlaySessionV2",
+      "description": "Spectator hub EndPlaySessionV2(token, Passed=3)",
+      "payload_hex": "960180a137b0456e64506c617953657373696f6e563292cd141e0390",
+      "framed_hex": "1c960180a137b0456e64506c617953657373696f6e563292cd141e0390",
+      "decoded_shape": [
+        1,
+        {},
+        "7",
+        "EndPlaySessionV2",
+        [
+          5150,
+          3
+        ],
+        []
+      ]
+    },
+    {
+      "name": "callback_UserStateChanged",
+      "description": "Server -> client non-blocking invocation (no invocationId)",
+      "payload_hex": "960180c0b05573657253746174654368616e67656492650190",
+      "framed_hex": "19960180c0b05573657253746174654368616e67656492650190",
+      "decoded_shape": [
+        1,
+        {},
+        null,
+        "UserStateChanged",
+        [
+          101,
+          1
+        ],
+        []
+      ]
+    },
+    {
+      "name": "callback_MatchEvent_CountdownStarted",
+      "description": "MatchEvent(MatchServerEvent union key 0 CountdownStartedEvent)",
+      "payload_hex": "960180c0aa4d617463684576656e749192009192009207ce23c3460090",
+      "framed_hex": "1d960180c0aa4d617463684576656e749192009192009207ce23c3460090",
+      "decoded_shape": [
+        1,
+        {},
+        null,
+        "MatchEvent",
+        [
+          [
+            0,
+            [
+              [
+                0,
+                [
+                  7,
+                  600000000
+                ]
+              ]
+            ]
+          ]
+        ],
+        []
+      ]
+    },
+    {
+      "name": "callback_MatchEvent_Roll",
+      "description": "MatchEvent(MatchServerEvent union key 4 RollEvent)",
+      "payload_hex": "960180c0aa4d617463684576656e749192049365642590",
+      "framed_hex": "17960180c0aa4d617463684576656e749192049365642590",
+      "decoded_shape": [
+        1,
+        {},
+        null,
+        "MatchEvent",
+        [
+          [
+            4,
+            [
+              101,
+              100,
+              37
+            ]
+          ]
+        ],
+        []
+      ]
+    },
+    {
+      "name": "completion_Void",
+      "description": "Completion resultKind=2 (void)",
+      "payload_hex": "940380a13102",
+      "framed_hex": "06940380a13102",
+      "decoded_shape": [
+        3,
+        {},
+        "1",
+        2
+      ]
+    },
+    {
+      "name": "completion_Error",
+      "description": "Completion resultKind=1 (error string)",
+      "payload_hex": "950380a13201b0496e76616c69642070617373776f7264",
+      "framed_hex": "17950380a13201b0496e76616c69642070617373776f7264",
+      "decoded_shape": [
+        3,
+        {},
+        "2",
+        1,
+        "Invalid password"
+      ]
+    },
+    {
+      "name": "ping",
+      "description": "SignalR ping",
+      "payload_hex": "9106",
+      "framed_hex": "029106",
+      "decoded_shape": [
+        6
+      ]
+    }
+  ]
+}

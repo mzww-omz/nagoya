@@ -1,0 +1,14 @@
+{
+  "negotiateVersion": 1,
+  "connectionId": "synthetic-connection-id-0001",
+  "connectionToken": "synthetic-connection-token-0001",
+  "availableTransports": [
+    {
+      "transport": "WebSockets",
+      "transferFormats": [
+        "Text",
+        "Binary"
+      ]
+    }
+  ]
+}
