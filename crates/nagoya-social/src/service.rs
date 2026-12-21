@@ -220,6 +220,17 @@ impl SocialService {
             .ok_or(SocialError::NotFound)
     }
 
+    /// Load a user for a social feature, enforcing ADR-0008: restricted
+    /// users are treated as nonexistent, so they get `NotFound` rather
+    /// than access to the feature.
+    async fn load_social_user(&self, user_id: UserId) -> Result<nagoya_domain::User, SocialError> {
+        let user = self.load_user(user_id).await?;
+        if user.restricted {
+            return Err(SocialError::NotFound);
+        }
+        Ok(user)
+    }
+
     async fn load_channel(&self, channel_id: ChannelId) -> Result<SocialChannel, SocialError> {
         self.repo
             .find_channel_by_id(channel_id)
@@ -1399,12 +1410,16 @@ impl SocialService {
             Some(stored) if !stored.user.restricted => {}
             _ => return Err(SocialError::NotFound),
         }
-        // The source must also exist (restricted or unknown sources are
-        // treated as nonexistent and omitted).
+        // The source must also exist and not be restricted (restricted
+        // or unknown sources are treated as nonexistent per ADR-0008
+        // and omitted). Note: a source restricted *after* creation
+        // remains referenced on already-stored notifications; filtering
+        // at read time would require a user lookup per listed row.
         let mut new = new.clone();
         if let Some(source) = new.source_user_id {
-            if self.users.find_user_by_id(source).await?.is_none() {
-                new.source_user_id = None;
+            match self.users.find_user_by_id(source).await? {
+                Some(stored) if !stored.user.restricted => {}
+                _ => new.source_user_id = None,
             }
         }
         if new.name.is_empty() || new.name.chars().count() > 64 {
@@ -1427,35 +1442,38 @@ impl SocialService {
     }
 
     /// A user's notifications, newest first. Users only ever see their
-    /// own notifications.
+    /// own notifications. Restricted users are treated as nonexistent
+    /// (ADR-0008) and get `NotFound`.
     pub async fn list_notifications(
         &self,
         user_id: UserId,
         limit: u32,
         unread_only: bool,
     ) -> Result<Vec<Notification>, SocialError> {
-        self.load_user(user_id).await?;
+        self.load_social_user(user_id).await?;
         Ok(self
             .repo
             .list_notifications(user_id, limit.min(100), unread_only)
             .await?)
     }
 
-    /// The number of unacknowledged notifications of a user.
+    /// The number of unacknowledged notifications of a user. Restricted
+    /// users are treated as nonexistent (ADR-0008).
     pub async fn unread_notification_count(&self, user_id: UserId) -> Result<u64, SocialError> {
-        self.load_user(user_id).await?;
+        self.load_social_user(user_id).await?;
         Ok(self.repo.unread_notification_count(user_id).await?)
     }
 
     /// Acknowledge notifications (notification acknowledgment). Only
     /// the recipient's own notifications are affected; unknown IDs are
     /// ignored (idempotent). Returns the number newly marked read.
+    /// Restricted users are treated as nonexistent (ADR-0008).
     pub async fn mark_notifications_read(
         &self,
         user_id: UserId,
         ids: &[NotificationId],
     ) -> Result<u64, SocialError> {
-        self.load_user(user_id).await?;
+        self.load_social_user(user_id).await?;
         if ids.len() > 100 {
             return Err(SocialError::Forbidden(
                 "at most 100 notifications can be acknowledged at once".to_owned(),
@@ -1465,9 +1483,10 @@ impl SocialService {
     }
 
     /// Acknowledge all of a user's notifications. Returns the number
-    /// newly marked read.
+    /// newly marked read. Restricted users are treated as nonexistent
+    /// (ADR-0008).
     pub async fn mark_all_notifications_read(&self, user_id: UserId) -> Result<u64, SocialError> {
-        self.load_user(user_id).await?;
+        self.load_social_user(user_id).await?;
         Ok(self.repo.mark_all_notifications_read(user_id).await?)
     }
 }
