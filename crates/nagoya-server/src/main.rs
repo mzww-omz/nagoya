@@ -872,6 +872,172 @@ fn build_file_provider() -> Arc<dyn BeatmapFileProvider> {
     }
 }
 
+/// The beatmap provider set: the metadata, file and (optional) sets
+/// ports the rest of the server consumes.
+struct BeatmapProviders {
+    metadata: Arc<dyn BeatmapProvider>,
+    files: Arc<dyn BeatmapFileProvider>,
+    sets: Option<Arc<dyn nagoya_beatmaps::BeatmapSetProvider>>,
+}
+
+/// Build the beatmap providers from the environment (v0.5.0).
+///
+/// `NAGOYA_BEATMAP_PROVIDERS` (comma-separated, priority order — first
+/// is highest) builds a [`nagoya_beatmaps::ProviderChain`] of
+/// interchangeable providers; each name maps to a member:
+///
+/// - `local` — the operator's own authorized content directory
+///   (`NAGOYA_BEATMAPS_DIR`; metadata + files + sets).
+/// - `official` — the official osu! API with the operator's own OAuth
+///   client credentials (metadata + files; requires the `official-api`
+///   feature and `NAGOYA_OSU_CLIENT_ID`/`NAGOYA_OSU_CLIENT_SECRET`).
+/// - `mock` — the deterministic development mock (metadata + files).
+///
+/// Chain tuning: `NAGOYA_BEATMAP_PROVIDER_TIMEOUT_SECS` (per-attempt
+/// timeout, default 10) and `NAGOYA_BEATMAP_MAX_ARCHIVE_BYTES`
+/// (download bound, default 64 MiB). Unset =
+/// the legacy single-provider `NAGOYA_BEATMAP_PROVIDER` mode.
+fn build_providers(storage: &Storage) -> anyhow::Result<BeatmapProviders> {
+    match std::env::var("NAGOYA_BEATMAP_PROVIDERS") {
+        Ok(list) => build_provider_chain(storage, &list),
+        Err(_) => {
+            let metadata = build_beatmap_provider(storage)?;
+            let files = build_file_provider();
+            let sets: Option<Arc<dyn nagoya_beatmaps::BeatmapSetProvider>> =
+                if std::env::var("NAGOYA_BEATMAP_PROVIDER").as_deref() == Ok("local") {
+                    match build_local_provider() {
+                        Ok(local) => Some(local),
+                        Err(err) => {
+                            warn!(%err, "local beatmap provider unavailable for discovery");
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+            Ok(BeatmapProviders {
+                metadata,
+                files,
+                sets,
+            })
+        }
+    }
+}
+
+/// Build a priority-ordered provider chain from a
+/// `NAGOYA_BEATMAP_PROVIDERS` list (v0.5.0).
+fn build_provider_chain(storage: &Storage, list: &str) -> anyhow::Result<BeatmapProviders> {
+    let timeout = Duration::from_secs(
+        std::env::var("NAGOYA_BEATMAP_PROVIDER_TIMEOUT_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(nagoya_beatmaps::DEFAULT_ATTEMPT_TIMEOUT.as_secs()),
+    );
+    let max_archive_bytes = std::env::var("NAGOYA_BEATMAP_MAX_ARCHIVE_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(nagoya_beatmaps::DEFAULT_MAX_ARCHIVE_BYTES);
+    let mut members = Vec::new();
+    for name in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        members.push(build_chain_member(storage, name)?);
+    }
+    if members.is_empty() {
+        anyhow::bail!("NAGOYA_BEATMAP_PROVIDERS names no provider");
+    }
+    let chain = Arc::new(
+        nagoya_beatmaps::ProviderChain::new(members, timeout)
+            .with_max_archive_bytes(max_archive_bytes),
+    );
+    for (name, caps) in chain.capabilities() {
+        info!(
+            %name,
+            metadata = caps.metadata,
+            files = caps.files,
+            sets = caps.sets,
+            "beatmap provider chain member"
+        );
+    }
+    let aggregate = chain.aggregate_capabilities();
+    let metadata: Arc<dyn BeatmapProvider> = chain.clone();
+    let files: Arc<dyn BeatmapFileProvider> = chain.clone();
+    let sets: Option<Arc<dyn nagoya_beatmaps::BeatmapSetProvider>> = aggregate
+        .sets
+        .then(|| chain.clone() as Arc<dyn nagoya_beatmaps::BeatmapSetProvider>);
+    Ok(BeatmapProviders {
+        metadata,
+        files,
+        sets,
+    })
+}
+
+/// Build one chain member by name (v0.5.0). No third-party mirror is
+/// hardcoded: members are exactly the operator-listed names.
+fn build_chain_member(
+    storage: &Storage,
+    name: &str,
+) -> anyhow::Result<nagoya_beatmaps::ChainMember> {
+    match name {
+        "local" => {
+            let local = build_local_provider()?;
+            Ok(nagoya_beatmaps::ChainMember::new("local")
+                .with_metadata(local.clone())
+                .with_files(local.clone())
+                .with_sets(local))
+        }
+        "official" => {
+            #[cfg(feature = "official-api")]
+            {
+                let client_id = std::env::var("NAGOYA_OSU_CLIENT_ID").map_err(|_| {
+                    anyhow::anyhow!(
+                        "NAGOYA_OSU_CLIENT_ID is required for the official beatmap provider"
+                    )
+                })?;
+                let client_secret = std::env::var("NAGOYA_OSU_CLIENT_SECRET").map_err(|_| {
+                    anyhow::anyhow!(
+                        "NAGOYA_OSU_CLIENT_SECRET is required for the official beatmap provider"
+                    )
+                })?;
+                let ttl = Duration::from_secs(
+                    std::env::var("NAGOYA_BEATMAP_CACHE_TTL_SECS")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(3600),
+                );
+                let official = nagoya_beatmaps::OfficialApiProvider::new(client_id, client_secret);
+                let limited =
+                    nagoya_beatmaps::RateLimitedProvider::new(official, 10, 2.0, Duration::from_secs(5));
+                let retrying = nagoya_beatmaps::RetryingProvider::new(
+                    limited,
+                    3,
+                    Duration::from_millis(500),
+                );
+                let cached = nagoya_beatmaps::CachingProvider::new(
+                    retrying,
+                    storage.beatmap_cache(),
+                    ttl,
+                );
+                let files = nagoya_beatmaps::OfficialApiFileProvider::new();
+                Ok(nagoya_beatmaps::ChainMember::new("official")
+                    .with_metadata(Arc::new(cached))
+                    .with_files(Arc::new(files)))
+            }
+            #[cfg(not(feature = "official-api"))]
+            {
+                let _ = storage;
+                anyhow::bail!(
+                    "the 'official' beatmap provider requires the `official-api` cargo feature"
+                )
+            }
+        }
+        "mock" => Ok(nagoya_beatmaps::ChainMember::new("mock")
+            .with_metadata(Arc::new(MockProvider::new(Vec::new())))
+            .with_files(Arc::new(MockFileProvider::new(Vec::new())))),
+        other => anyhow::bail!(
+            "unknown beatmap provider '{other}' (expected local|official|mock)"
+        ),
+    }
+}
+
 async fn run(args: RunArgs) -> anyhow::Result<()> {
     let database_url = std::env::var("NAGOYA_DATABASE_URL").ok();
     let storage = connect_storage(database_url.as_deref()).await?;
@@ -944,8 +1110,12 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     }
 
     // Score lifecycle services shared by the gateways.
-    let beatmap_provider = build_beatmap_provider(&storage)?;
-    let file_provider = build_file_provider();
+    // Beatmap providers (v0.5.0): `NAGOYA_BEATMAP_PROVIDERS` configures
+    // a priority-ordered chain of interchangeable providers; unset
+    // preserves the single-provider `NAGOYA_BEATMAP_PROVIDER` behavior.
+    let providers = build_providers(&storage)?;
+    let beatmap_provider = providers.metadata;
+    let file_provider = providers.files;
     let score_service = Arc::new(nagoya_core::ScoreService::new(
         storage.score_repository(),
         beatmap_provider.clone(),
@@ -956,21 +1126,10 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // endpoints (v0.4.0 lazer; v0.4.2 stable).
     let ranking_service = Arc::new(nagoya_core::RankingService::new(storage.score_repository()));
     // Beatmapset provider for the discovery endpoints (v0.4.0) and the
-    // stable filename-info contract (v0.4.2): only the local content
-    // provider serves sets; other modes leave discovery disabled (the
-    // endpoints answer 404 / honest empty filenames).
-    let beatmap_sets: Option<Arc<dyn nagoya_beatmaps::BeatmapSetProvider>> =
-        if std::env::var("NAGOYA_BEATMAP_PROVIDER").as_deref() == Ok("local") {
-            match build_local_provider() {
-                Ok(local) => Some(local),
-                Err(err) => {
-                    warn!(%err, "local beatmap provider unavailable for discovery");
-                    None
-                }
-            }
-        } else {
-            None
-        };
+    // stable filename-info contract (v0.4.2): only providers declaring
+    // the sets port serve sets; other modes leave discovery disabled
+    // (the endpoints answer 404 / honest empty filenames).
+    let beatmap_sets = providers.sets;
 
     // Replay service (v0.4.1/v0.4.3): local filesystem blob store when
     // NAGOYA_REPLAY_DIR is set; unset = replay storage disabled (404,

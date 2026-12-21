@@ -949,7 +949,7 @@ impl ScoreRepository for PostgresStorage {
                 ),
                 format!(
                     "SELECT COUNT(*) AS n FROM (
-                        SELECT scores.id,
+                        SELECT scores.id, scores.user_id,
                                ROW_NUMBER() OVER (
                                    PARTITION BY beatmap_id ORDER BY {order}
                                ) AS leaderboard_position
