@@ -1909,7 +1909,73 @@ async fn failed_result_persistence_is_retained_and_retried_by_cleanup() {
     assert_eq!(results[0].entries.len(), 1);
 }
 
-// --- invitations --------------------------------------------------------------
+// --- empty-room TTL cleanup ----------------------------------------------------
+
+#[tokio::test]
+async fn empty_room_ttl_cleanup_closes_a_room_left_empty() {
+    let storage = Arc::new(MemoryStorage::new());
+    let accounts = AccountService::new(storage.clone(), AuthRateLimit::default());
+    let alice = accounts
+        .register("alice", MD5_OF_PASSWORD, CredentialKind::StableMd5Hex)
+        .await
+        .unwrap()
+        .id;
+    let repo = Arc::new(FailOnceRepository {
+        inner: storage.clone(),
+        fail_next: std::sync::atomic::AtomicBool::new(true),
+    });
+    let router = Arc::new(MultiplayerRouter::new());
+    let service =
+        MultiplayerService::new(repo, storage.clone(), router, MultiplayerConfig::default());
+
+    let t = |s: i64| Timestamp::from_unix(1_000_000 + s);
+    let room = service
+        .create_room(alice, RoomSettings::new("ttl".to_owned()), t(0))
+        .await
+        .unwrap();
+    let room_id = room.id;
+    service
+        .select_beatmap(alice, room_id, Some(BeatmapId::new(75).unwrap()), t(1))
+        .await
+        .unwrap();
+    service
+        .set_beatmap_available(alice, room_id, true, t(1))
+        .await
+        .unwrap();
+    service.set_ready(alice, room_id, true, t(1)).await.unwrap();
+    service.start_match(alice, room_id, t(2)).await.unwrap();
+    assert!(service.begin_play(room_id, t(2)).await.unwrap());
+    service
+        .submit_score(alice, room_id, Fixture::score(1000, 0.9), t(3))
+        .await
+        .unwrap();
+
+    // The final mid-play departure fails to persist (injected
+    // failure): the room is left empty and closed instead of removed,
+    // with empty_since marking when it became empty.
+    let err = service.leave_room(alice, room_id, t(4)).await.unwrap_err();
+    assert!(matches!(err, MultiplayerError::Storage(_)));
+    assert_eq!(service.room_count(), 1);
+    let snapshot = service.get_room(alice, room_id).await.unwrap();
+    assert_eq!(snapshot.state, nagoya_domain::RoomState::Closed);
+    assert_eq!(snapshot.player_count, 0);
+
+    // Before the empty TTL elapses, cleanup keeps the room (and
+    // retries the pending result, which now succeeds).
+    let report = service.cleanup(t(4 + 59)).await.unwrap();
+    assert_eq!(report.closed_rooms, 0);
+    assert_eq!(report.flushed_results, 1);
+    assert_eq!(service.room_count(), 1);
+
+    // At the TTL the empty-room cleanup closes the room.
+    let report = service.cleanup(t(4 + 60)).await.unwrap();
+    assert_eq!(report.closed_rooms, 1);
+    assert_eq!(service.room_count(), 0);
+
+    // The result was persisted by the retry.
+    let results = service.room_match_results(room_id, 10).await.unwrap();
+    assert_eq!(results.len(), 1);
+}
 
 #[tokio::test]
 async fn invites_require_online_target_and_participant() {

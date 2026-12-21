@@ -727,6 +727,11 @@ impl MultiplayerService {
             let room_closed = room.is_empty();
             if room_closed {
                 room.state = RoomState::Closed;
+                // Mark when the room became empty so the empty-room
+                // TTL cleanup can close it (e.g. when a failed
+                // finalization left the empty room behind). Cleared
+                // on join.
+                room.empty_since = Some(now);
             }
             inner.user_room.remove(&actor);
             // NOTE: room removal is deferred until after the
