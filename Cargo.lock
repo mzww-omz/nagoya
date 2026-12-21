@@ -1538,6 +1538,7 @@ dependencies = [
  "nagoya-core",
  "nagoya-domain",
  "rand 0.8.8",
+ "subtle",
  "thiserror",
  "tokio",
  "tracing",
