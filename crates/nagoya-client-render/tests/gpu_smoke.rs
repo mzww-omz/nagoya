@@ -163,6 +163,6 @@ fn gpu_rejects_malformed_upload_and_supports_null_source() {
         .unwrap();
     assert_eq!(stats.tessellation.missing_textures, 1);
     assert_eq!(stats.draw_calls, 0);
-    assert!(matches!(gpu.readback_rgba(), Ok(_)));
+    assert!(gpu.readback_rgba().is_ok());
     let _ = Arc::new(());
 }

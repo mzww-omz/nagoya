@@ -213,10 +213,26 @@ pub enum SpinnerStyle {
     Default,
 }
 
+/// One provider entry: either borrowed (test/API compatibility) or owned
+/// (long-lived runtime chains with content-keyed caches).
+enum ProviderSlot<'a> {
+    Borrowed(&'a dyn SkinProvider),
+    Owned(Arc<dyn SkinProvider>),
+}
+
+impl ProviderSlot<'_> {
+    fn as_provider(&self) -> &dyn SkinProvider {
+        match self {
+            ProviderSlot::Borrowed(p) => *p,
+            ProviderSlot::Owned(p) => p.as_ref(),
+        }
+    }
+}
+
 /// Resolves logical asset requests through an ordered provider chain
 /// with content-keyed bounded caches.
 pub struct Resolver<'a> {
-    providers: Vec<&'a dyn SkinProvider>,
+    providers: Vec<ProviderSlot<'a>>,
     policy: ResolutionPolicy,
     animation_framerate: i32,
     light_fps: i32,
@@ -233,8 +249,22 @@ impl<'a> Resolver<'a> {
     /// Creates a resolver over `providers` (earliest first) with the
     /// given SD/HD policy, default decode limits and default cache budgets.
     pub fn new(providers: Vec<&'a dyn SkinProvider>, policy: ResolutionPolicy) -> Self {
-        Self::with_limits(
-            providers,
+        let slots = providers.into_iter().map(ProviderSlot::Borrowed).collect();
+        Self::with_slots(
+            slots,
+            policy,
+            DEFAULT_MAX_IMAGE_PIXELS,
+            DEFAULT_MAX_AUDIO_BYTES,
+        )
+    }
+
+    /// Creates a resolver that owns `Arc` providers (long-lived runtime
+    /// chains with persistent caches). Every provider in the chain must be
+    /// `'static`; packages and generated/beatmap skins are immutable.
+    pub fn new_owned(providers: Vec<Arc<dyn SkinProvider>>, policy: ResolutionPolicy) -> Self {
+        let slots = providers.into_iter().map(ProviderSlot::Owned).collect();
+        Self::with_slots(
+            slots,
             policy,
             DEFAULT_MAX_IMAGE_PIXELS,
             DEFAULT_MAX_AUDIO_BYTES,
@@ -245,6 +275,16 @@ impl<'a> Resolver<'a> {
     /// constructor; [`Resolver::new`] uses the defaults).
     pub fn with_limits(
         providers: Vec<&'a dyn SkinProvider>,
+        policy: ResolutionPolicy,
+        max_image_pixels: u32,
+        max_audio_bytes: usize,
+    ) -> Self {
+        let slots = providers.into_iter().map(ProviderSlot::Borrowed).collect();
+        Self::with_slots(slots, policy, max_image_pixels, max_audio_bytes)
+    }
+
+    fn with_slots(
+        providers: Vec<ProviderSlot<'a>>,
         policy: ResolutionPolicy,
         max_image_pixels: u32,
         max_audio_bytes: usize,
@@ -371,7 +411,7 @@ impl<'a> Resolver<'a> {
         enc.write_str(namespace);
         enc.write_u32(self.providers.len() as u32);
         for p in &self.providers {
-            Self::write_provider_identity(&mut enc, *p);
+            Self::write_provider_identity(&mut enc, p.as_provider());
         }
         enc.write_u8(self.policy.tag());
         enc.write_i32(self.animation_framerate);
@@ -477,6 +517,7 @@ impl<'a> Resolver<'a> {
         }
 
         for provider in &self.providers {
+            let provider = provider.as_provider();
             for base in &info.candidates {
                 let base = strip_at2x(base);
                 let formats: Vec<&str> = if info.formats.is_empty() {
@@ -501,7 +542,7 @@ impl<'a> Resolver<'a> {
                             status: LookupStatus::Missing,
                             reason: "not present in provider".to_string(),
                         }),
-                        Some(bytes) => match self.decode_candidate(*provider, candidate, bytes) {
+                        Some(bytes) => match self.decode_candidate(provider, candidate, bytes) {
                             DecodeOutcome::Ok(decoded) if decoded.all_alpha_zero => {
                                 trace.push(TraceEntry {
                                     provider: provider.name().to_string(),
@@ -577,8 +618,8 @@ impl<'a> Resolver<'a> {
             let provider = self
                 .providers
                 .iter()
-                .find(|p| p.name() == provider_name)
-                .copied();
+                .map(ProviderSlot::as_provider)
+                .find(|p| p.name() == provider_name);
             match provider.and_then(|p| p.get(&candidate).map(|b| (p, b))) {
                 Some((provider, bytes)) => match self.decode_candidate(provider, &candidate, bytes)
                 {
@@ -687,6 +728,7 @@ impl<'a> Resolver<'a> {
         };
 
         for provider in &self.providers {
+            let provider = provider.as_provider();
             for base in &info.candidates {
                 let base = strip_at2x(base);
                 let hd_allowed = self.policy == ResolutionPolicy::HighResolution
@@ -716,7 +758,7 @@ impl<'a> Resolver<'a> {
                             status: LookupStatus::Missing,
                             reason: "not present in provider".to_string(),
                         }),
-                        Some(bytes) => match self.decode_candidate(*provider, candidate, bytes) {
+                        Some(bytes) => match self.decode_candidate(provider, candidate, bytes) {
                             DecodeOutcome::Ok(decoded) if decoded.all_alpha_zero => {
                                 trace.push(TraceEntry {
                                     provider: provider.name().to_string(),
@@ -831,7 +873,7 @@ impl<'a> Resolver<'a> {
                                     break;
                                 }
                                 Some(bytes) => {
-                                    match self.decode_candidate(*provider, &candidate, bytes) {
+                                    match self.decode_candidate(provider, &candidate, bytes) {
                                         DecodeOutcome::Ok(decoded) if decoded.all_alpha_zero => {
                                             trace.push(TraceEntry {
                                                 provider: provider.name().to_string(),
@@ -955,6 +997,7 @@ impl<'a> Resolver<'a> {
         let mut trace = Vec::new();
         let mut warnings = Vec::new();
         for provider in &self.providers {
+            let provider = provider.as_provider();
             for candidate in candidates {
                 match provider.get(candidate) {
                     None => trace.push(TraceEntry {
@@ -1017,6 +1060,7 @@ impl<'a> Resolver<'a> {
     pub fn spinner_style(&self) -> SpinnerStyle {
         let has = |name: &str| -> bool {
             self.providers.iter().any(|p| {
+                let p = p.as_provider();
                 p.get(&format!("{name}.png")).is_some()
                     || p.get(&format!("{name}@2x.png")).is_some()
                     || p.get(&format!("{name}.jpg")).is_some()

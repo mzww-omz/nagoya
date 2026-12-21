@@ -214,7 +214,7 @@ fn decode_jpeg_bounded(
 }
 
 /// Decodes PNG or JPEG bytes within limits, normalized to RGBA8.
-pub(crate) fn decode_image_bounded(
+pub fn decode_image_bounded(
     bytes: &[u8],
     max_pixels: u32,
     max_decoder_bytes: usize,

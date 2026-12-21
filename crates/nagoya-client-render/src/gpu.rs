@@ -108,6 +108,17 @@ pub struct GpuFrameStats {
     pub frame_period_ns: Option<u64>,
 }
 
+/// Converts one sRGB-encoded 8-bit channel to linear light for the sRGB
+/// render target (so palette bytes round-trip to the same displayed bytes).
+fn srgb_to_linear(v: u8) -> f64 {
+    let c = f64::from(v) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Vertex {
@@ -171,6 +182,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return t * in.color;
 }
 "#;
+
+type BatchRange = (
+    usize,
+    usize,
+    Option<TextureHandle>,
+    BlendMode,
+    Option<crate::ClipRect>,
+);
 
 struct GpuTexture {
     bind_group: wgpu::BindGroup,
@@ -494,6 +513,7 @@ impl GpuRenderer {
         &self.adapter_label
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn upload_texture(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -722,22 +742,16 @@ impl GpuRenderer {
             Vec::with_capacity(tessellated.batches.iter().map(|b| b.quads.len() * 6).sum());
         // Rebuild tessellation against batch boundaries: vertex list is
         // ordered exactly as batches, so record ranges.
-        let mut ranges: Vec<(
-            usize,
-            usize,
-            Option<TextureHandle>,
-            BlendMode,
-            Option<crate::ClipRect>,
-        )> = Vec::with_capacity(tessellated.batches.len());
+        let mut ranges: Vec<BatchRange> = Vec::with_capacity(tessellated.batches.len());
         for batch in &tessellated.batches {
             let start = vertices.len();
             for quad in &batch.quads {
                 let corners = quad_corners(quad);
                 let [u0, v0, u1, v1] = quad.uv;
                 let color = [
-                    quad.tint[0] as f32 / 255.0,
-                    quad.tint[1] as f32 / 255.0,
-                    quad.tint[2] as f32 / 255.0,
+                    srgb_to_linear(quad.tint[0]) as f32,
+                    srgb_to_linear(quad.tint[1]) as f32,
+                    srgb_to_linear(quad.tint[2]) as f32,
                     quad.tint[3] as f32 / 255.0,
                 ];
                 let v = [
@@ -775,9 +789,9 @@ impl GpuRenderer {
 
         let clear = tessellated.clear.unwrap_or([0, 0, 0, 255]);
         let wgpu_clear = wgpu::Color {
-            r: f64::from(clear[0]) / 255.0,
-            g: f64::from(clear[1]) / 255.0,
-            b: f64::from(clear[2]) / 255.0,
+            r: srgb_to_linear(clear[0]),
+            g: srgb_to_linear(clear[1]),
+            b: srgb_to_linear(clear[2]),
             a: f64::from(clear[3]) / 255.0,
         };
 
@@ -899,7 +913,7 @@ impl GpuRenderer {
             .map(|t| now.duration_since(t).as_nanos().min(u128::from(u64::MAX)) as u64);
         self.last_instant = Some(now);
         let stats = GpuFrameStats {
-            tessellation: tessellated.stats.clone(),
+            tessellation: tessellated.stats,
             draw_calls,
             vertices: vertices.len() as u64,
             uploads: self.upload_stats(),
@@ -914,13 +928,7 @@ impl GpuRenderer {
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         vertex_buffer: &'a Option<wgpu::Buffer>,
-        ranges: &[(
-            usize,
-            usize,
-            Option<TextureHandle>,
-            BlendMode,
-            Option<crate::ClipRect>,
-        )],
+        ranges: &[BatchRange],
         textures: &'a HashMap<TextureHandle, Arc<GpuTexture>>,
         target_width: u32,
         target_height: u32,

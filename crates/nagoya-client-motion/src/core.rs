@@ -220,6 +220,11 @@ impl MotionCore {
             .open(id, cancellable, self.motion_now_ns, &cfg)
     }
 
+    /// Instantly clears all overlays (attempt reset / results navigation).
+    pub fn clear_overlays(&mut self) {
+        self.overlays = OverlayStack::default();
+    }
+
     /// Closes the topmost overlay if cancellable (Esc semantics).
     pub fn close_top_overlay(&mut self, wall_now_ns: i64) -> bool {
         self.advance_to(wall_now_ns);

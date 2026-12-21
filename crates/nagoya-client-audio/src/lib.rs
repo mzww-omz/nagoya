@@ -34,25 +34,22 @@
 //!   previous attempt cannot leak into a retry (gameplay-engine.md §7,
 //!   §10).
 //!
-//! ## Milestone gap: no audio device backend
+//! ## Output backend status (Phase E)
 //!
-//! **There is no real audio device backend in this milestone.** This
-//! crate provides only the deterministic, device-independent core: the
-//! monotonic↔beatmap correlation ([`ClockCorrelation`]) and the
-//! sample-frame hitsound scheduler ([`SampleFrameScheduler`]). WASAPI /
-//! CoreAudio / ALSA / PulseAudio / PipeWire stream opening, hardware
-//! audio-clock reading, sample decoding (e.g. Symphonia), mixer voice
-//! management, and output-latency measurement are all explicitly **not**
-//! implemented yet (audio-timing.md §1, §4, §9;
-//! implementation-roadmap.md phase 2+). A future backend will consume
-//! the commands returned by [`SampleFrameScheduler::due_up_to`] and feed
-//! measured audio-clock readings back into [`ClockCorrelation`] as new
-//! segments. Until then, nothing in this crate may be presented as
-//! verified audio output behavior — all scheduling semantics here are
-//! **[PROPOSED]** nagoya design, not observed reference behavior
-//! (gameplay-engine.md §7 notes the pinned lazer reference triggers
-//! hitsounds from hit-state updates, not from an independent
-//! sample-accurate scheduler).
+//! [`engine::AudioEngine`] opens the default cpal output stream and mixes
+//! decoded WAV audio through a bounded deterministic [`engine::AudioMixer`]
+//! with an explicit sample-frame [`engine::AudioClock`], configurable
+//! latency compensation, skin-supplied sample playback, looped voices,
+//! channel-group gains and telemetry. Device failure is reported as an
+//! explicit [`engine::AudioError`] so gameplay can run in a visibly
+//! degraded silent mode.
+//!
+//! Documented limitations: WAV PCM (8/16/24/32-bit and float32) is decoded;
+//! MP3/OGG files are probed by the skin catalog but not decoded in this
+//! build; the cpal callback takes a short mutex on mixer state (no decode
+//! or I/O in the callback, but not hard real-time lock-free); hardware
+//! latency is not measured — [`engine::AudioClock::estimated_buffer_latency_ns`]
+//! is derived from callback buffer size only.
 
 mod correlation;
 pub mod engine;
@@ -61,8 +58,8 @@ pub mod wav;
 
 pub use correlation::{ClockCorrelation, CorrelationSegment};
 pub use engine::{
-    playback_request, AudioChannel, AudioClock, AudioEngine, AudioError, AudioMixer,
-    MixerTelemetry, PlaybackRequest,
+    playback_request, playback_request_at, AudioChannel, AudioClock, AudioEngine, AudioError,
+    AudioMixer, MixerTelemetry, PlaybackRequest,
 };
 pub use scheduler::{HitsoundCommand, SampleFrameScheduler, TriggerKind};
 pub use wav::{decode_wav, decode_wav_shared, encode_wav_i16, PcmBuffer, WavError, WavLimits};

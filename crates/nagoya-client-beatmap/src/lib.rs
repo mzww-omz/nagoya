@@ -42,6 +42,11 @@
 //!   done here (gameplay crate compiles circles only this milestone).
 //! - The `[Events]` section (background, breaks, storyboard) is not
 //!   retained; the binding [`Beatmap`] shape has no events field.
+//! - `[Colours]` entries are parsed for beatmap-local skins; `[Events]`
+//!   storyboards remain ignored. [`BeatmapSkin`] exposes bounded resource
+//!   entries/colours/hitsounds as a `SkinProvider` with BMS filtering and
+//!   HD/mana config disabled by default; [`extract_osz_bundle`] retains
+//!   archive entries for that provider.
 //! - Mod application (HR/DT/EZ transforms) is not implemented.
 //! - Legacy `.osr` replay parsing lives in a future crate, not here.
 //!

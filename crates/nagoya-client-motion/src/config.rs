@@ -347,8 +347,10 @@ mod tests {
 
     #[test]
     fn reduced_motion_substitutions() {
-        let mut cfg = MotionConfig::default();
-        cfg.reduced_motion = ReducedMotion::Reduced;
+        let mut cfg = MotionConfig {
+            reduced_motion: ReducedMotion::Reduced,
+            ..MotionConfig::default()
+        };
         let popup = cfg.effective(MotionCategory::JudgementPopup);
         assert_eq!(popup.curve, CurveId::SnapOut);
         assert_eq!(popup.duration_ms, 180); // 450 * 0.4

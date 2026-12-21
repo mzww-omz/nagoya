@@ -54,6 +54,8 @@ pub struct SaveOutcome {
     pub warnings: Vec<String>,
 }
 
+type LoadedDoc = (MotionConfig, Vec<String>, BTreeMap<String, toml::Value>);
+
 /// Atomic motion-config store bound to a file path.
 #[derive(Debug, Clone)]
 pub struct MotionConfigStore {
@@ -132,10 +134,7 @@ impl MotionConfigStore {
         }
     }
 
-    fn read_doc(
-        &self,
-        path: &Path,
-    ) -> Result<(MotionConfig, Vec<String>, BTreeMap<String, toml::Value>), String> {
+    fn read_doc(&self, path: &Path) -> Result<LoadedDoc, String> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let mut table: toml::Table = toml::from_str(&text).map_err(|e| e.to_string())?;
         let mut warnings = Vec::new();
@@ -248,11 +247,13 @@ mod tests {
         let path = temp_path("roundtrip");
         let mut store = MotionConfigStore::new(&path);
         assert_eq!(store.load().unwrap(), MotionConfig::default());
-        let mut cfg = MotionConfig::default();
-        cfg.profile = FrontendProfile::OldSkool;
-        cfg.reduced_motion = ReducedMotion::Reduced;
-        cfg.speed_multiplier = 1.5;
-        cfg.combo_milestones = vec![50, 100];
+        let cfg = MotionConfig {
+            profile: FrontendProfile::OldSkool,
+            reduced_motion: ReducedMotion::Reduced,
+            speed_multiplier: 1.5,
+            combo_milestones: vec![50, 100],
+            ..MotionConfig::default()
+        };
         let first = store.save(&cfg).unwrap();
         assert_eq!(first.preserved_unknown_keys, 0);
         assert!(!first.backup_written);

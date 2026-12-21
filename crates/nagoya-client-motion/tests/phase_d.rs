@@ -149,7 +149,7 @@ fn mt03_interruption_reverses_from_current_progress() {
     let mut core = MotionCore::new(MotionConfig::default());
     core.navigate_screen(1, 0);
     for i in 0..1000u64 {
-        let t = i as i64 * 1 * MS;
+        let t = i as i64 * MS;
         core.navigate_screen(2 + (i % 5), t);
     }
     let final_view = core.snapshot(10_000 * MS).screen;
@@ -245,17 +245,19 @@ fn mt05_popup_and_burst_bounds() {
 #[test]
 fn mt06_cursor_acknowledgement_under_all_motion_settings() {
     let mut configs = vec![MotionConfig::default()];
-    let mut reduced = MotionConfig::default();
-    reduced.reduced_motion = ReducedMotion::Reduced;
+    let reduced = MotionConfig {
+        reduced_motion: ReducedMotion::Reduced,
+        ..MotionConfig::default()
+    };
     configs.push(reduced);
     let mut disabled = MotionConfig::default();
     disabled.categories.cursor_feedback = false;
     configs.push(disabled);
-    let mut old = MotionConfig {
+    let old = MotionConfig {
         profile: FrontendProfile::OldSkool,
+        reduced_motion: ReducedMotion::None,
         ..MotionConfig::default()
     };
-    old.reduced_motion = ReducedMotion::None;
     configs.push(old);
     for cfg in configs {
         let mut core = MotionCore::new(cfg);
@@ -304,8 +306,10 @@ fn mt07_skin_crossfade_and_deferred_pending() {
     assert!(core.snapshot(1000 * MS).skin_layers == 1);
 
     // Instant swap under reduced_motion = none.
-    let mut cfg = MotionConfig::default();
-    cfg.reduced_motion = ReducedMotion::None;
+    let cfg = MotionConfig {
+        reduced_motion: ReducedMotion::None,
+        ..MotionConfig::default()
+    };
     let mut reduced_core = MotionCore::new(cfg);
     reduced_core.request_skin_change(0, false);
     assert_eq!(reduced_core.snapshot(0).skin_layers, 1);
@@ -317,8 +321,10 @@ fn mt07_skin_crossfade_and_deferred_pending() {
 
 #[test]
 fn mt08_accessibility_substitutions_and_flash_suppression() {
-    let mut reduced = MotionConfig::default();
-    reduced.reduced_motion = ReducedMotion::Reduced;
+    let reduced = MotionConfig {
+        reduced_motion: ReducedMotion::Reduced,
+        ..MotionConfig::default()
+    };
     assert_eq!(
         reduced
             .effective(MotionCategory::JudgementPopup)
@@ -330,20 +336,24 @@ fn mt08_accessibility_substitutions_and_flash_suppression() {
         CurveId::SnapOut
     );
     assert_eq!(reduced.capped_flash_delta(0.9), 0.1);
-    let mut none = MotionConfig::default();
-    none.reduced_motion = ReducedMotion::None;
+    let none = MotionConfig {
+        reduced_motion: ReducedMotion::None,
+        ..MotionConfig::default()
+    };
     for cat in MotionCategory::ALL {
         assert_eq!(none.effective(cat).duration_ms, 0);
     }
-    let mut toggles = MotionConfig::default();
-    toggles.categories = CategoryToggles {
-        screen_transitions: false,
-        overlays: false,
-        judgement_popups: false,
-        combo_bursts: false,
-        cursor_feedback: false,
-        skin_crossfade: false,
-        background_motion: false,
+    let toggles = MotionConfig {
+        categories: CategoryToggles {
+            screen_transitions: false,
+            overlays: false,
+            judgement_popups: false,
+            combo_bursts: false,
+            cursor_feedback: false,
+            skin_crossfade: false,
+            background_motion: false,
+        },
+        ..MotionConfig::default()
     };
     for cat in [
         MotionCategory::ScreenEnter,
@@ -358,7 +368,7 @@ fn mt08_accessibility_substitutions_and_flash_suppression() {
     // Reduced-motion popup: final scale, ~40% duration then removed.
     let mut pop = MotionCore::new(reduced.clone());
     pop.judgement("GREAT", 0);
-    let snap = pop.snapshot(1 * MS);
+    let snap = pop.snapshot(MS);
     assert_eq!(snap.popups[0].2, 1.0);
     // Appears for 40% of 180ms = 72ms; gone by 100ms.
     assert!(pop.snapshot(100 * MS).popups.is_empty());
@@ -373,11 +383,13 @@ fn mt09_config_persistence_roundtrip_and_recovery() {
     ));
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
     let mut store = MotionConfigStore::new(&path);
-    let mut cfg = MotionConfig::default();
-    cfg.profile = FrontendProfile::OldSkool;
-    cfg.speed_multiplier = 1.25;
-    cfg.reduced_motion = ReducedMotion::Reduced;
-    cfg.resume_on_focus = ResumeOnFocus::CompleteInstantly;
+    let mut cfg = MotionConfig {
+        profile: FrontendProfile::OldSkool,
+        speed_multiplier: 1.25,
+        reduced_motion: ReducedMotion::Reduced,
+        resume_on_focus: ResumeOnFocus::CompleteInstantly,
+        ..MotionConfig::default()
+    };
     cfg.categories.background_motion = false;
     cfg.curve_overrides
         .insert(MotionCategory::OverlayOpen, CurveAssignment::step(95, 5));
@@ -450,8 +462,10 @@ fn focus_loss_freezes_clock_and_resume_policies() {
     assert_eq!(core.cursor_press_count(), 0);
 
     // Resume policy = complete instantly jumps to completion on regain.
-    let mut cfg = MotionConfig::default();
-    cfg.resume_on_focus = ResumeOnFocus::CompleteInstantly;
+    let cfg = MotionConfig {
+        resume_on_focus: ResumeOnFocus::CompleteInstantly,
+        ..MotionConfig::default()
+    };
     let mut core = MotionCore::new(cfg);
     core.navigate_screen(1, 0);
     core.snapshot(30 * MS);

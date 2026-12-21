@@ -484,8 +484,10 @@ fn transparency_palette_and_versions_through_resolver() {
         CompatibilityProfile::Strict,
     );
     let mut resolver = Resolver::new(vec![&user], ResolutionPolicy::HighResolution);
-    let mut cfg = config::SkinConfig::default();
-    cfg.resolved_version = SkinVersion::V1_0;
+    let mut cfg = config::SkinConfig {
+        resolved_version: SkinVersion::V1_0,
+        ..config::SkinConfig::default()
+    };
     resolver.apply_config(&cfg);
     assert_eq!(
         resolver

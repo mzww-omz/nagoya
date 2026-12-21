@@ -70,6 +70,8 @@ pub struct PlaybackRequest {
     pub looped: bool,
     /// Logical channel group.
     pub channel: AudioChannel,
+    /// Starting source frame offset (e.g. resume music after pause).
+    pub start_frame: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -203,7 +205,7 @@ impl AudioMixer {
         self.voices_started += 1;
         self.voices.push(Voice {
             buffer: request.buffer,
-            position_frames: 0.0,
+            position_frames: request.start_frame as f64,
             gain: request.gain.clamp(0.0, 2.0),
             looped: request.looped,
             channel: request.channel,
@@ -216,11 +218,7 @@ impl AudioMixer {
     /// position and advances the sample-frame clock by `out_frames`.
     pub fn mix_block(&mut self, out: &mut [f32]) {
         let channels = usize::from(self.output_channels);
-        let frames = if channels == 0 {
-            0
-        } else {
-            out.len() / channels
-        };
+        let frames = out.len().checked_div(channels).unwrap_or(0);
         out.fill(0.0);
         let mut idx = 0usize;
         // Dispatch due scheduled requests at their exact sample frame; since
@@ -453,7 +451,7 @@ where
     let mut scratch: Vec<f32> = Vec::new();
     device
         .build_output_stream(
-            config.clone(),
+            *config,
             move |output: &mut [T], _info: &cpal::OutputCallbackInfo| {
                 let frames_needed = output.len();
                 if scratch.len() != frames_needed {
@@ -650,6 +648,24 @@ pub fn playback_request(
         gain,
         looped,
         channel,
+        start_frame: 0,
+    }
+}
+
+/// Builds a playback request starting at `start_frame` in the source buffer.
+pub fn playback_request_at(
+    buffer: Arc<PcmBuffer>,
+    gain: f32,
+    looped: bool,
+    channel: AudioChannel,
+    start_frame: u64,
+) -> PlaybackRequest {
+    PlaybackRequest {
+        buffer,
+        gain,
+        looped,
+        channel,
+        start_frame,
     }
 }
 

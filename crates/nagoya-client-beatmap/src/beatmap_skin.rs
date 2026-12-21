@@ -122,10 +122,20 @@ impl BeatmapSkin {
             if matches!(ext, "png" | "jpg" | "jpeg") {
                 let stem = n.rsplit_once('.').map(|(s, _)| s).unwrap_or(&n);
                 let stem = stem.strip_suffix("@2x").unwrap_or(stem);
-                let denied = registry::lookup(ruleset, Category::Gameplay, stem)
-                    .or_else(|| registry::lookup(ruleset, Category::Interface, stem))
-                    .map(|info| !info.beatmap_skinnable)
-                    .unwrap_or(false);
+                let mut found = false;
+                let mut denied = false;
+                for r in Ruleset::ALL {
+                    for category in [Category::Gameplay, Category::Interface] {
+                        if let Some(info) = registry::lookup(r, category, stem) {
+                            found = true;
+                            if !info.beatmap_skinnable {
+                                denied = true;
+                            }
+                        }
+                    }
+                }
+                let denied = found && denied;
+                let _ = ruleset;
                 if denied {
                     diagnostics.push(format!("entry '{n}' is not beatmap-skinnable; ignored"));
                     continue;

@@ -249,6 +249,21 @@ impl InteractionRouter {
         }
     }
 
+    /// Sets keyboard focus to an explicit target (clamped to the active
+    /// focusable scope when possible).
+    pub fn set_focus(&mut self, target: Option<UiTargetId>) {
+        self.focused = target;
+    }
+
+    /// Clears pressed/held state without synthesizing feedback (screen
+    /// transitions and modal resets).
+    pub fn reset_held(&mut self) {
+        self.pressed = None;
+        self.keyboard_down = false;
+        self.keyboard_pressed_target = None;
+        self.hovered = None;
+    }
+
     /// Marks a target disabled (still acknowledges presses, never activates).
     pub fn set_disabled(&mut self, target: UiTargetId, disabled: bool) {
         if disabled {

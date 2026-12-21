@@ -399,15 +399,16 @@ pub fn lookup(ruleset: Ruleset, category: Category, name: &str) -> Option<AssetI
     }
     // Shared judgement bursts live in the Interface catalog but are
     // requested through the osu! gameplay namespace by gameplay renderers.
-    if category == Category::Gameplay && ruleset == Ruleset::Osu {
-        if matches!(
+    if category == Category::Gameplay
+        && ruleset == Ruleset::Osu
+        && matches!(
             name,
             "hit0" | "hit50" | "hit100" | "hit100k" | "hit300" | "hit300g" | "hit300k"
-        ) {
-            if let Some(mut info) = lookup(ruleset, Category::Interface, name) {
-                info.id = AssetId::new(ruleset, Category::Gameplay, name);
-                return Some(info);
-            }
+        )
+    {
+        if let Some(mut info) = lookup(ruleset, Category::Interface, name) {
+            info.id = AssetId::new(ruleset, Category::Gameplay, name);
+            return Some(info);
         }
     }
     if category == Category::Font {

@@ -46,6 +46,24 @@ pub enum TextAnchor {
     Right,
 }
 
+/// Builds a [`TextureHandle`] using the foundation contract's provider-label
+/// hash derivation (SHA-256 over the provider label). Backends and clients
+/// use this shared helper so recorded and GPU command streams agree.
+pub fn texture_handle(
+    provider_label: &str,
+    candidate: &str,
+    scale_denominator: u32,
+) -> TextureHandle {
+    use nagoya_client_resources::hash::HashEncoder;
+    let mut h = HashEncoder::new();
+    h.write_str(provider_label);
+    TextureHandle {
+        package_hash: h.finish(),
+        candidate: candidate.to_string(),
+        scale_denominator,
+    }
+}
+
 /// One renderer-agnostic draw command.
 ///
 /// Commands within one submitted slice execute in slice order.

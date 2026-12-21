@@ -40,28 +40,31 @@
 //! `thiserror` and `png` (decoder limits always configured). No
 //! gameplay/render/UI types, no async, no unsafe.
 //!
-//! Documented milestone gaps (see also the module docs):
+//! Phase A completion (2026-12-21):
+//! - Full public catalog registry (47/32/18/33 gameplay + 161 Interface +
+//!   107 concrete sounds) with origin, blend, timing class, loop flag,
+//!   formats, version ranges, suggested size and BMS metadata; documented
+//!   pippidon/catcher names and cursor family; version gates.
+//! - Typed configuration fixes (default overlap −2, combo burst list,
+//!   General/Colours keys, full `[Mania]` key set with keyed transforms and
+//!   config-path cleaning), explicit compatibility profiles, ordered combo
+//!   colour model, malformed-input diagnostics.
+//! - Provider chain with format probing, case fallback, root-folder
+//!   normalization, per-provider HD gating, transparency/version/invalid
+//!   handling, timing classes, sample parity options and bounded
+//!   content-keyed caches (decoded textures, negative/plan lookups).
+//! - Image decoding covers PNG (interlaced, palette+tRNS, 16-bit) and JPEG
+//!   with bounded pixel/byte limits.
 //!
-//! - Registry breadth: representative families of skinning.md §3.2
-//!   only; the full public wiki catalog audit (SK-F51–SK-F54, SK-F60)
-//!   is a milestone exit criterion, not yet met. Old spinner family,
-//!   particles, most interface screens, taiko bar/roll breadth, catch
-//!   fruit list and mania hold/stage/lighting elements are missing.
-//! - Per-element origin/anchor/blend/suggested-size metadata (SK-F60)
-//!   and version ranges per element are not yet in [`registry`].
-//! - The stable 800-pixel HD threshold and beatmap-local HD exception
-//!   (OPEN-05), inline `//` comment stripping (OPEN-02), legacy text
-//!   encodings (OPEN-02), exact custom-bank suffix rules (OPEN-07),
-//!   mania hold-part config keys (OPEN-08) and stable duplicate-scalar
-//!   confirmation (OPEN-03) remain unresolved and are implemented with
-//!   the documented reference/strict profiles only.
-//! - Lazer serialized layout JSON and editor components are explicitly
-//!   out of scope (SK-F74/SK-F75).
-//! - Caches (skinning.md §10.3) live in `nagoya-client-resources`;
-//!   this crate keys every lookup by package hash/generation so stale
-//!   entries are unreachable, but does not itself implement the LRU
-//!   caches in this milestone.
-
+//! Remaining documented unknowns ([UNRESOLVED]/UNKNOWN) stay explicit in
+//! `docs/research/client/skin-resource-catalog.md` §9 and
+//! `skin-implementation-gap-analysis.md`: exact stable-vs-lazer divergences
+//! for comments/booleans/version handling, `AllowTransparentColours`,
+//! `TriangleColours` diagnostics, custom-bank suffix edge semantics, legacy
+//! text encodings and actual-client conformance on Windows targets. No
+//! stable-compatibility claim is made without same-hash actual-client
+//! evidence (ADR-0006/ADR-0017).
+//!
 pub mod cache;
 pub mod config;
 pub mod default_skin;

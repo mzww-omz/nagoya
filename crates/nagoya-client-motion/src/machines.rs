@@ -162,8 +162,6 @@ impl ScreenMachine {
             return;
         }
         if self.state == ScreenState::Active {
-            let previous = self.current;
-            self.current = previous;
             self.target = Some(screen);
             self.pending_target = Some(screen);
             let assignment = config.effective(MotionCategory::ScreenExit);
@@ -335,8 +333,7 @@ impl Overlay {
     /// Opens (or reverses close) from current progress.
     pub fn open(&mut self, now: i64, config: &MotionConfig) {
         match self.state {
-            OverlayState::Open => return,
-            OverlayState::Opening => return,
+            OverlayState::Open | OverlayState::Opening => {}
             OverlayState::Closed => {
                 let p = self.anim.value(now).clamp(0.0, 1.0);
                 let mut a = config.effective(MotionCategory::OverlayOpen);
@@ -718,7 +715,7 @@ impl ComboBurstMachine {
     /// never stack while bursting and respect the ≥200 ms cooldown.
     pub fn combo_changed(&mut self, combo: u32, now: i64, config: &MotionConfig) -> bool {
         self.advance(now);
-        if !config.combo_milestones.iter().any(|m| *m == combo) {
+        if !config.combo_milestones.contains(&combo) {
             if self.state == ComboBurstState::Idle {
                 self.state = ComboBurstState::Armed;
             }
@@ -761,11 +758,10 @@ impl ComboBurstMachine {
                         now.max(self.anim.start_ns + self.anim.duration_ns()) + 200 * NS_PER_MS;
                 }
             }
-            ComboBurstState::Cooldown => {
-                if now >= self.cooldown_until_ns {
-                    self.state = ComboBurstState::Armed;
-                }
+            ComboBurstState::Cooldown if now >= self.cooldown_until_ns => {
+                self.state = ComboBurstState::Armed;
             }
+            ComboBurstState::Cooldown => {}
             _ => {}
         }
     }
@@ -886,12 +882,11 @@ impl CursorMachine {
                     self.state = CursorState::Pressed;
                 }
             }
-            CursorState::Releasing => {
-                if self.anim.done(now) {
-                    self.anim = Anim::instant(1.0, now);
-                    self.state = CursorState::Released;
-                }
+            CursorState::Releasing if self.anim.done(now) => {
+                self.anim = Anim::instant(1.0, now);
+                self.state = CursorState::Released;
             }
+            CursorState::Releasing => {}
             _ => {}
         }
     }

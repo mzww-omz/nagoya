@@ -1107,8 +1107,10 @@ pub fn parse_skin_ini_with_profile(
     limits: &ParseLimits,
     profile: CompatibilityProfile,
 ) -> (SkinConfig, Vec<Diagnostic>) {
-    let mut config = SkinConfig::default();
-    config.profile = profile;
+    let mut config = SkinConfig {
+        profile,
+        ..SkinConfig::default()
+    };
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
 
     if text.len() > limits.max_ini_bytes {
@@ -2208,7 +2210,6 @@ fn apply_version(
                         SkinVersion::LATEST.as_str()
                     ),
                 ));
-                return;
             }
         }
         // Reference profile silently ignores unparseable values, leaving

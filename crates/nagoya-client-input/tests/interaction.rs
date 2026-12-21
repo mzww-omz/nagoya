@@ -163,8 +163,10 @@ fn it06_key_repeat_filtered_and_never_duplicates_activation() {
         kinds(&up),
         vec![FeedbackKind::Release, FeedbackKind::Activate]
     );
-    let mut cfg = InteractionConfig::default();
-    cfg.allow_key_repeat = true;
+    let cfg = InteractionConfig {
+        allow_key_repeat: true,
+        ..InteractionConfig::default()
+    };
     let mut repeats = InteractionRouter::new(cfg);
     repeats.set_targets([1, 2, 3]);
     repeats.handle(&ev(
