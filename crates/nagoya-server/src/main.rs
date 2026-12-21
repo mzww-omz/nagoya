@@ -350,6 +350,13 @@ impl Storage {
         }
     }
 
+    fn multiplayer_repository(&self) -> Arc<dyn nagoya_multiplayer::MultiplayerRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
     fn favourite_repository(&self) -> Arc<dyn nagoya_core::FavouriteRepository> {
         match self {
             Self::Memory(s) => s.clone(),
@@ -1085,6 +1092,28 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         Arc::new(MessageRouter::new()),
         social_config,
     ));
+
+    // The shared multiplayer service (v0.6.0): one instance consumed by
+    // the gateways — authoritative room state is ephemeral (in this
+    // service), durable match results and room chat go through the
+    // storage port (ADR-0016).
+    let multiplayer_config = nagoya_multiplayer::MultiplayerConfig {
+        max_rooms: std::env::var("NAGOYA_MULTIPLAYER_MAX_ROOMS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(256),
+        countdown_seconds: std::env::var("NAGOYA_MULTIPLAYER_COUNTDOWN_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(5),
+        ..nagoya_multiplayer::MultiplayerConfig::default()
+    };
+    let multiplayer = Arc::new(nagoya_multiplayer::MultiplayerService::new(
+        storage.multiplayer_repository(),
+        storage.user_repository(),
+        Arc::new(nagoya_multiplayer::MultiplayerRouter::new()),
+        multiplayer_config,
+    ));
     // Default public channels (idempotent; operators can create more
     // with `nagoya create-channel`).
     for (name, topic) in [
@@ -1280,6 +1309,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     );
     let maintenance_sessions = sessions.clone();
     let maintenance_tokens = storage.score_token_repository();
+    let maintenance_multiplayer = multiplayer.clone();
     let maintenance = tokio::spawn(async move {
         let mut interval = tokio::time::interval(maintenance_interval);
         loop {
@@ -1296,6 +1326,31 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
                 Ok(n) if n > 0 => info!(expired = n, "expired score tokens"),
                 Ok(_) => {}
                 Err(err) => warn!(%err, "token expiry failed"),
+            }
+            // Multiplayer (v0.6.0): begin plays whose countdown
+            // elapsed, then run room cleanup (grace expiry, max age,
+            // pending result retries).
+            let now = nagoya_domain::Timestamp::now();
+            match maintenance_multiplayer.tick_countdowns(now).await {
+                Ok(n) if n > 0 => info!(begun = n, "multiplayer matches began"),
+                Ok(_) => {}
+                Err(err) => warn!(%err, "multiplayer countdown tick failed"),
+            }
+            match maintenance_multiplayer.cleanup(now).await {
+                Ok(report)
+                    if report.closed_rooms > 0
+                        || report.removed_disconnected > 0
+                        || report.flushed_results > 0 =>
+                {
+                    info!(
+                        closed = report.closed_rooms,
+                        removed = report.removed_disconnected,
+                        flushed = report.flushed_results,
+                        "multiplayer cleanup"
+                    )
+                }
+                Ok(_) => {}
+                Err(err) => warn!(%err, "multiplayer cleanup failed"),
             }
         }
     });
@@ -1330,7 +1385,8 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
                 ),
             })
             .with_beatmaps(beatmap_provider)
-            .with_social(social);
+            .with_social(social)
+            .with_multiplayer(multiplayer);
         let state = state.with_signalr(Arc::new(signalr_state));
         let state = state.with_ranking(ranking_service);
         let state = match &replay_service {

@@ -68,6 +68,33 @@ impl MultiplayerService {
         Ok(starts_at)
     }
 
+    /// Advance all countdowns whose start time has elapsed (system
+    /// operation, called by the maintenance task). Returns the number
+    /// of matches that began play.
+    pub async fn tick_countdowns(&self, now: Timestamp) -> Result<u32, MultiplayerError> {
+        let due: Vec<RoomId> = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner
+                .rooms
+                .values()
+                .filter(|room| {
+                    room.phase == MatchPhase::Countdown
+                        && room
+                            .countdown
+                            .is_some_and(|c| now.unix() >= c.starts_at.unix())
+                })
+                .map(|room| room.id)
+                .collect()
+        };
+        let mut begun = 0;
+        for room_id in due {
+            if self.begin_play(room_id, now).await? {
+                begun += 1;
+            }
+        }
+        Ok(begun)
+    }
+
     /// Begin play: `Countdown → Playing`. Called by gateways or the
     /// maintenance task once the countdown has elapsed (system
     /// operation — not driven by client input). Occupied slots with the
