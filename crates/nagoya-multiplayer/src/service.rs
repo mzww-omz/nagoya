@@ -672,7 +672,9 @@ impl MultiplayerService {
     /// remaining player; an empty room is closed immediately. Leaving
     /// during play forfeits: the player's entry is recorded as failed
     /// with their last live score, and the match finalizes when no
-    /// non-terminal players remain.
+    /// non-terminal players remain. Leaving during the countdown is
+    /// not a forfeit (ADR-0016 limits forfeit semantics to actual
+    /// play).
     pub async fn leave_room(
         &self,
         actor: UserId,
@@ -688,7 +690,9 @@ impl MultiplayerService {
             let Some(slot_index) = room.slot_of(actor) else {
                 return Err(MultiplayerError::NotInRoom);
             };
-            let in_play = matches!(room.phase, MatchPhase::Countdown | MatchPhase::Playing);
+            // Forfeit semantics apply to actual play only (ADR-0016
+            // sections 5/9), not to the countdown.
+            let in_play = room.phase == MatchPhase::Playing;
             let forfeited = if in_play {
                 let player_data = match &room.slots[slot_index as usize] {
                     SlotState::Occupied(player) => Some(player.clone()),
