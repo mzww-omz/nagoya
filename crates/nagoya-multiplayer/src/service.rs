@@ -557,6 +557,32 @@ impl MultiplayerService {
         Ok(room.clone())
     }
 
+    /// A room view for discovery/lobby listing (v0.6.0): full slot data
+    /// for **public** rooms (participant identities are public, like
+    /// presence; bancho.py shows them in the lobby), private rooms only
+    /// for participants and moderators. The password is redacted for
+    /// non-participants — gateways must not serialize it to them.
+    pub async fn get_room_view(
+        &self,
+        actor: UserId,
+        room_id: RoomId,
+    ) -> Result<MultiplayerRoom, MultiplayerError> {
+        let is_moderator = self.is_moderator(actor).await?;
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(room) = inner.rooms.get(&room_id) else {
+            return Err(MultiplayerError::NotFound);
+        };
+        let is_participant = room.slot_of(actor).is_some();
+        if room.settings.is_private() && !is_moderator && !is_participant {
+            return Err(MultiplayerError::NotFound);
+        }
+        let mut view = room.clone();
+        if !is_participant && !is_moderator {
+            view.settings.password = None;
+        }
+        Ok(view)
+    }
+
     // --- membership ----------------------------------------------------
 
     /// Join a room into the first open slot. Password-protected rooms

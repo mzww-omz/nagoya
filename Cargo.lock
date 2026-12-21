@@ -1431,6 +1431,7 @@ dependencies = [
  "nagoya-core",
  "nagoya-domain",
  "nagoya-legacy-crypto",
+ "nagoya-multiplayer",
  "nagoya-performance",
  "nagoya-ranking",
  "nagoya-scoring",

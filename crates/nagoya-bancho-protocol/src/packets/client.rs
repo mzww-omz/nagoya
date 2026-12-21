@@ -12,7 +12,7 @@ use crate::limits::{DecodeLimits, EncodeLimits};
 use crate::packet_id::ClientPacketId;
 use crate::primitive::{Reader, Writer};
 
-use super::types::Message;
+use super::types::{Message, ScoreFrame, WireMatch};
 
 /// Status update payload (client packet 0, `ChangeAction.__init__` in
 /// `app/api/domains/cho.py`).
@@ -79,6 +79,55 @@ pub enum ClientPacket {
     UserPresenceRequest(Vec<i32>),
     /// 98 — request presence for all users (carries an i32 "ingame time").
     UserPresenceRequestAll { ingame_time: i32 },
+    // --- multiplayer (v0.6.0; layouts community-verified against
+    // bancho.py @ f10c03a3 app/api/domains/cho.py handlers) ---
+    /// 29 — leave the lobby.
+    PartLobby,
+    /// 30 — join the lobby (server replies with NEW_MATCH per room).
+    JoinLobby,
+    /// 31 — create a match (match structure payload).
+    CreateMatch(WireMatch),
+    /// 32 — join a match: i32 match ID + password string.
+    JoinMatch { match_id: i32, password: String },
+    /// 33 — leave the current match.
+    PartMatch,
+    /// 38 — move to a slot (i32 slot ID).
+    MatchChangeSlot(i32),
+    /// 39 — toggle ready.
+    MatchReady,
+    /// 40 — lock/unlock a slot (i32 slot ID; host only).
+    MatchLock(i32),
+    /// 41 — change match settings (match structure payload; host only).
+    MatchChangeSettings(WireMatch),
+    /// 44 — start the match (host only).
+    MatchStart,
+    /// 47 — live score update (score frame).
+    MatchScoreUpdate(ScoreFrame),
+    /// 49 — the player finished the play.
+    MatchComplete,
+    /// 51 — change mods (i32 legacy bitmask).
+    MatchChangeMods(i32),
+    /// 52 — the player's client finished loading.
+    MatchLoadComplete,
+    /// 54 — the player does not have the beatmap.
+    MatchNoBeatmap,
+    /// 55 — toggle not-ready.
+    MatchNotReady,
+    /// 56 — the player failed the play.
+    MatchFailed,
+    /// 59 — the player has the beatmap.
+    MatchHasBeatmap,
+    /// 60 — request to skip the intro.
+    MatchSkipRequest,
+    /// 70 — transfer host to a slot (i32 slot ID; host only).
+    MatchTransferHost(i32),
+    /// 77 — toggle own team (empty payload; bancho.py
+    /// `MatchChangeTeam.handle` reads nothing).
+    MatchChangeTeam,
+    /// 87 — invite a user (i32 user ID).
+    MatchInvite(i32),
+    /// 90 — change the match password (match structure payload).
+    MatchChangePassword(WireMatch),
     /// A packet ID present in the registry but without an implemented
     /// structure. The raw payload is preserved.
     Unsupported(ClientPacketId, Vec<u8>),
@@ -104,6 +153,29 @@ impl ClientPacket {
             Self::UserStatsRequest(_) => ClientPacketId::UserStatsRequest.as_u16(),
             Self::UserPresenceRequest(_) => ClientPacketId::UserPresenceRequest.as_u16(),
             Self::UserPresenceRequestAll { .. } => ClientPacketId::UserPresenceRequestAll.as_u16(),
+            Self::PartLobby => ClientPacketId::PartLobby.as_u16(),
+            Self::JoinLobby => ClientPacketId::JoinLobby.as_u16(),
+            Self::CreateMatch(_) => ClientPacketId::CreateMatch.as_u16(),
+            Self::JoinMatch { .. } => ClientPacketId::JoinMatch.as_u16(),
+            Self::PartMatch => ClientPacketId::PartMatch.as_u16(),
+            Self::MatchChangeSlot(_) => ClientPacketId::MatchChangeSlot.as_u16(),
+            Self::MatchReady => ClientPacketId::MatchReady.as_u16(),
+            Self::MatchLock(_) => ClientPacketId::MatchLock.as_u16(),
+            Self::MatchChangeSettings(_) => ClientPacketId::MatchChangeSettings.as_u16(),
+            Self::MatchStart => ClientPacketId::MatchStart.as_u16(),
+            Self::MatchScoreUpdate(_) => ClientPacketId::MatchScoreUpdate.as_u16(),
+            Self::MatchComplete => ClientPacketId::MatchComplete.as_u16(),
+            Self::MatchChangeMods(_) => ClientPacketId::MatchChangeMods.as_u16(),
+            Self::MatchLoadComplete => ClientPacketId::MatchLoadComplete.as_u16(),
+            Self::MatchNoBeatmap => ClientPacketId::MatchNoBeatmap.as_u16(),
+            Self::MatchNotReady => ClientPacketId::MatchNotReady.as_u16(),
+            Self::MatchFailed => ClientPacketId::MatchFailed.as_u16(),
+            Self::MatchHasBeatmap => ClientPacketId::MatchHasBeatmap.as_u16(),
+            Self::MatchSkipRequest => ClientPacketId::MatchSkipRequest.as_u16(),
+            Self::MatchTransferHost(_) => ClientPacketId::MatchTransferHost.as_u16(),
+            Self::MatchChangeTeam => ClientPacketId::MatchChangeTeam.as_u16(),
+            Self::MatchInvite(_) => ClientPacketId::MatchInvite.as_u16(),
+            Self::MatchChangePassword(_) => ClientPacketId::MatchChangePassword.as_u16(),
             Self::Unsupported(id, _) => id.as_u16(),
             Self::Unknown(id, _) => *id,
         }
@@ -143,6 +215,38 @@ impl ClientPacket {
             Some(ClientPacketId::UserPresenceRequestAll) => Self::UserPresenceRequestAll {
                 ingame_time: r.read_i32()?,
             },
+            Some(ClientPacketId::PartLobby) => Self::PartLobby,
+            Some(ClientPacketId::JoinLobby) => Self::JoinLobby,
+            Some(ClientPacketId::CreateMatch) => Self::CreateMatch(WireMatch::decode(&mut r)?),
+            Some(ClientPacketId::JoinMatch) => Self::JoinMatch {
+                match_id: r.read_i32()?,
+                password: r.read_string()?,
+            },
+            Some(ClientPacketId::PartMatch) => Self::PartMatch,
+            Some(ClientPacketId::MatchChangeSlot) => Self::MatchChangeSlot(r.read_i32()?),
+            Some(ClientPacketId::MatchReady) => Self::MatchReady,
+            Some(ClientPacketId::MatchLock) => Self::MatchLock(r.read_i32()?),
+            Some(ClientPacketId::MatchChangeSettings) => {
+                Self::MatchChangeSettings(WireMatch::decode(&mut r)?)
+            }
+            Some(ClientPacketId::MatchStart) => Self::MatchStart,
+            Some(ClientPacketId::MatchScoreUpdate) => {
+                Self::MatchScoreUpdate(ScoreFrame::decode(&mut r)?)
+            }
+            Some(ClientPacketId::MatchComplete) => Self::MatchComplete,
+            Some(ClientPacketId::MatchChangeMods) => Self::MatchChangeMods(r.read_i32()?),
+            Some(ClientPacketId::MatchLoadComplete) => Self::MatchLoadComplete,
+            Some(ClientPacketId::MatchNoBeatmap) => Self::MatchNoBeatmap,
+            Some(ClientPacketId::MatchNotReady) => Self::MatchNotReady,
+            Some(ClientPacketId::MatchFailed) => Self::MatchFailed,
+            Some(ClientPacketId::MatchHasBeatmap) => Self::MatchHasBeatmap,
+            Some(ClientPacketId::MatchSkipRequest) => Self::MatchSkipRequest,
+            Some(ClientPacketId::MatchTransferHost) => Self::MatchTransferHost(r.read_i32()?),
+            Some(ClientPacketId::MatchChangeTeam) => Self::MatchChangeTeam,
+            Some(ClientPacketId::MatchInvite) => Self::MatchInvite(r.read_i32()?),
+            Some(ClientPacketId::MatchChangePassword) => {
+                Self::MatchChangePassword(WireMatch::decode(&mut r)?)
+            }
             Some(other) => return Ok(Self::Unsupported(other, raw.payload.clone())),
             None => return Ok(Self::Unknown(raw.id, raw.payload.clone())),
         };
@@ -164,6 +268,32 @@ impl ClientPacket {
                 w.write_i32_list_i16l(ids)?
             }
             Self::UserPresenceRequestAll { ingame_time } => w.write_i32(*ingame_time)?,
+            Self::PartLobby
+            | Self::JoinLobby
+            | Self::PartMatch
+            | Self::MatchReady
+            | Self::MatchStart
+            | Self::MatchComplete
+            | Self::MatchLoadComplete
+            | Self::MatchNoBeatmap
+            | Self::MatchNotReady
+            | Self::MatchFailed
+            | Self::MatchHasBeatmap
+            | Self::MatchSkipRequest
+            | Self::MatchChangeTeam => {}
+            Self::CreateMatch(m) | Self::MatchChangeSettings(m) | Self::MatchChangePassword(m) => {
+                m.encode(&mut w)?
+            }
+            Self::JoinMatch { match_id, password } => {
+                w.write_i32(*match_id)?;
+                w.write_string(password)?;
+            }
+            Self::MatchChangeSlot(slot)
+            | Self::MatchLock(slot)
+            | Self::MatchTransferHost(slot)
+            | Self::MatchInvite(slot) => w.write_i32(*slot)?,
+            Self::MatchScoreUpdate(frame) => frame.encode(&mut w)?,
+            Self::MatchChangeMods(mods) => w.write_i32(*mods)?,
             Self::Unsupported(_, payload) | Self::Unknown(_, payload) => w.write_raw(payload)?,
         }
         encode_frame(self.id(), &w.into_inner(), limits)
