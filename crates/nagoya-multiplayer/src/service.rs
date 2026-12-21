@@ -729,10 +729,10 @@ impl MultiplayerService {
                 room.state = RoomState::Closed;
             }
             inner.user_room.remove(&actor);
-            if room_closed {
-                inner.rooms.remove(&room_id);
-                inner.pending_results.remove(&room_id);
-            }
+            // NOTE: room removal is deferred until after the
+            // finalization attempt below — a final mid-play departure
+            // must still persist its match result before the room is
+            // removed.
             (
                 recipients,
                 new_host,
@@ -750,7 +750,20 @@ impl MultiplayerService {
             room_closed,
             match_result: None,
         };
+        // A final mid-play departure finalizes from the retained
+        // forfeit entries; attempt it BEFORE the room is removed.
+        // On persistence failure the error propagates and the room
+        // (now empty and closed) is left for cleanup, which retries
+        // the pending result.
+        if room_closed && forfeited {
+            outcome.match_result = self.try_finalize(room_id, now).await?;
+        }
         if room_closed {
+            {
+                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.rooms.remove(&room_id);
+                inner.pending_results.remove(&room_id);
+            }
             let _ = self.repo.delete_room_chat(room_id).await;
             self.router.deliver(
                 &recipients,

@@ -1381,6 +1381,65 @@ async fn leaving_mid_play_forfeits_and_finalizes() {
 }
 
 #[tokio::test]
+async fn last_mid_play_departure_still_persists_the_result() {
+    let f = Fixture::new().await;
+    // Solo room: alice alone.
+    let room_id = f
+        .service
+        .create_room(f.alice, RoomSettings::new("solo play".to_owned()), Fixture::t(0))
+        .await
+        .unwrap()
+        .id;
+    f.service
+        .select_beatmap(f.alice, room_id, Some(BeatmapId::new(75).unwrap()), Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .set_beatmap_available(f.alice, room_id, true, Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .set_ready(f.alice, room_id, true, Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .start_match(f.alice, room_id, Fixture::t(2))
+        .await
+        .unwrap();
+    assert!(f.service.begin_play(room_id, Fixture::t(2)).await.unwrap());
+    f.service
+        .submit_score(f.alice, room_id, Fixture::score(1000, 0.9), Fixture::t(3))
+        .await
+        .unwrap();
+
+    // The final player leaves mid-play: the forfeit result is
+    // persisted BEFORE the room is removed (previously the empty-room
+    // early return skipped finalization entirely).
+    let outcome = f
+        .service
+        .leave_room(f.alice, room_id, Fixture::t(4))
+        .await
+        .unwrap();
+    assert!(outcome.room_closed);
+    let result = outcome
+        .match_result
+        .expect("final mid-play departure persists a result");
+    assert_eq!(result.entries.len(), 1);
+    assert_eq!(result.entries[0].user_id, f.alice);
+    assert_eq!(result.entries[0].readiness, nagoya_domain::Readiness::Failed);
+    assert_eq!(result.entries[0].score.unwrap().total_score, 1000);
+    assert!(result.started_at.unix() <= result.ended_at.unix());
+    assert_eq!(f.service.room_count(), 0);
+
+    // The result row is durable.
+    let results = f.service.room_match_results(room_id, 10).await.unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].entries.len(), 1);
+    let user_results = f.service.user_match_results(f.alice, 10).await.unwrap();
+    assert_eq!(user_results.len(), 1);
+}
+
+#[tokio::test]
 async fn abort_match_returns_to_idle_without_result() {
     let f = Fixture::new().await;
     let room_id = f.room_with_beatmap().await;
