@@ -302,6 +302,8 @@ impl MultiplayerService {
 
     /// Report having no beatmap. While idle this clears beatmap
     /// availability; during play the slot becomes `NoMap` (terminal).
+    /// Any other phase rejects the report, and a rejected report never
+    /// mutates state (validation happens before mutation).
     pub async fn player_no_map(
         &self,
         actor: UserId,
@@ -317,24 +319,38 @@ impl MultiplayerService {
             let Some(slot) = room.slot_of(actor) else {
                 return Err(MultiplayerError::NotInRoom);
             };
-            let in_play = room.phase == MatchPhase::Playing;
-            let Some(player) = room.player_mut(actor) else {
-                return Err(MultiplayerError::NotInRoom);
-            };
-            player.has_beatmap = false;
-            if in_play {
-                if player.readiness != Readiness::Playing {
+            match room.phase {
+                MatchPhase::Idle => {
+                    let Some(player) = room.player_mut(actor) else {
+                        return Err(MultiplayerError::NotInRoom);
+                    };
+                    player.has_beatmap = false;
+                    player.readiness = Readiness::NotReady;
+                    room.last_activity = now;
+                    (room.participant_ids(), slot, false)
+                }
+                MatchPhase::Playing => {
+                    let Some(player) = room.player_mut(actor) else {
+                        return Err(MultiplayerError::NotInRoom);
+                    };
+                    // Validate before mutating: a rejected report must
+                    // leave the slot untouched.
+                    if player.readiness != Readiness::Playing {
+                        return Err(MultiplayerError::InvalidTransition(
+                            "only playing slots can report no beatmap during play",
+                        ));
+                    }
+                    player.has_beatmap = false;
+                    player.readiness = Readiness::NoMap;
+                    room.last_activity = now;
+                    (room.participant_ids(), slot, true)
+                }
+                _ => {
                     return Err(MultiplayerError::InvalidTransition(
-                        "only playing slots can report no beatmap during play",
+                        "no-beatmap reports are only accepted while idle or during play",
                     ));
                 }
-                player.readiness = Readiness::NoMap;
-            } else {
-                player.readiness = Readiness::NotReady;
             }
-            room.last_activity = now;
-            let participants = room.participant_ids();
-            (participants, slot, in_play)
         };
         self.router.deliver(
             &participants,

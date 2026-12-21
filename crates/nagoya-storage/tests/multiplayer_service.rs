@@ -989,6 +989,92 @@ async fn begin_play_records_the_actual_start_time() {
     assert!(result.started_at.unix() <= result.ended_at.unix());
 }
 
+#[tokio::test]
+async fn player_no_map_validates_phase_before_mutating() {
+    let f = Fixture::new().await;
+    let room_id = f.room_with_beatmap().await;
+
+    // Idle: accepted, clears beatmap availability.
+    f.service
+        .set_beatmap_available(f.alice, room_id, true, Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .player_no_map(f.alice, room_id, Fixture::t(1))
+        .await
+        .unwrap();
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert!(!full.player(f.alice).unwrap().has_beatmap);
+
+    // Countdown: rejected without mutation.
+    f.join_ready(room_id, f.bob, 2).await;
+    f.service
+        .set_beatmap_available(f.alice, room_id, true, Fixture::t(2))
+        .await
+        .unwrap();
+    f.service
+        .set_ready(f.alice, room_id, true, Fixture::t(2))
+        .await
+        .unwrap();
+    f.service
+        .start_match(f.alice, room_id, Fixture::t(3))
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service
+            .player_no_map(f.bob, room_id, Fixture::t(3))
+            .await,
+        Err(MultiplayerError::InvalidTransition(_))
+    ));
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    let bob = full.player(f.bob).unwrap();
+    assert!(bob.has_beatmap);
+    assert_eq!(bob.readiness, nagoya_domain::Readiness::Ready);
+
+    // Playing: a terminal slot reporting no-map is rejected without
+    // mutation (previously has_beatmap was cleared before validation).
+    assert!(f.service.begin_play(room_id, Fixture::t(3)).await.unwrap());
+    f.service
+        .player_finished(f.alice, room_id, Fixture::t(4))
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service
+            .player_no_map(f.alice, room_id, Fixture::t(4))
+            .await,
+        Err(MultiplayerError::InvalidTransition(_))
+    ));
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    let alice = full.player(f.alice).unwrap();
+    assert!(alice.has_beatmap);
+    assert_eq!(alice.readiness, nagoya_domain::Readiness::Finished);
+
+    // Playing: a playing slot becomes NoMap (terminal) and the match
+    // finalizes once every slot is terminal.
+    let result = f
+        .service
+        .player_no_map(f.bob, room_id, Fixture::t(5))
+        .await
+        .unwrap()
+        .expect("match finalizes when all slots are terminal");
+    assert_eq!(result.entries.len(), 2);
+    let bob_entry = result.entries.iter().find(|e| e.user_id == f.bob).unwrap();
+    assert_eq!(bob_entry.readiness, nagoya_domain::Readiness::NoMap);
+
+    // Results: rejected without mutation.
+    assert!(matches!(
+        f.service
+            .player_no_map(f.alice, room_id, Fixture::t(6))
+            .await,
+        Err(MultiplayerError::InvalidTransition(_))
+    ));
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert_eq!(
+        full.player(f.alice).unwrap().readiness,
+        nagoya_domain::Readiness::Finished
+    );
+}
+
 // --- duplicate events --------------------------------------------------------
 
 #[tokio::test]
