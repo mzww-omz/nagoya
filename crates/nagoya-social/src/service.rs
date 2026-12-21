@@ -1387,6 +1387,11 @@ impl SocialService {
     /// composition root; gateways never expose arbitrary notification
     /// creation to clients. The recipient must exist and not be
     /// restricted (restricted users are treated as nonexistent).
+    ///
+    /// When `new.idempotency_key` is set, retries with the same key
+    /// return the originally stored notification (recipient-scoped
+    /// uniqueness enforced by the adapters), so callers can safely
+    /// retry after timeouts.
     pub async fn notify_user(&self, new: &NewNotification) -> Result<Notification, SocialError> {
         // Recipient must exist and not be restricted (restricted users
         // are treated as nonexistent by all social features).
@@ -1406,6 +1411,14 @@ impl SocialService {
             return Err(SocialError::Forbidden(
                 "notification name must be 1..=64 characters".to_owned(),
             ));
+        }
+        if let Some(key) = &new.idempotency_key {
+            let len = key.chars().count();
+            if len == 0 || len > 128 {
+                return Err(SocialError::Forbidden(
+                    "notification idempotency key must be 1..=128 characters".to_owned(),
+                ));
+            }
         }
         if new.details.len() > 4096 {
             return Err(SocialError::TooLong { max: 4096 });

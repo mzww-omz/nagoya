@@ -238,6 +238,7 @@ async fn notifications_round_trip_and_acknowledge() {
             object_id: Some(42),
             source_user_id: Some(bob),
             details: "{\"room_name\":\"pg\"}".to_owned(),
+            idempotency_key: None,
             created_at: Timestamp::from_unix(1_000_000),
         })
         .await
@@ -250,6 +251,7 @@ async fn notifications_round_trip_and_acknowledge() {
             object_id: None,
             source_user_id: None,
             details: "{}".to_owned(),
+            idempotency_key: None,
             created_at: Timestamp::from_unix(1_000_001),
         })
         .await
@@ -299,3 +301,69 @@ async fn notifications_round_trip_and_acknowledge() {
         .unwrap()
         .is_empty());
 }
+
+#[tokio::test]
+async fn notifications_creation_is_idempotent_on_the_caller_key() {
+    let _guard = DB_LOCK.lock().await;
+    let storage = require_db!();
+    let alice = create_user(&storage, "alice").await;
+    let bob = create_user(&storage, "bob").await;
+
+    let base = |user_id: UserId, key: Option<&str>, at: i64| NewNotification {
+        user_id,
+        name: "room_invite".to_owned(),
+        object_type: None,
+        object_id: None,
+        source_user_id: None,
+        details: "{}".to_owned(),
+        idempotency_key: key.map(str::to_owned),
+        created_at: Timestamp::from_unix(at),
+    };
+
+    // A retry with the same (recipient, key) returns the original row;
+    // this exercises the migration 0014 column + partial unique index
+    // (without the index the retry would insert a duplicate).
+    let first = storage
+        .add_notification(&base(alice, Some("invite-42"), 1_000_000))
+        .await
+        .unwrap();
+    let retry = storage
+        .add_notification(&base(alice, Some("invite-42"), 1_000_001))
+        .await
+        .unwrap();
+    assert_eq!(retry.id, first.id);
+    assert_eq!(
+        storage
+            .list_notifications(alice, 10, false)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Uniqueness is recipient-scoped.
+    let other = storage
+        .add_notification(&base(bob, Some("invite-42"), 1_000_002))
+        .await
+        .unwrap();
+    assert_ne!(other.id, first.id);
+
+    // Callers that pass no key keep the original duplicating behavior.
+    storage
+        .add_notification(&base(alice, None, 1_000_003))
+        .await
+        .unwrap();
+    storage
+        .add_notification(&base(alice, None, 1_000_004))
+        .await
+        .unwrap();
+    assert_eq!(
+        storage
+            .list_notifications(alice, 10, false)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+}
+

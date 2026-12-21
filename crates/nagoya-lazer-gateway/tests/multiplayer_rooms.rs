@@ -387,6 +387,7 @@ async fn notifications_bundle_and_acknowledgment() {
             object_id: Some(42),
             source_user_id: Some(bob),
             details: "{\"room_name\":\"lounge\"}".to_owned(),
+            idempotency_key: None,
             created_at: t(0),
         })
         .await
@@ -465,6 +466,7 @@ async fn notifications_bundle_and_acknowledgment() {
             object_id: None,
             source_user_id: None,
             details: "{}".to_owned(),
+            idempotency_key: None,
             created_at: t(1),
         })
         .await

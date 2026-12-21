@@ -68,6 +68,14 @@ pub struct NewNotification {
     pub object_id: Option<i64>,
     pub source_user_id: Option<UserId>,
     pub details: String,
+    /// Optional caller-supplied idempotency key (v0.7.0). When set,
+    /// creation is idempotent per recipient: a retry with the same
+    /// key returns the originally stored notification instead of
+    /// inserting a duplicate row (adapters enforce the uniqueness;
+    /// PostgreSQL uses the partial unique index from migration 0014).
+    /// `None` preserves the original behavior: every call inserts a
+    /// new row.
+    pub idempotency_key: Option<String>,
     pub created_at: Timestamp,
 }
 
@@ -339,6 +347,11 @@ pub trait SocialRepository: Send + Sync {
     // --- notifications (v0.6.0) ---
 
     /// Persist a notification for a user, assigning the next ID.
+    ///
+    /// When `new.idempotency_key` is set, creation is idempotent per
+    /// recipient: a call with a key that already exists for this user
+    /// returns the originally stored notification rather than
+    /// duplicating it.
     async fn add_notification(
         &self,
         new: &NewNotification,
