@@ -44,7 +44,7 @@ Adapted from ADR-0006; a feature occupies only one level at a time.
 | Level | Required evidence | Current status |
 |---|---|---|
 | **S0 — specified** | Public/reference evidence and an original requirement exist | Specified features not yet fixture-tested |
-| **S1 — fixture-tested** | Independently generated fixtures pass against nagoya! | **Partial** — F00–F11 core families pass (174 tests, 2026-12-20); catalog-breadth, cursor, mania-breadth, taiko-prefix and profile-divergence fixtures NOT yet implemented (see gap analysis) |
+| **S1 — fixture-tested** | Independently generated fixtures pass against nagoya! | **Partial** — F00–F11 core families pass (skin+render 174 tests on 2026-12-20; re-run 2026-12-21 with input/audio: 218 passed across skin/render/input/audio); catalog-breadth, cursor, mania-breadth, taiko-prefix and profile-divergence fixtures NOT yet implemented (see gap analysis) |
 | **S2 — cross-client compared** | Same fixture run against nagoya! and a comparison client; logical outcomes recorded | **None yet** (BT-D01–D15 procedures defined; same-fixture Nagoya comparison pending) |
 | **S3 — actual-client verified** | Actual stable/lazer client result recorded with version, host, fixture hash, and PASS/FAIL/BLOCKED/NOT TESTED | **Nagoya S3 NOT TESTED**; reference-client comparison recorded 2026-12-20/21 (see [client-skin-conformance.md](../../verification/client-skin-conformance.md)) |
 
@@ -148,7 +148,7 @@ claim that the feature has been implemented.
 | SK-F87 | Cursor family resources | PUB (`Skinning/Interface` cursor section) + REF (`LegacyCursor`/`LegacyCursorTrail`, trail mode by `cursormiddle` provider coherence, ripple frames, `star2` rename) | Registry + resolver + render wiring | NOT IMPLEMENTED; GAP-R02; fixture `cursor` ready |
 | SK-F88 | Mania coordinate transforms | REF (×1.6 scale, HitPosition clamp [240,480], ColumnWidth default 48 logical, ColumnLineWidth default 2 unscaled) + PUB (480-baseline) | Transform layer in mania config | NOT IMPLEMENTED; GAP-P11/P12; BT-D12 |
 | SK-F89 | Full `[Mania]` key breadth (~55 keys) | PUB (`Skinning/skin.ini` `[Mania]` + Blank templates) + REF (`LegacyManiaSkinDecoder`) | Typed per-keycount config extension | NOT IMPLEMENTED; GAP-P11 |
-| SK-F90 | Full element catalog coverage | PUB (osu! 47, taiko 32, catch 18, mania 33, Interface 158, Sounds 107) | Registry data tables from `skin-resource-catalog.md` | NOT IMPLEMENTED (~60 representative assets); GAP-R01/R19 |
+| SK-F90 | Full element catalog coverage | PUB (osu! 47, taiko 32, catch 18, mania 33, Interface 161, Sounds 107 concrete + 3 templates) | Registry data tables from `skin-resource-catalog.md` | NOT IMPLEMENTED (~60 representative assets); GAP-R01/R19 |
 | SK-F91 | Case-insensitive lookup policy | UNKNOWN (host-dependent; stable Windows case-insensitive FS) | Deterministic proposed fallback policy | OPEN-04; GAP-R09; BT-D10 |
 | SK-F92 | `.osk` root-folder normalization | UNKNOWN (reference importer behavior not fully determined from pinned tree) | Policy decision after lab evidence | OPEN-10; GAP-R10; BT-D11 |
 | SK-F93 | Interlaced/palette/16-bit PNG handling | INSPECTED (nagoya rejects interlaced; palette transparency undetected) | Decoder capability extension | GAP-R11/R12; BT-D13 |
@@ -156,6 +156,8 @@ claim that the feature has been implemented.
 | SK-F95 | Stable skin class hierarchy (base + per-ruleset subclasses) | INSPECTED-STABLE 2026-12-20 (`stable-assembly-inspection.md` §6.1: `Skin`, `SkinOsu`, `SkinFruits`, `SkinMania`) | Mirrors lazer's per-ruleset legacy transformers (structurally convergent) | Evidence recorded; taiko subclass naming UNKNOWN |
 | SK-F96 | Stable `[General]`/`[Fonts]`/`[Mania]` configuration metadata | INSPECTED-STABLE 2026-12-20 (§6.2–6.3: readable field names match documented keys) | Corroborates the documented key set; parser acceptance, literal spelling and case sensitivity require observation | Field names verified; parser semantics UNKNOWN (encrypted strings) |
 | SK-F97 | Stable mania/style enum numeric values | INSPECTED-STABLE 2026-12-20 (§6.4: `ManiaNoteBodyStyle` Stretch=0/RepeatTop=2/RepeatBottom=3/RepeatTopAndBottom=4, value 1 absent; `ComboBurstStyle` Left=0/Right=1/Both=2; `ManiaSpecialStyle` None=0/Left=1/Right=2; `SampleSet` Normal=1/Soft=2/Drum=3; `Origins` 10 values; `LoopTypes` LoopForever=0/LoopOnce=1) | Convergent with lazer reference enums — use these values in config parsing | **CLOSED for enum values** (convergent REFERENCE+INSPECTED-STABLE); behavioral semantics still OPEN |
+| SK-F98 | Stable binary skin field/type metadata | BINARY-INSPECTED Phase II 2026-12-21 (`binary-evidence-index.md` §5, REA `ev_689c3d9e…`/`ev_5ebc2aa3…`): `Skin.AllowTransparentColours`, `SkinOsu.TriangleColours`, `SkinOsu.ComboSoundBursts` generic integer collection, `SkinOsu.Version` r8 + `isLatestVersion`, `SkinFruits` three colour fields, `SkinMania` keyed/optional maps and float collections; 4 skin types, 71 fields, 56 methods, 0 loaded user strings in selected bodies | Corroborates documented vocabulary and flags keyed/optional semantics; INI spellings/behavior for new fields UNKNOWN | BINARY-INSPECTED; gaps GAP-P17–P19 |
+| SK-F99 | Host-specific macOS/Wine runtime probes (Phase II) | RUNTIME-OBSERVED 2026-12-21 (`client-skin-conformance.md` §7): F10 combo slot last-wins, F11 inline comment stripped, F12 integer rate 1 ~1 s/frame looping, F13 palette+tRNS suppression, F14 reload chord inconclusive | Host-specific corroboration only; not generalized to Windows target; binary evidence remains source of truth where readable | RUNTIME-OBSERVED (macOS/Wine); Windows contract UNKNOWN |
 
 ## 3. Unresolved requirements register
 
@@ -200,6 +202,21 @@ by Lazer, exact timing NOT TESTED; OPEN-08 mania actual-client gameplay
 NOT TESTED; OPEN-12 corrupt PNG fallback/no-crash PASS in both, corrupt
 WAV audio BLOCKED/NOT TESTED. OPEN-04/07/09/10/11 remain unmeasured by
 this run.
+
+Phase II (2026-12-21) added host-specific macOS/Wine probes (F10–F14)
+and REA binary metadata (`binary-evidence-index.md`); the normative
+contract is `skinning.md` §16. Results: F10 duplicate/out-of-order combo
+observed slot last-wins (green first hit); F11 inline `//` comment on a
+colour value observed stripped (Combo2 parsed); F12 integer
+`AnimationFramerate: 1` observed cycling 3 contiguous scorebar frames at
+~0.9 s sampled per frame; F13 palette+tRNS transparent hitcircle/
+approachcircle observed suppressed without fallback; F14 Ctrl+Alt+Shift+S
+reload chord delivered at song select produced no visible cursor change
+(inconclusive/blocked, not generalized). These are RUNTIME-OBSERVED on
+macOS Wine 11.19 only; the stable Windows contract remains UNKNOWN where
+binary strings/behavior are encrypted, and binary metadata is the
+source of truth where readable. OPEN-04/07/08/09/10/11 and audio/mania/
+screen-family verification remain open as tracked below.
 
 ## 4. Conformance profiles
 

@@ -48,7 +48,7 @@ screen chrome outside gameplay (menu, song select, ranking, replay, skin selecti
 | M07 | Song select | Chrome: `songselect-top.png`, `songselect-bottom.png`, `selection-tab.png`, `menu-back.png` | U | DOC §7.16 | NT\* V r20/21 (cov. §3) | P2 | Screen reachable with default skin (import + leaderboard rendering OBSERVED); resolution-dependent top-bar repetition untested. |
 | M08 | Song select | Selection buttons: `selection-mode/mods/random/options.png` + `_over` variants | U | DOC §7.16 | NT\* V r20 (cov. §3) | P2 | v1.0 vs v2.0+ anchor change; nagoya has no version gates [INS audit]. |
 | M09 | Song select | Mode select overlay: `mode-{osu,taiko,fruits,mania}{,-med,-small}.png` (12) | U | DOC §7.17 | NT (cov. §3) | P3 | `mode-*-small` doubles as `menu-snow.png` fallback. |
-| M10 | Song select | Mod icons: `selection-mod-*.png` (32 table rows; Appendix B counts 31) | U | DOC §7.4 | NT (cov. §3) | P3 | Source count discrepancy recorded (coverage §3.4); `freemodallowed`/`touchdevice` have no in-game image. |
+| M10 | Song select | Mod icons: `selection-mod-*.png` (32 table rows; pinned wiki count is 32 after Phase II recount) | U | DOC §7.4 | NT (cov. §3) | P3 | Source-count discrepancy C-1 resolved to 32; `freemodallowed`/`touchdevice` have no in-game image. |
 | M11 | Song select | Panels & ratings: `menu-button-background.png`, `star.png`, `star2.png`, `rank-forum.png`, `ranking-*-small.png` (8), `SongSelectActive/InactiveText` | U | DOC §7.16, §7.13, §2.3 | NT\* V r21 (cov. §3) | P2 | `SongSelect*Text` keys missing [INS `config.rs`]; v2.2+ thumbnail behavior untested. |
 | M12 | Song select | User panel & chat overlay visuals | V | UNKNOWN (no documented elements; DOC CI functional only) | NT (cov. §3) | P3 | No format contract exists; a lab run must first establish whether anything is skinnable. |
 | M13 | Song select | Song-select & chat sounds: `select-expand/difficulty.wav`, `menuclick.wav`, `menuback.wav`, `key-press-{n}.wav`, `key-confirm/delete/movement.wav`, `click-close.wav` | U | DOC §8.1 | NT + BLK-audio (cov. §3) | P3 | Chat input sounds are the only documented chat-adjacent skin contract. |
@@ -120,7 +120,7 @@ screen chrome outside gameplay (menu, song select, ranking, replay, skin selecti
 | Catalog (pinned wiki pages; counts per `skin-resource-catalog.md` §1.3) | Documented elements | Registry / programmatic representation | Mapped by renderer |
 | :-- | :-: | :-: | :-: |
 | `Skinning/osu!/en.md` | 47 | 32 (22 registry + 10 programmatic `default-0..9`) | 2 (`hitcircle`, `approachcircle`) |
-| `Skinning/Interface/en.md` | 158 | 20 (4 interface reps + 6 of 7 `hit*` bursts + 10 programmatic `score-0..9`) | 0 |
+| `Skinning/Interface/en.md` | 161 | 20 (4 interface reps + 6 of 7 `hit*` bursts + 10 programmatic `score-0..9`) | 0 |
 | `Skinning/osu!taiko/en.md` | 32 | 6 name-matching (+3 `pippidon-*` entries with non-matching names) | 0 |
 | `Skinning/osu!catch/en.md` | 18 | 2 name-matching (+3 `catcher-*` name mismatches, +2 `hyperdash*` with no documented counterpart) | 0 |
 | `Skinning/osu!mania/en.md` | 33 | 9 name-matching | 0 |
@@ -193,3 +193,18 @@ Skin install: client skin folder + Options selection + `Ctrl+Alt+Shift+S` reload
 NOT TESTED (V r18 — manual listening required for all sound rows); stable score submission
 BLOCKED (ADR-0005, V r23 — does not block skin rows but limits ranked-play flows);
 multiplayer rows blocked on server support (step 10).
+
+## 5. Phase II evidence reconciliation (2026-12-21)
+
+The Phase II macOS/Wine probes (see
+`docs/verification/client-skin-conformance.md` §7) add host-specific
+RUNTIME-OBSERVED evidence for isolated format contracts only: duplicate
+combo ordering (F10), inline colour comment (F11), integer animation rate
+(F12), palette transparency suppression (F13), and an inconclusive reload
+attempt (F14). They do not promote any screen row to Stable-verified:
+audio/mania/multiplayer/ranking/menu screens remain NOT TESTED or BLOCKED,
+and macOS/Wine behavior is not generalized to the Windows target. Binary
+metadata evidence is indexed in `binary-evidence-index.md`; the normative
+decision tables are in `skinning.md` §16. Element counts now use the
+pinned-wiki values (Interface 161 / 32 mod icons; Sounds 107 concrete + 3
+templates).

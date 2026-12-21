@@ -20,6 +20,18 @@ observation remains BLOCKED on the development host (ADR-0012); all
 stable-specific claims below stay DOCUMENTED/UNKNOWN until the
 procedures in `skin-behavioral-tests.md` §4 run on the macOS lab host.
 
+Research cycle 2026-12-21 Phase II (branch
+`research/stable-skinning-phase2`, base `origin/main`): binary evidence
+was acquired with REA (see `binary-evidence-index.md`), host-specific
+macOS/Wine runtime probes were recorded in
+`docs/verification/client-skin-conformance.md` §7, and the normative
+decision tables in §16 consolidate the compatibility contract. **Source
+of truth policy:** readable reverse-engineered binary evidence is the
+source of truth for stable facts; macOS/Wine runtime observations are
+host-specific corroboration and are not generalized to Windows; lazer
+source remains REFERENCE only; unreadable stable behavior stays UNKNOWN.
+No proprietary assets or copied code are committed.
+
 ## 1. Evidence and scope
 
 Labels used below:
@@ -857,3 +869,132 @@ boolean integer acceptance, combo colour list model, version parsing,
 `[CatchTheBeat]` permissive parsing, case-insensitive lookup policy,
 root-folder archive policy, and the original nagoya default combo
 colours.
+
+---
+
+## 16. Phase II normative compatibility contract (2026-12-21)
+
+This section consolidates the compatibility contract into explicit
+decision tables for implementers. Each row carries the evidence class
+defined in `binary-evidence-index.md` §1. Where stable code behavior is
+not readable in the binary, the row states the profile behavior and keeps
+the stable fact UNKNOWN rather than promoting a lazer or Wine observation.
+
+### 16.1 Package and configuration decision table
+
+| Input/condition | Required resolution (implementation contract) | Evidence / profile |
+|---|---|---|
+| Directory containing `skin.ini` or resources | Accept as package; normalize to `/`-separated relative entries | DOCUMENTED + PROPOSED |
+| `.osk` archive | Accept deterministic ZIP; reject traversal, absolute path, symlink, duplicate/case-colliding entries, compression bombs and oversize entries before publication | PROPOSED security policy; REFERENCE importer |
+| Single top-level folder in `.osk` | Normalization policy is **UNKNOWN** for stable; importer may normalize, but `strict` rejects/requires root `skin.ini` unless a profile explicitly enables stripping | UNKNOWN (OPEN-10) |
+| Entry encoding/name | Package-internal namespace is case-sensitive; reject case collisions at import; host filesystem never decides resolution | PROPOSED determinism policy; stable Windows case behavior UNKNOWN |
+| Text encoding | UTF-8 with optional BOM; invalid UTF-8 deterministic lossy replacement + diagnostic; legacy ANSI/code-page fallback UNKNOWN | DOCUMENTED/REFERENCE; stable UNKNOWN |
+| Line comments | Skip whitespace-only and full-line `//`; reference strips inline `//` at first occurrence after index 0; macOS/Wine F11 observed inline comment stripped on a colour value | REFERENCE + RUNTIME-OBSERVED (host-specific) |
+| Section headers | Known names case-sensitive; unknown section emits diagnostic; strict profile isolates keys, reference profile resets to `[General]`; stable behavior UNKNOWN | REFERENCE vs PROPOSED |
+| Key/value | Split at first `:`; trim both; empty value distinct from absent key; line without `:` is empty value/diagnostic | REFERENCE + DOCUMENTED |
+| Duplicate scalar | Last successfully parsed value wins in strict/reference profiles | REFERENCE; stable behavior UNKNOWN |
+| Duplicate `ComboN` | `strict`: fixed 8-slot last-wins; `lazer-reference`: append in file order (duplicates accumulate); `stable-compat`: macOS/Wine F10 observed last-wins slot behavior, but Windows/stable contract remains UNKNOWN until binary/Windows evidence | CONFLICTING/REFERENCE + RUNTIME-OBSERVED host-specific |
+| Boolean values | Wiki `0`/`1`; reference accepts `true`/`false`/any integer (`2` true); strict accepts `0`/`1` only; stable UNKNOWN | DOCUMENTED vs REFERENCE CONFLICTING |
+| Numbers | Invariant-culture integer/decimal; no locale dependence; invalid typed value keeps prior/default and diagnoses line | DOCUMENTED + REFERENCE |
+| Colours | 8-bit RGB or RGBA; per-setting alpha policy; `[Colours]` combo/slider colours are RGB-only (fourth component ignored, alpha 255); catch/mania keys that document alpha honour it; invalid line isolated | REFERENCE + DOCUMENTED |
+| Version absent (no `skin.ini`) | Resolve `latest` (currently 2.7) with info diagnostic | DOCUMENTED + REFERENCE |
+| Present `skin.ini`, no `Version` | Resolve `1.0` | DOCUMENTED + REFERENCE |
+| `Version: latest` | Resolve newest supported (2.7) and record declared value | DOCUMENTED + REFERENCE |
+| `Version: 1.0`…`2.7` | Parse numeric; apply version gates in §16.4 | DOCUMENTED + REFERENCE |
+| Future/unknown `Version` | Warn and use newest known in reported compat mode; reference accepts arbitrary decimals; stable F09 loaded future version but internal resolution NOT TESTED | UNKNOWN (OPEN-01) |
+| `[Mania] Keys:N` repeated | First complete config per keycount wins; duplicate diagnosed; stable behavioral half UNKNOWN | REFERENCE; enum values BINARY-INSPECTED |
+| Invalid mania array entry | `strict`: diagnose + default; `lazer-reference`: read as 0; stable UNKNOWN | REFERENCE vs PROPOSED |
+| `CustomComboBurstSounds` | Comma-split list of positive integers, not boolean; stable field `ComboSoundBursts` is a generic collection of integers (BINARY-INSPECTED) | DOCUMENTED + BINARY-INSPECTED |
+| `HitCircleOverlap` absent | Default `-2` | DOCUMENTED + REFERENCE |
+| `AnimationFramerate` absent/≤0 | Config-rate elements: one second total (`1000/frame_count`); non-config-rate elements stay 60 FPS; see timing classes §16.5 | REFERENCE + DOCUMENTED; integer positive rate confirmed RUNTIME-OBSERVED (F12) |
+| `AllowTransparentColours` | Field exists in stable `Skin` (BINARY-INSPECTED); INI key spelling and semantics UNKNOWN | BINARY-INSPECTED; behavior UNKNOWN |
+| `TriangleColours` | Field exists in stable `SkinOsu` (BINARY-INSPECTED); INI spelling/behavior UNKNOWN | BINARY-INSPECTED; behavior UNKNOWN |
+
+### 16.2 Asset resolution decision table
+
+| Request/condition | Decision (ordered) | Evidence |
+|---|---|---|
+| Logical asset lookup | Always start from `AssetId` (ruleset, category, name, variant); renderers never construct arbitrary paths | PROPOSED |
+| Provider order | beatmap-local (if enabled) → ruleset-transformed beatmap → ruleset-transformed user → user → ruleset-required → original Nagoya default; configurable and traced | REFERENCE chain + PROPOSED |
+| Provider-major vs HD-major | Provider-major: earlier provider's SD wins over later provider's HD | REFERENCE + PROPOSED (F03e) |
+| Texture candidate | Strip any `@2x` from requested logical name; `HighResolution` tries `{name}@2x.png` (scale denominator 2) then `{name}.png` (1); `LowResolution` tries SD only | DOCUMENTED + REFERENCE |
+| Beatmap-local HD | Beatmap-local provider never uses `@2x` and never strips `@2x`; version suppressed; mania config disabled; beatmap `.osu` is its config | REFERENCE (F-1/F-2/F-5) |
+| Extension probing | `.png` default; documented `.jpg` elements list `.png` then `.jpg` (or `.jpg` only where documented); stable framework-level order partially UNKNOWN | DOCUMENTED + PROPOSED |
+| Missing asset | Continue to next provider; ultimately original Nagoya default | DOCUMENTED + PROPOSED |
+| Fully transparent asset | `PresentTransparent`: stop fallback, render nothing; palette+tRNS and 16-bit all-alpha-zero must also count (Nagoya gap GAP-R12; macOS/Wine F13 observed palette suppression) | DOCUMENTED + PROPOSED + RUNTIME-OBSERVED |
+| Corrupt/undecodable asset | Reject resource, emit warning, treat as missing; never publish/display partial decode; no crash (F07 both clients) | PROPOSED + RUNTIME-OBSERVED |
+| Animation frame 0 | Select provider whose frame 0 or static resolves; read frames from 0 until first missing/invalid; no cross-provider or SD/HD frame mixing; static fallback if no frames | REFERENCE + PROPOSED (F04) |
+| Animation gap | Stop at first gap; later frames unused; warn (F04/F04b both clients stop at gap) | REFERENCE + RUNTIME-OBSERVED |
+| Animation timing | Per-element timing class (fixed 60 FPS, INI rate `1000/rate`, one-second-total, element-defined, BPM/event); positive integer INI rate 1 observed as ~1 s/frame looping for scorebar-colour | REFERENCE + DOCUMENTED + RUNTIME-OBSERVED |
+| Sample candidate | Per provider: bank-qualified (`{bank}-{name}{suffix}`, `{bank}-{name}`), generic (`{name}`), each with `Gameplay/` prefix and basename fallback in reference profile; extension order `.wav` → `.mp3` → `.ogg`; universal bare name last | DOCUMENTED + REFERENCE |
+| Taiko sample | Reference inserts `taiko-` into every candidate; stable parity UNKNOWN | REFERENCE |
+| Custom sample bank | Only beatmap-local provider may supply suffixed custom samples in reference; suffix filtering by `EndsWith`; universal last resort; stable rules UNKNOWN | REFERENCE |
+| Looping sample | Loop metadata belongs to consuming sound (slider slide/whistle, spinner, pause loop); scheduler issues explicit start/stop; rate mods applied at playback | DOCUMENTED + PROPOSED |
+| Layered hitsounds | Normal layer always plays unless `LayeredHitSounds: 0`; mania-native maps suppress layered samples in reference | DOCUMENTED + REFERENCE |
+| Independent switches | Beatmap skins / colours / hitsounds independently enabled; storyboard samples outside hitsound-disable switch | REFERENCE |
+| Cache/invalidation | Key parsed config by package hash + parser profile; textures by encoded hash + policy; PCM by sample hash/format/rate; lookup plans by whole provider-chain hashes; generation prevents stale hits | PROPOSED (F11) |
+| Skin switch/reload | New lookups use new immutable package generation; old session retains old handles; mid-gameplay reload deferred or pause-boundary; reload scope stable UNKNOWN (F14 host probe inconclusive) | DOCUMENTED + PROPOSED |
+
+### 16.3 Presentation semantics decision table
+
+| Property | Contract | Evidence |
+|---|---|---|
+| Image dimensions | Suggested SD sizes are guidance, never rejection criteria; dimension mismatch warns; never distort image to fit | DOCUMENTED + PROPOSED |
+| Logical scaling | `@2x` carries scale denominator 2; logical size equals SD equivalent; layout computed in logical units then converted once | DOCUMENTED + REFERENCE + PROPOSED |
+| Origin/anchor | Each registry entry stores origin and anchor separately plus coordinate baseline (e.g. mania 480-baseline, ×1.6 conversion); `CursorCentre` 0/1 selects origin; suggested size is not origin | DOCUMENTED + REFERENCE |
+| Alpha/colour | Internal straight-alpha RGBA8; alpha policy per setting; combo/slider RGB ignores fourth component; combo colour index modulo list length; reference default combo list `(255,192,0),(0,202,0),(18,124,255),(242,24,57)` for compat profiles, original list only for Nagoya default skin | DOCUMENTED + REFERENCE + PROPOSED |
+| Blend/additive | Per-element blend metadata (additive where documented); stable tint/grayscale equations UNKNOWN; `taiko-bar-right`, `taikobigcircle`, `taikohitcircle(+overlay)` grayscale conversion is reference loader-store behavior | DOCUMENTED + REFERENCE; equations UNKNOWN |
+| Number glyph composition | Font prefix (`default`/`score`) + overlap (default -2 for hit circle; reference `scoreentry` hardcoded); glyph scale 0.8 reference; glyph-run primitive missing in Nagoya render | DOCUMENTED + REFERENCE |
+| Animation frame discovery | Registry separator per element (`-` default; `sliderb{n}` and `pippidon*{n}` no hyphen); contiguous from 0; atomic provider | DOCUMENTED + REFERENCE |
+| Static fallback | If no animation sequence, resolve static asset through normal provider chain; static texture takes precedence over animation where documented (ranking hierarchy; mania root exception) | DOCUMENTED + REFERENCE |
+| Missing animation frames | Gap terminates sequence at first missing index; no implicit frame; warn; stable same in F04/F04b | REFERENCE + RUNTIME-OBSERVED |
+| Version gates | Data-driven gates: `<2.0` sliderpoint10/30; `>1.0` number fade 1/4; `<=1` reverse arrow rotate+pulse vs `>1` pulse; `>1` ranking layout; `<2.3` catch old catcher; `>=2.1` taiko drum layout; `>=2.4` mania right column line; `<2.5` vs `>=2.5` mania NoteBodyStyle/explosion scale/hold light scale; `>=2.6` arrow-*; `>=2.7` comboburst-mania | REFERENCE + DOCUMENTED; stable gate set UNKNOWN |
+| Mania coordinates | Raw INI positions ×1.6 (`STABLE_MAGIC_SCALE_FACTOR`); `HitPosition` clamped [240,480] then `(480−v)×1.6`; `LightPosition` unclamped; `ColumnWidth` default 30×1.6=48 logical; `ColumnLineWidth` default 2 unscaled | REFERENCE + DOCUMENTED; stable parity of factor UNKNOWN |
+| Mania config breadth | Full ~61 keys: arrays (`ColumnSpacing`, `ColumnLineWidth`, `LightingNWidth`, `LightingLWidth`), scalars (`HitPosition`, `LightPosition`, `ComboPosition`, `ScorePosition`, `WidthForNoteHeightScale`, `BarlineHeight`, `JudgementLine`, `KeysUnderNotes`, `UpsideDown`, `SeparateScore`, `SplitStages`, `LightFramePerSecond`, `NoteBodyStyle`, `SpecialStyle`, `ComboBurstStyle`, `ColumnStart`, `ColumnRight`, `StageSeparation`), image paths (`NoteImage#H/L/T`, `KeyImage#D`, `StageLeft/Right/Bottom/Hint/Light`, `LightingN/L`, `WarningArrow`, `Hit0…Hit300g`), flip/style/colour keys; BINARY-INSPECTED fields confirm names and map/optional types | DOCUMENTED + REFERENCE + BINARY-INSPECTED |
+
+### 16.4 Ruleset coverage decision table
+
+| Ruleset | Asset families | Configuration/selection rules | Status in Nagoya | Evidence |
+|---|---|---|---|---|
+| osu! | circles, sliders, spinners (old/new exclusive), judgements, particles, combo bursts, HUD/fonts, cursor, hitsound banks | `[General]`/`[Colours]`/`[Fonts]`; spinner old family if `spinner-background` exists else new; slider circle overlay/priority prefix rules; `sliderb-nd/spec` conditional; particles require corresponding hit image; version gates | Registry representative only; renderer maps hitcircle/approachcircle; many P0 gaps | DOCUMENTED + REFERENCE + NAGOYA-INSPECTED |
+| osu!taiko | taiko circles/overlays, bars/drum/slider/flower, pippidon, roll/shaker, taiko sample prefix | Reserved `taiko` folder; `>=2.1` drum layout; big→normal circle fallback; `taiko-` sample prefix reference; grayscale/tint equations UNKNOWN | Registry name defects (pippidon, bars); no taiko render path | DOCUMENTED + REFERENCE + NAGOYA-INSPECTED |
+| osu!catch | catcher old/new, fruit family+overlays, comboburst-fruits, hyper-dash colours | `<2.3` old catcher `fruit-ryuuta`; `>=2.3` new `fruit-catcher-*`, catch comboburst from 2.3; fail overrides kiai; `[CatchTheBeat]` three colour keys (reference permissive); hit explosions reference uses default classic skin | Registry name mismatches (`catcher-*`, `hyperdash*`); no catch render path | DOCUMENTED + REFERENCE + NAGOYA-INSPECTED |
+| osu!mania | keys/notes/holds (1/2/S families), stage/lighting/judgements/comboburst-mania | Repeated `[Mania] Keys:N` (1–10,12,14,16,18); first duplicate wins reference; 480-baseline ×1.6 transforms; hold tail→head→note fallback; default config synthesized; `>=2.4`/`>=2.5`/`>=2.7` gates; `LightFramePerSecond`; root-directory ranking exception | Only Keys/ColumnWidth/NoteImage/KeyImage parsed; ~55 keys missing; no mania render path | DOCUMENTED + REFERENCE + BINARY-INSPECTED + NAGOYA-INSPECTED |
+
+### 16.5 Animation timing classes (normative registry metadata)
+
+Every animatable registry entry carries one timing class; a global
+`AnimationFramerate` never overrides an element with a non-config class.
+
+| Timing class | Duration rule | Examples (reference) | Stable status |
+|---|---|---|---|
+| `fixed_60fps` | 1000/60 ms per frame | judgements, hit bursts | DOCUMENTED/REFERENCE; stable UNKNOWN |
+| `skin_ini_rate` | `AnimationFramerate > 0` → 1000/rate ms; absent/≤0 → 1000/frame_count total | followpoint, sliderfollowcircle, scorebar-colour, catcher | F12 observed integer rate 1 ≈ 1 s/frame (host-specific); non-positive reference semantics UNKNOWN |
+| `one_second_total` | 1000/frame_count ms regardless of INI | config-rate animations with absent/≤0 rate in reference | REFERENCE |
+| `element_defined` | fixed element constant | mania judgements 20 fps, hold body 30 ms, column light `LightFramePerSecond` (default 60, ≤0→24 reference) | REFERENCE; stable UNKNOWN |
+| `beatmap_bpm` / `event_driven` | beatmap timing or gameplay event state | pippidon, slider ball velocity-scaled delay, lighting | DOCUMENTED; stable UNKNOWN |
+
+### 16.6 Screen customization coverage summary
+
+The per-screen element contracts are in `skin-screen-coverage.md` and the
+implementation matrix in `skin-screen-compatibility-matrix.md` (53 rows,
+161 Interface elements). Nagoya integration points are independent:
+each screen asks the shared resolver for logical assets and applies its
+own original layout/presentation; no existing client's screen
+composition, coordinates, or visual identity is reproduced. The matrix
+tracks each element's role, customization, resource requirements,
+fallback, and honest verification status (PART/NT/BLK). Startup, menu,
+song select, pause/fail, ranking, replay, multiplayer, notifications and
+global UI resources remain largely unverified with actual clients; the
+Phase II runtime probes cover only the isolated format contracts listed
+in `docs/verification/client-skin-conformance.md` §7.
+
+### 16.7 Culture-preservation classification
+
+| Category | Examples in this contract | Rule |
+|---|---|---|
+| **Preserve** | Legacy package import, `skin.ini` vocabulary/version gates, conventional filenames, SD/HD `@2x`, animation frame discovery/timing, sample extension order/banks, transparent suppression, per-ruleset element families, mania keycount config | Required for existing community content to render/behave as intended; never silently changed |
+| **Adapt** | Profile selection (`strict` / `legacy-public` / `lazer-reference` / `stable-compat`), host-independent case namespace, provider chain, coordinate transforms, safe decode limits, generation switching, structured diagnostics | Compatibility requirements translated into Nagoya's independent architecture |
+| **Innovate** | Nagoya motion system, interaction feedback, accessibility, performance budgets, original default skin, independent screen layouts, cache/telemetry, diagnostics UI | Original design that improves usability/performance without damaging content compatibility |
+
+The governing ADR is `docs/adr/0017-culture-preservation-and-independent-design.md`.

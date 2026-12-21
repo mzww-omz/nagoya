@@ -105,7 +105,7 @@ Full detail: `skin-implementation-gap-analysis.md` (committed).
   volume config, layered-hitsound and custom-sample-bank gameplay wiring.
 - Registry coverage vs. the documented catalogs (element-level, [INSPECTED —
   `crates/nagoya-client-skin/src/registry.rs`]): of the 47 documented osu! page elements,
-  32 have registry/programmatic representation; of the 158 Interface elements, 20
+  32 have registry/programmatic representation; of the 161 Interface elements, 20
   (4 interface representatives `pause-overlay`/`fail-background`/`scorebar-bg`/
   `scorebar-colour`, 10 programmatic `score-0..9` digits, 6 of 7 `hit*` bursts — `hit100k`
   is absent); of 32 taiko elements, 6 name-matching representatives plus 3 `pippidon-*`
@@ -275,7 +275,7 @@ osu!), `selection-mod-freemodallowed.png` (**no in-game image**; play indicator 
 `selection-mod-touchdevice.png` (**no in-game image**; touchscreen play indicator).
 
 (Count note: the §7.4 table enumerates 32 rows; an earlier working count listed the
-family as 31 of 158 Interface elements — a source discrepancy, recorded here rather
+family as 32 of 161 Interface elements — the Phase II recount resolved the earlier discrepancy, recorded here rather
 than resolved; the pinned wiki page is ground truth, see `skin-resource-catalog.md` §9 C-1.)
 
 Mod checkbox sounds: `check-on.wav` / `check-off.wav` [DOC §8.1] — Unsupported.

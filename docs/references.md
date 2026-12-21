@@ -39,6 +39,12 @@ Evidence tiers used throughout Nagoya docs:
 | Bouncy Castle Java (`bcprov-jdk18on`) | `1.87` (evaluation only) | MIT | Independent cross-check for the CBC/PKCS#7 KAT; JAR SHA-256 `12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa` |
 | `lzma-rs` (crates.io) | `=0.3.0` pinned | MIT | Pure-Rust LZMA compatibility for `.osr` replay blocks (5-byte properties + 8-byte size + stream layout); verified with independent Python `lzma` decode |
 
+## Research tooling
+
+| Tool | URL | Purpose |
+|---|---|---|
+| REA | https://github.com/morluto/rea | Primary binary evidence acquisition tool for Phase II (managed PE/CLI static inspection without loading/executing targets). Provider `rea-dotnet-static` v1 / `rea-analysis-view` v1; evidence indexed in `docs/research/client/binary-evidence-index.md`. |
+
 ## Additional documentation
 
 | Resource | URL | Purpose |
