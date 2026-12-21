@@ -1501,6 +1501,7 @@ dependencies = [
  "nagoya-core",
  "nagoya-domain",
  "nagoya-legacy-crypto",
+ "nagoya-multiplayer",
  "nagoya-performance",
  "nagoya-ranking",
  "nagoya-scoring",
@@ -1676,6 +1677,7 @@ dependencies = [
  "nagoya-beatmaps",
  "nagoya-core",
  "nagoya-domain",
+ "nagoya-multiplayer",
  "nagoya-performance",
  "nagoya-ranking",
  "nagoya-scoring",
@@ -1698,6 +1700,18 @@ version = "0.4.2"
 dependencies = [
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "nagoya-multiplayer"
+version = "0.4.2"
+dependencies = [
+ "async-trait",
+ "nagoya-core",
+ "nagoya-domain",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1742,6 +1756,7 @@ dependencies = [
  "nagoya-domain",
  "nagoya-lazer-gateway",
  "nagoya-legacy-crypto",
+ "nagoya-multiplayer",
  "nagoya-performance",
  "nagoya-social",
  "nagoya-storage",
@@ -1786,6 +1801,7 @@ dependencies = [
  "nagoya-beatmaps",
  "nagoya-core",
  "nagoya-domain",
+ "nagoya-multiplayer",
  "nagoya-performance",
  "nagoya-ranking",
  "nagoya-scoring",

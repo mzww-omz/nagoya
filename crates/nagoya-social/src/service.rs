@@ -18,11 +18,14 @@ use std::time::Instant;
 use nagoya_core::{StorageError, UserRepository};
 use nagoya_domain::{ClientPrivileges, Timestamp, UserId, Username};
 
-use crate::ports::{NewChannel, NewMessage, NewModerationAction, NewReport, SocialRepository};
+use crate::ports::{
+    NewChannel, NewMessage, NewModerationAction, NewNotification, NewReport, SocialRepository,
+};
 use crate::router::{DeliveryReport, MessageRouter};
 use crate::types::{
     ChannelId, ChannelKind, ChannelMembership, ChatMessage, MessageId, ModerationAction,
-    ModerationActionKind, Report, ReportId, ReportStatus, Silence, SocialChannel,
+    ModerationActionKind, Notification, NotificationId, Report, ReportId, ReportStatus, Silence,
+    SocialChannel,
 };
 
 /// Default maximum message length in characters. The community-verified
@@ -1373,5 +1376,85 @@ impl SocialService {
             Ok(()) | Err(SocialError::NotFound) => Ok(()),
             Err(err) => Err(err),
         }
+    }
+
+    // --- notifications (v0.6.0) ------------------------------------------
+
+    /// Create a persistent notification for a user.
+    ///
+    /// This is an **internal** API: trusted services (multiplayer
+    /// invites, report resolution, moderation) call it through the
+    /// composition root; gateways never expose arbitrary notification
+    /// creation to clients. The recipient must exist and not be
+    /// restricted (restricted users are treated as nonexistent).
+    pub async fn notify_user(&self, new: &NewNotification) -> Result<Notification, SocialError> {
+        // Recipient must exist and not be restricted (restricted users
+        // are treated as nonexistent by all social features).
+        match self.users.find_user_by_id(new.user_id).await? {
+            Some(stored) if !stored.user.restricted => {}
+            _ => return Err(SocialError::NotFound),
+        }
+        // The source must also exist (restricted or unknown sources are
+        // treated as nonexistent and omitted).
+        let mut new = new.clone();
+        if let Some(source) = new.source_user_id {
+            if self.users.find_user_by_id(source).await?.is_none() {
+                new.source_user_id = None;
+            }
+        }
+        if new.name.is_empty() || new.name.chars().count() > 64 {
+            return Err(SocialError::Forbidden(
+                "notification name must be 1..=64 characters".to_owned(),
+            ));
+        }
+        if new.details.len() > 4096 {
+            return Err(SocialError::TooLong { max: 4096 });
+        }
+        Ok(self.repo.add_notification(&new).await?)
+    }
+
+    /// A user's notifications, newest first. Users only ever see their
+    /// own notifications.
+    pub async fn list_notifications(
+        &self,
+        user_id: UserId,
+        limit: u32,
+        unread_only: bool,
+    ) -> Result<Vec<Notification>, SocialError> {
+        self.load_user(user_id).await?;
+        Ok(self
+            .repo
+            .list_notifications(user_id, limit.min(100), unread_only)
+            .await?)
+    }
+
+    /// The number of unacknowledged notifications of a user.
+    pub async fn unread_notification_count(&self, user_id: UserId) -> Result<u64, SocialError> {
+        self.load_user(user_id).await?;
+        Ok(self.repo.unread_notification_count(user_id).await?)
+    }
+
+    /// Acknowledge notifications (notification acknowledgment). Only
+    /// the recipient's own notifications are affected; unknown IDs are
+    /// ignored (idempotent). Returns the number newly marked read.
+    pub async fn mark_notifications_read(
+        &self,
+        user_id: UserId,
+        ids: &[NotificationId],
+    ) -> Result<u64, SocialError> {
+        self.load_user(user_id).await?;
+        if ids.len() > 100 {
+            return Err(SocialError::Forbidden(
+                "at most 100 notifications can be acknowledged at once".to_owned(),
+            ));
+        }
+        Ok(self.repo.mark_notifications_read(user_id, ids).await?)
+    }
+
+    /// Acknowledge all of a user's notifications. Returns the number
+    /// newly marked read.
+    pub async fn mark_all_notifications_read(&self, user_id: UserId) -> Result<u64, SocialError> {
+        self.load_user(user_id).await?;
+        Ok(self.repo.mark_all_notifications_read(user_id).await?)
     }
 }

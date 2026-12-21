@@ -907,3 +907,45 @@ remain at ADR-0006 level 4 / skin S1; proposed V-metric thresholds in
 reference-client skin comparison is recorded in
 [client-skin-conformance.md](client-skin-conformance.md); it does not
 establish Nagoya S2/S3 conformance.
+
+## v0.6.0 — Social & Multiplayer (feat/v0.6.0) — verification checklist (2026-12-21)
+
+Implementation complete on `feat/v0.6.0`; **integration-tested with
+synthetic clients** (service-level, codec golden bytes, stable wire-level
+HTTP, lazer REST HTTP, live PostgreSQL). **Actual-client verification of
+all multiplayer and notification flows: NOT TESTED** — no laboratory
+environment (macOS Stable lab / Windows) was available in this session.
+The checklist below is the acceptance plan for a laboratory run; every
+row is honestly NOT TESTED until executed with the actual clients.
+
+Evidence levels: stable wire contracts community-verified (bancho.py @
+`f10c03a3`); lazer contracts primary (ppy/osu @ `88a1332`, osu-web @
+`110e9d0`). Semantics: ADR-0016; spec: `docs/protocol/multiplayer.md`.
+
+| # | Scenario | Method | Status |
+|---|----------|--------|--------|
+| 1 | Stable: open multiplayer (lobby), room list renders created rooms | actual osu!stable GUI | NOT TESTED |
+| 2 | Stable: create match, second actual client joins, both see slots/host | two actual stable clients | NOT TESTED |
+| 3 | Stable: ready toggle, host start, both clients play, live scores visible | two actual stable clients | NOT TESTED |
+| 4 | Stable: match completes, results screen renders placements | two actual stable clients | NOT TESTED |
+| 5 | Stable: `#multiplayer` match chat delivered between clients | two actual stable clients | NOT TESTED |
+| 6 | Stable: host leaves → host migration observed by remaining client | two actual stable clients | NOT TESTED |
+| 7 | Stable: password-protected room join wrong/right password | actual stable client | NOT TESTED |
+| 8 | Stable: disconnect/reconnect mid-room keeps slot (grace) | actual stable client + network drop | NOT TESTED |
+| 9 | Lazer: rooms list (`GET /api/v2/rooms`) renders created rooms in the lounge | actual osu!lazer | NOT TESTED |
+| 10 | Lazer: room details open; private room hidden from non-participant | actual osu!lazer | NOT TESTED |
+| 11 | Lazer: notifications bundle renders a persisted notification; mark-read clears unread count | actual osu!lazer | NOT TESTED |
+| 12 | Match result persisted in PostgreSQL after a completed match; survives restart | lab DB inspection | NOT TESTED (integration-tested at service level) |
+| 13 | Room cleanup: empty room disposed; disconnected player removed past grace | lab observation | NOT TESTED (integration-tested at service level) |
+| 14 | Regression: stable + lazer solo gameplay, chat, presence, score submission unchanged | existing lab suites | NOT TESTED this session (workspace + gateway suites green) |
+| 15 | Cross-client multiplayer (stable + lazer in one room) | two actual clients | NOT IMPLEMENTED — requires the lazer SignalR `/multiplayer` hub (honest 404 today) |
+
+Integration-tested evidence (this session): 26 service tests
+(`nagoya-storage/tests/multiplayer_service.rs`), 9 codec tests with
+independently derived golden bytes
+(`nagoya-bancho-protocol/tests/multiplayer_codec.rs`), 4 stable
+wire-level HTTP tests (`nagoya-bancho-gateway/tests/multiplayer.rs`),
+6 lazer HTTP tests (`nagoya-lazer-gateway/tests/multiplayer_rooms.rs`),
+live PostgreSQL adapter tests
+(`nagoya-storage/tests/multiplayer_postgres.rs`), 2 notification
+service tests. Full workspace suite green.

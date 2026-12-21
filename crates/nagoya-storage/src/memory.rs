@@ -55,6 +55,20 @@ pub(crate) struct Inner {
     pub(crate) social: SocialInner,
     pub(crate) tokens_by_id: HashMap<u64, ScoreToken>,
     pub(crate) token_order: std::collections::VecDeque<u64>,
+    pub(crate) multiplayer: MultiplayerInner,
+}
+
+/// In-memory multiplayer state (v0.6.0): durable match results and room
+/// chat history. Authoritative room state is ephemeral and lives in
+/// `nagoya-multiplayer::MultiplayerService`, not here.
+#[derive(Debug, Default)]
+pub(crate) struct MultiplayerInner {
+    pub(crate) match_results_by_id: HashMap<u64, nagoya_domain::MatchResult>,
+    pub(crate) next_match_result_id: u64,
+    pub(crate) chat_by_id: HashMap<u64, nagoya_domain::RoomChatMessage>,
+    /// Ordered chat message IDs per room (ascending).
+    pub(crate) chat_ids_by_room: HashMap<u64, Vec<u64>>,
+    pub(crate) next_chat_id: u64,
 }
 
 /// In-memory social state (v0.3.0). Kept separate from the account /
@@ -78,6 +92,11 @@ pub(crate) struct SocialInner {
     pub(crate) actions_by_id: HashMap<u64, nagoya_social::ModerationAction>,
     pub(crate) next_action_id: u64,
     pub(crate) silences: HashMap<i32, nagoya_social::Silence>,
+    /// Persistent per-user notifications (v0.6.0).
+    pub(crate) notifications_by_id: HashMap<u64, nagoya_social::Notification>,
+    /// Ordered notification IDs per user (ascending).
+    pub(crate) notification_ids_by_user: HashMap<i32, Vec<u64>>,
+    pub(crate) next_notification_id: u64,
 }
 
 /// The statistics bucket key: (user, ruleset, category, partition).
@@ -113,7 +132,13 @@ impl MemoryStorage {
                     next_message_id: 1,
                     next_report_id: 1,
                     next_action_id: 1,
+                    next_notification_id: 1,
                     ..SocialInner::default()
+                },
+                multiplayer: MultiplayerInner {
+                    next_match_result_id: 1,
+                    next_chat_id: 1,
+                    ..MultiplayerInner::default()
                 },
                 ..Inner::default()
             }),

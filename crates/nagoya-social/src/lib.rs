@@ -31,7 +31,9 @@ mod router;
 mod service;
 mod types;
 
-pub use ports::{NewChannel, NewMessage, NewModerationAction, NewReport, SocialRepository};
+pub use ports::{
+    NewChannel, NewMessage, NewModerationAction, NewNotification, NewReport, SocialRepository,
+};
 pub use router::{DeliveryReport, MessageRouter, SocialEvent, MAX_QUEUED_EVENTS};
 pub use service::{
     ChannelMessageOutcome, PrivateMessageOutcome, SocialConfig, SocialError, SocialService,
@@ -39,6 +41,6 @@ pub use service::{
 };
 pub use types::{
     Block, ChannelId, ChannelKind, ChannelMembership, ChatMessage, Friendship, MessageId,
-    ModerationAction, ModerationActionId, ModerationActionKind, Mute, Report, ReportId,
-    ReportStatus, Silence, SocialChannel,
+    ModerationAction, ModerationActionId, ModerationActionKind, Mute, Notification, NotificationId,
+    Report, ReportId, ReportStatus, Silence, SocialChannel,
 };

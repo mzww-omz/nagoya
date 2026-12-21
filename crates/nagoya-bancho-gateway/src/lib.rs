@@ -20,6 +20,7 @@
 
 mod handler;
 mod login;
+mod multiplayer;
 mod stable_submit;
 mod stable_web;
 mod translate;

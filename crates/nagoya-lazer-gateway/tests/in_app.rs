@@ -186,11 +186,18 @@ impl TestServer {
             sets.clone(),
         ));
 
+        let multiplayer = std::sync::Arc::new(nagoya_multiplayer::MultiplayerService::new(
+            storage.clone(),
+            storage.clone(),
+            std::sync::Arc::new(nagoya_multiplayer::MultiplayerRouter::new()),
+            nagoya_multiplayer::MultiplayerConfig::default(),
+        ));
         let state = LazerGatewayState::new(accounts, sessions, presence, Duration::from_secs(3600))
             .with_beatmaps(beatmaps)
             .with_beatmap_sets(sets)
             .with_ranking(ranking)
-            .with_favourites(favourites);
+            .with_favourites(favourites)
+            .with_multiplayer(multiplayer);
         let state = Arc::new(state);
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -945,7 +952,10 @@ async fn favourites_flow_end_to_end() {
 }
 
 #[tokio::test]
-async fn rooms_listing_is_honestly_empty() {
+async fn rooms_listing_is_empty_when_no_rooms_exist() {
+    // v0.6.0: the endpoint is backed by the shared multiplayer
+    // service; with no rooms created the truthful listing is empty
+    // (v0.5.0's "honest empty" contract, now over a real service).
     let server = TestServer::start().await;
     server.register("rooms-user").await;
     let token = server.login("rooms-user").await;
