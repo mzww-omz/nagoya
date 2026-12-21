@@ -762,14 +762,10 @@ impl MultiplayerService {
                 .deliver_lobby(MultiplayerEvent::RoomClosed { room_id, name });
             return Ok(outcome);
         }
-        self.router.deliver(
-            &recipients,
-            MultiplayerEvent::PlayerLeft {
-                room_id,
-                user_id: actor,
-                slot: slot_index,
-            },
-        );
+        // Host transfer notification first, then the departure: the
+        // research (docs/research/multiplayer/stable/host-migration.md)
+        // requires the new host to receive the transfer packet (S50)
+        // BEFORE the updated match snapshot (S26).
         if let Some(new_host) = new_host {
             self.router.deliver(
                 &recipients,
@@ -780,6 +776,14 @@ impl MultiplayerService {
                 },
             );
         }
+        self.router.deliver(
+            &recipients,
+            MultiplayerEvent::PlayerLeft {
+                room_id,
+                user_id: actor,
+                slot: slot_index,
+            },
+        );
         self.router
             .deliver_lobby(MultiplayerEvent::RoomUpdated { room: snapshot });
         // A leave during play may complete the match (the forfeit entry
