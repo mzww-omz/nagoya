@@ -474,3 +474,59 @@ and thresholds in this document are original proposals ([PROPOSED]); no
 proprietary animation implementation, state name, or screen composition was
 copied or reverse-engineered. Legacy-client facts appear only as cited
 evidence in design-goal derivations, with their evidence labels preserved.
+
+---
+
+## 11. Phase II motion-quality refinement (2026-12-21)
+
+This section turns the Phase II motion-quality questions into explicit,
+testable contracts. All items remain **[PROPOSED]** original Nagoya
+design unless marked otherwise; they refine, and do not replace, §1–§10.
+
+### 11.1 Curve quality properties
+
+| Property | Requirement | Verification |
+|---|---|---|
+| Easing continuity | `snap-out`, `glide-out`, `crossfade`, `step-retro` are continuous on `[0,1]` with `f(0)=0`, `f(1)=1`; `settle` is continuous and bounded. | Golden math tests at 0/0.25/0.5/0.75/1; monotonicity checks; derivative sign checks. |
+| Acceleration/deceleration | Ease-out curves decelerate monotonically (second derivative ≤0 for `snap-out`/`glide-out`); `settle` overshoot ≤10% and clamp by 450 ms; `step-retro` has deliberate discontinuities only at step boundaries. | Sampled derivative/overshoot bounds; no unintended overshoot in monotonic curves. |
+| Duration bounds | Chrome transitions that gate navigation ≤150 ms modern / ≤100 ms old-skool; non-gating judgement/combo feedback may exceed but never blocks input. | State-machine event timestamps + duration table assertions. |
+| Continuity under retarget | A retargeted/reversed animation starts from current visual value `p`, never resets to 0; duration scales with remaining distance (`1−p` or `p`). | MT-03 interruption tests at 25/50/75%. |
+| Interruptibility | Every navigation/overlay/popup/burst machine accepts the interrupting event at any progress and emits no visual jump; press acknowledgement is always immediate. | Property test over random progress + event order; MT-06. |
+| Cancellation | Cancelling a transition/overlay/burst emits no stale completion event and releases its resources; a cancelled judgement popup does not reappear. | Event-log assertions: no completion after cancel; bounded active animations. |
+| Concurrent animations | Bounded per category (popups ≤8, crossfade ≤2 layers, one transition per screen, one open/close per overlay instance); bursts never stack; oldest popup evicted deterministically. | MT-05/MT-07 bounds. |
+| Retargeting/coalescing | Rapid repeated navigation/selection requests coalesce to newest intent; stale requests do not queue or replay; deferred actions coalesce with visible pending token. | MT-03/MT-07 fuzz logs (1000 events). |
+| Inconsistent frame timing | Curves are evaluated from wall-clock elapsed time, never per-frame increments; a long frame jump advances directly to the correct `f(t)` without replaying intermediate steps; focus loss freezes clock and resume policy is explicit. | MT-02 with jittered frame schedules (30/60/144/960 Hz + random 0–100 ms jitter); command stream identical for identical event log/time. |
+
+### 11.2 Timing and refresh-rate behavior
+
+- **Time-base only:** frame count never appears in any curve evaluation
+  or state transition; identical event logs at 30/60/120/144/240/960 Hz
+  produce identical wall-clock command streams (MT-02).
+- **Sub-frame accuracy:** event timestamps (not frame boundaries) drive
+  transitions; a 1 ms input is not quantized to the next frame for
+  judgement or press acknowledgement (see `interaction-feedback.md`).
+- **Long-frame policy:** if a frame takes >2× the target interval, the
+  motion clock still reports true elapsed time; animations skip to the
+  correct phase; no catch-up loop and no speed-up over subsequent frames.
+- **Focus policy:** on focus loss the motion clock pauses and gameplay
+  auto-pauses; on focus regain, `resume_on_focus = resume` continues from
+  the frozen phase; `complete` jumps to completion; no 30 FPS slowdown
+  mode (G4/R4).
+- **Reduced motion / accessibility:** substitutions in §6 apply to
+  curves, durations and categories; they never alter gameplay timing,
+  audio sync or skin element timing classes (layer separation §7).
+- **Refresh-rate targets:** 60/120/144/240 Hz budgets and measurement
+  procedures are in `perceptual-performance.md`; motion targets are
+  ≤1-frame acknowledgement and ≤150 ms gating transitions independent of
+  refresh rate.
+
+### 11.3 Additional deterministic test families
+
+| Family | Assertion |
+|---|---|
+| MT-11 inconsistent frame timing | Jittered/irregular frame schedules with identical event timestamps yield identical wall-clock command streams; long-frame jump lands at true `f(t)`; no catch-up burst. |
+| MT-12 retarget/cancel/concurrency fuzz | Random interruption/cancel/retarget/concurrent burst sequences keep bounded layers/popups, no stale completions, no visual jumps, and no dropped navigation input. |
+
+These extend MT-01…MT-10 in §9.1. No motion implementation exists yet
+(GAP-I01); all results are **NOT MEASURED** until `MotionCore` is
+implemented.
