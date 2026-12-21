@@ -863,4 +863,330 @@ impl ScoreRepository for PostgresStorage {
         .map_err(|e| StorageError::Other(e.to_string()))?;
         Ok(result.rows_affected() > 0)
     }
+
+    async fn user_scores(
+        &self,
+        query: &nagoya_core::UserScoresQuery,
+    ) -> Result<Page<Score>, StorageError> {
+        use nagoya_core::UserScoreKind;
+        let order = score_order_clause(query.category);
+        let ruleset = query.ruleset.lazer_short_name();
+        let category = query.category.as_str();
+        let partition = query.partition.as_str();
+        let user_id = query.user_id.get();
+        let limit = i64::from(query.page.limit);
+        let offset = i64::from(query.page.offset);
+
+        let (sql, count_sql): (String, String) = match query.kind {
+            UserScoreKind::Best => (
+                format!(
+                    "SELECT * FROM (
+                        SELECT DISTINCT ON (beatmap_id) * FROM scores
+                        WHERE user_id = $1 AND ruleset = $2 AND category = $3
+                          AND client_kind = $4 AND competitive = TRUE
+                        ORDER BY beatmap_id, {order}
+                     ) best
+                     ORDER BY {order}
+                     LIMIT $5 OFFSET $6"
+                ),
+                "SELECT COUNT(DISTINCT beatmap_id) AS n FROM scores
+                 WHERE user_id = $1 AND ruleset = $2 AND category = $3
+                   AND client_kind = $4 AND competitive = TRUE"
+                    .to_owned(),
+            ),
+            UserScoreKind::Recent => (
+                "SELECT * FROM scores
+                 WHERE user_id = $1 AND ruleset = $2 AND category = $3 AND client_kind = $4
+                   AND ($5 OR passed = TRUE)
+                 ORDER BY submitted_at DESC, id DESC
+                 LIMIT $6 OFFSET $7"
+                    .to_owned(),
+                "SELECT COUNT(*) AS n FROM scores
+                 WHERE user_id = $1 AND ruleset = $2 AND category = $3 AND client_kind = $4
+                   AND ($5 OR passed = TRUE)"
+                    .to_owned(),
+            ),
+            UserScoreKind::Firsts => (
+                format!(
+                    "SELECT * FROM (
+                        SELECT scores.*,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY beatmap_id ORDER BY {order}
+                               ) AS leaderboard_position
+                        FROM scores
+                        WHERE ruleset = $2 AND category = $3
+                          AND client_kind = $4 AND competitive = TRUE
+                     ) ranked
+                     WHERE user_id = $1 AND leaderboard_position = 1
+                     ORDER BY {order}
+                     LIMIT $5 OFFSET $6"
+                ),
+                format!(
+                    "SELECT COUNT(*) AS n FROM (
+                        SELECT scores.id,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY beatmap_id ORDER BY {order}
+                               ) AS leaderboard_position
+                        FROM scores
+                        WHERE ruleset = $2 AND category = $3
+                          AND client_kind = $4 AND competitive = TRUE
+                     ) ranked
+                     WHERE user_id = $1 AND leaderboard_position = 1"
+                ),
+            ),
+            UserScoreKind::Pinned => (
+                "SELECT scores.* FROM score_pins
+                 JOIN scores ON scores.id = score_pins.score_id
+                 WHERE score_pins.user_id = $1 AND scores.ruleset = $2
+                   AND scores.category = $3 AND scores.client_kind = $4
+                 ORDER BY score_pins.display_order ASC, scores.id ASC
+                 LIMIT $5 OFFSET $6"
+                    .to_owned(),
+                "SELECT COUNT(*) AS n FROM score_pins
+                 JOIN scores ON scores.id = score_pins.score_id
+                 WHERE score_pins.user_id = $1 AND scores.ruleset = $2
+                   AND scores.category = $3 AND scores.client_kind = $4"
+                    .to_owned(),
+            ),
+        };
+
+        // Recent carries the include_fails flag as $5 (shifting
+        // limit/offset to $6/$7); the other kinds bind $5/$6 directly.
+        let mut query_builder = sqlx::query(&sql)
+            .bind(user_id)
+            .bind(ruleset)
+            .bind(category)
+            .bind(partition);
+        let mut count_builder = sqlx::query(&count_sql)
+            .bind(user_id)
+            .bind(ruleset)
+            .bind(category)
+            .bind(partition);
+        if query.kind == UserScoreKind::Recent {
+            query_builder = query_builder.bind(query.include_fails);
+            count_builder = count_builder.bind(query.include_fails);
+            query_builder = query_builder.bind(limit).bind(offset);
+        } else {
+            query_builder = query_builder.bind(limit).bind(offset);
+        }
+
+        let rows = query_builder
+            .fetch_all(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        let total: i64 = count_builder
+            .fetch_one(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?
+            .try_get("n")
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        let items = rows
+            .iter()
+            .map(map_score_row)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Page::of(items, total as u64, query.page))
+    }
+
+    async fn set_score_pinned(
+        &self,
+        user_id: UserId,
+        score_id: ScoreId,
+        pinned: bool,
+    ) -> Result<bool, StorageError> {
+        // Ownership check first: only the score's owner may pin it.
+        let owner: Option<i32> = sqlx::query("SELECT user_id FROM scores WHERE id = $1")
+            .bind(score_id.0 as i64)
+            .fetch_optional(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?
+            .map(|row| {
+                row.try_get("user_id")
+                    .map_err(|e| StorageError::Other(e.to_string()))
+            })
+            .transpose()?;
+        if owner != Some(user_id.get()) {
+            return Ok(false);
+        }
+        if pinned {
+            // Append after the user's current maximum display order;
+            // idempotent on the (user, score) primary key. Concurrent
+            // pins may share a display order — listings break ties by
+            // score id, so ordering stays deterministic.
+            sqlx::query(
+                "INSERT INTO score_pins (user_id, score_id, display_order, created_at)
+                 SELECT $1, $2,
+                        COALESCE((SELECT MAX(display_order) FROM score_pins WHERE user_id = $1), 0) + 1,
+                        $3
+                 ON CONFLICT (user_id, score_id) DO NOTHING",
+            )
+            .bind(user_id.get())
+            .bind(score_id.0 as i64)
+            .bind(Timestamp::now().unix())
+            .execute(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        } else {
+            sqlx::query("DELETE FROM score_pins WHERE user_id = $1 AND score_id = $2")
+                .bind(user_id.get())
+                .bind(score_id.0 as i64)
+                .execute(self.pool())
+                .await
+                .map_err(|e| StorageError::Other(e.to_string()))?;
+        }
+        Ok(true)
+    }
+
+    async fn score_pinned(
+        &self,
+        user_id: UserId,
+        score_id: ScoreId,
+    ) -> Result<bool, StorageError> {
+        let pinned: bool = sqlx::query(
+            "SELECT EXISTS(SELECT 1 FROM score_pins WHERE user_id = $1 AND score_id = $2) AS p",
+        )
+        .bind(user_id.get())
+        .bind(score_id.0 as i64)
+        .fetch_one(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?
+        .try_get("p")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(pinned)
+    }
+}
+
+#[async_trait]
+impl nagoya_core::FavouriteRepository for PostgresStorage {
+    async fn set_favourite(
+        &self,
+        user_id: UserId,
+        set_id: nagoya_domain::BeatmapsetId,
+        favourite: bool,
+    ) -> Result<(), StorageError> {
+        if favourite {
+            sqlx::query(
+                "INSERT INTO beatmapset_favourites (user_id, beatmapset_id, created_at)
+                 VALUES ($1, $2, $3)
+                 ON CONFLICT (user_id, beatmapset_id) DO NOTHING",
+            )
+            .bind(user_id.get())
+            .bind(set_id.get() as i64)
+            .bind(Timestamp::now().unix())
+            .execute(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        } else {
+            sqlx::query(
+                "DELETE FROM beatmapset_favourites WHERE user_id = $1 AND beatmapset_id = $2",
+            )
+            .bind(user_id.get())
+            .bind(set_id.get() as i64)
+            .execute(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    async fn is_favourite(
+        &self,
+        user_id: UserId,
+        set_id: nagoya_domain::BeatmapsetId,
+    ) -> Result<bool, StorageError> {
+        let favourite: bool = sqlx::query(
+            "SELECT EXISTS(
+                SELECT 1 FROM beatmapset_favourites WHERE user_id = $1 AND beatmapset_id = $2
+             ) AS f",
+        )
+        .bind(user_id.get())
+        .bind(set_id.get() as i64)
+        .fetch_one(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?
+        .try_get("f")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(favourite)
+    }
+
+    async fn favourite_set_ids(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<nagoya_domain::BeatmapsetId>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT beatmapset_id FROM beatmapset_favourites
+             WHERE user_id = $1 ORDER BY beatmapset_id ASC",
+        )
+        .bind(user_id.get())
+        .fetch_all(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        rows.iter()
+            .map(|row| {
+                let id: i64 = row
+                    .try_get("beatmapset_id")
+                    .map_err(|e| StorageError::Other(e.to_string()))?;
+                u64::try_from(id)
+                    .ok()
+                    .and_then(nagoya_domain::BeatmapsetId::new)
+                    .ok_or_else(|| StorageError::Other("invalid beatmapset id".to_owned()))
+            })
+            .collect()
+    }
+
+    async fn favourites_page(
+        &self,
+        user_id: UserId,
+        page: PageRequest,
+    ) -> Result<Page<nagoya_domain::BeatmapsetId>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT beatmapset_id FROM beatmapset_favourites
+             WHERE user_id = $1
+             ORDER BY created_at ASC, beatmapset_id ASC
+             LIMIT $2 OFFSET $3",
+        )
+        .bind(user_id.get())
+        .bind(i64::from(page.limit))
+        .bind(i64::from(page.offset))
+        .fetch_all(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        let total: i64 = sqlx::query(
+            "SELECT COUNT(*) AS n FROM beatmapset_favourites WHERE user_id = $1",
+        )
+        .bind(user_id.get())
+        .fetch_one(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?
+        .try_get("n")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        let items = rows
+            .iter()
+            .map(|row| {
+                let id: i64 = row
+                    .try_get("beatmapset_id")
+                    .map_err(|e| StorageError::Other(e.to_string()))?;
+                u64::try_from(id)
+                    .ok()
+                    .and_then(nagoya_domain::BeatmapsetId::new)
+                    .ok_or_else(|| StorageError::Other("invalid beatmapset id".to_owned()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Page::of(items, total as u64, page))
+    }
+
+    async fn favourite_count(
+        &self,
+        set_id: nagoya_domain::BeatmapsetId,
+    ) -> Result<u64, StorageError> {
+        let total: i64 = sqlx::query(
+            "SELECT COUNT(*) AS n FROM beatmapset_favourites WHERE beatmapset_id = $1",
+        )
+        .bind(set_id.get() as i64)
+        .fetch_one(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?
+        .try_get("n")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(total as u64)
+    }
 }

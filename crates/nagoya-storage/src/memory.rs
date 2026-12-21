@@ -47,6 +47,10 @@ pub(crate) struct Inner {
     pub(crate) scores_by_id: HashMap<u64, nagoya_domain::Score>,
     pub(crate) score_id_by_key: HashMap<(i32, String), u64>,
     pub(crate) next_score_id: u64,
+    /// Score pins (v0.5.0): (user, score) -> display order.
+    pub(crate) score_pins: HashMap<(i32, u64), u32>,
+    /// Beatmapset favourites (v0.5.0): (user, set) -> created-at unix.
+    pub(crate) favourites: HashMap<(i32, u64), i64>,
     pub(crate) statistics: HashMap<StatsKey, nagoya_domain::PlayerStatistics>,
     pub(crate) social: SocialInner,
     pub(crate) tokens_by_id: HashMap<u64, ScoreToken>,
@@ -186,6 +190,44 @@ impl UserRepository for MemoryStorage {
     async fn find_user_by_id(&self, id: UserId) -> Result<Option<StoredUser>, StorageError> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         Ok(inner.users_by_id.get(&id.get()).map(row_to_stored))
+    }
+
+    async fn search_users(
+        &self,
+        query: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<(Vec<User>, u64), StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let needle = query.to_lowercase();
+        // Rank: 0 exact, 1 prefix, 2 substring; then username, then ID.
+        let mut matches: Vec<(u8, String, i32, User)> = inner
+            .users_by_id
+            .values()
+            .filter(|row| !row.user.restricted)
+            .filter_map(|row| {
+                let name = row.user.username.as_str().to_lowercase();
+                let rank = if name == needle {
+                    0u8
+                } else if name.starts_with(&needle) {
+                    1u8
+                } else if name.contains(&needle) {
+                    2u8
+                } else {
+                    return None;
+                };
+                Some((rank, name, row.user.id.get(), row.user.clone()))
+            })
+            .collect();
+        matches.sort_by(|a, b| (a.0, &a.1, a.2).cmp(&(b.0, &b.1, b.2)));
+        let total = matches.len() as u64;
+        let users = matches
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .map(|(_, _, _, user)| user)
+            .collect();
+        Ok((users, total))
     }
 }
 
@@ -679,6 +721,227 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
         };
         score.replay = None;
         Ok(true)
+    }
+
+    async fn user_scores(
+        &self,
+        query: &nagoya_core::UserScoresQuery,
+    ) -> Result<nagoya_ranking::Page<nagoya_domain::Score>, StorageError> {
+        use nagoya_core::UserScoreKind;
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let in_bucket = |score: &nagoya_domain::Score| {
+            score.user_id == query.user_id
+                && score.ruleset == query.ruleset
+                && score.ranking_category == query.category
+                && nagoya_domain::RankingPartition::of(&score.client_kind) == query.partition
+        };
+        let matches: Vec<nagoya_domain::Score> = match query.kind {
+            UserScoreKind::Best | UserScoreKind::Firsts => {
+                // Best competitive score per beatmap.
+                let mut best_by_beatmap: HashMap<
+                    nagoya_domain::BeatmapId,
+                    nagoya_domain::Score,
+                > = HashMap::new();
+                for score in inner.scores_by_id.values().filter(|s| in_bucket(s) && s.competitive)
+                {
+                    let replace = best_by_beatmap
+                        .get(&score.beatmap_id)
+                        .map(|current| {
+                            nagoya_ranking::compare_scores(score, current, query.category)
+                                == std::cmp::Ordering::Less
+                        })
+                        .unwrap_or(true);
+                    if replace {
+                        best_by_beatmap.insert(score.beatmap_id, score.clone());
+                    }
+                }
+                let mut bests: Vec<nagoya_domain::Score> =
+                    best_by_beatmap.into_values().collect();
+                if query.kind == UserScoreKind::Firsts {
+                    // Keep only scores holding leaderboard position 1:
+                    // no other competitive score in the bucket beats it.
+                    bests.retain(|score| {
+                        !inner.scores_by_id.values().any(|other| {
+                            other.competitive
+                                && other.beatmap_id == score.beatmap_id
+                                && other.ruleset == query.ruleset
+                                && other.ranking_category == query.category
+                                && nagoya_domain::RankingPartition::of(&other.client_kind)
+                                    == query.partition
+                                && nagoya_ranking::compare_scores(other, score, query.category)
+                                    == std::cmp::Ordering::Less
+                        })
+                    });
+                }
+                bests.sort_by(|a, b| nagoya_ranking::compare_scores(a, b, query.category));
+                bests
+            }
+            UserScoreKind::Recent => {
+                let mut recent: Vec<nagoya_domain::Score> = inner
+                    .scores_by_id
+                    .values()
+                    .filter(|s| in_bucket(s) && (query.include_fails || s.passed))
+                    .cloned()
+                    .collect();
+                recent.sort_by(|a, b| {
+                    b.submitted_at
+                        .unix()
+                        .cmp(&a.submitted_at.unix())
+                        .then_with(|| b.id.0.cmp(&a.id.0))
+                });
+                recent
+            }
+            UserScoreKind::Pinned => {
+                let mut pinned: Vec<(u32, nagoya_domain::Score)> = inner
+                    .score_pins
+                    .iter()
+                    .filter(|((user, _), _)| *user == query.user_id.get())
+                    .filter_map(|((_, score_id), order)| {
+                        inner
+                            .scores_by_id
+                            .get(score_id)
+                            .filter(|s| in_bucket(s))
+                            .map(|s| (*order, s.clone()))
+                    })
+                    .collect();
+                pinned.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.0.cmp(&b.1.id.0)));
+                pinned.into_iter().map(|(_, score)| score).collect()
+            }
+        };
+        let total = matches.len() as u64;
+        let items = matches
+            .into_iter()
+            .skip(query.page.offset as usize)
+            .take(query.page.limit as usize)
+            .collect();
+        Ok(nagoya_ranking::Page::of(items, total, query.page))
+    }
+
+    async fn set_score_pinned(
+        &self,
+        user_id: nagoya_domain::UserId,
+        score_id: nagoya_domain::ScoreId,
+        pinned: bool,
+    ) -> Result<bool, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        // Ownership check: only the score's owner may pin it.
+        let owned = inner
+            .scores_by_id
+            .get(&score_id.0)
+            .map(|score| score.user_id == user_id)
+            .unwrap_or(false);
+        if !owned {
+            return Ok(false);
+        }
+        let key = (user_id.get(), score_id.0);
+        if pinned {
+            if !inner.score_pins.contains_key(&key) {
+                let next_order = inner
+                    .score_pins
+                    .iter()
+                    .filter(|((user, _), _)| *user == user_id.get())
+                    .map(|(_, order)| *order)
+                    .max()
+                    .map(|max| max + 1)
+                    .unwrap_or(1);
+                inner.score_pins.insert(key, next_order);
+            }
+        } else {
+            inner.score_pins.remove(&key);
+        }
+        Ok(true)
+    }
+
+    async fn score_pinned(
+        &self,
+        user_id: nagoya_domain::UserId,
+        score_id: nagoya_domain::ScoreId,
+    ) -> Result<bool, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner
+            .score_pins
+            .contains_key(&(user_id.get(), score_id.0)))
+    }
+}
+
+#[async_trait]
+impl nagoya_core::FavouriteRepository for MemoryStorage {
+    async fn set_favourite(
+        &self,
+        user_id: nagoya_domain::UserId,
+        set_id: nagoya_domain::BeatmapsetId,
+        favourite: bool,
+    ) -> Result<(), StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (user_id.get(), set_id.get());
+        if favourite {
+            inner
+                .favourites
+                .entry(key)
+                .or_insert_with(|| Timestamp::now().unix());
+        } else {
+            inner.favourites.remove(&key);
+        }
+        Ok(())
+    }
+
+    async fn is_favourite(
+        &self,
+        user_id: nagoya_domain::UserId,
+        set_id: nagoya_domain::BeatmapsetId,
+    ) -> Result<bool, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner.favourites.contains_key(&(user_id.get(), set_id.get())))
+    }
+
+    async fn favourite_set_ids(
+        &self,
+        user_id: nagoya_domain::UserId,
+    ) -> Result<Vec<nagoya_domain::BeatmapsetId>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ids: Vec<nagoya_domain::BeatmapsetId> = inner
+            .favourites
+            .keys()
+            .filter(|(user, _)| *user == user_id.get())
+            .map(|(_, set)| nagoya_domain::BeatmapsetId::new_trusted(*set))
+            .collect();
+        ids.sort_by_key(|id| id.get());
+        Ok(ids)
+    }
+
+    async fn favourites_page(
+        &self,
+        user_id: nagoya_domain::UserId,
+        page: nagoya_ranking::PageRequest,
+    ) -> Result<nagoya_ranking::Page<nagoya_domain::BeatmapsetId>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut entries: Vec<(i64, u64)> = inner
+            .favourites
+            .iter()
+            .filter(|((user, _), _)| *user == user_id.get())
+            .map(|((_, set), created)| (*created, *set))
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let total = entries.len() as u64;
+        let items = entries
+            .into_iter()
+            .skip(page.offset as usize)
+            .take(page.limit as usize)
+            .map(|(_, set)| nagoya_domain::BeatmapsetId::new_trusted(set))
+            .collect();
+        Ok(nagoya_ranking::Page::of(items, total, page))
+    }
+
+    async fn favourite_count(
+        &self,
+        set_id: nagoya_domain::BeatmapsetId,
+    ) -> Result<u64, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner
+            .favourites
+            .keys()
+            .filter(|(_, set)| *set == set_id.get())
+            .count() as u64)
     }
 }
 

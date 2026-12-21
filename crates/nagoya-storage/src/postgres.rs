@@ -210,6 +210,51 @@ impl UserRepository for PostgresStorage {
             .transpose()
             .map_err(StorageError::from)
     }
+
+    async fn search_users(
+        &self,
+        query: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<(Vec<nagoya_domain::User>, u64), StorageError> {
+        let needle = query.to_lowercase();
+        // POSITION/STARTS_WITH avoid LIKE-escaping concerns entirely.
+        // Restricted accounts are treated as nonexistent (project policy).
+        let rows = sqlx::query(
+            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, created_at
+             FROM users
+             WHERE restricted = FALSE AND POSITION($1 IN username_lower) > 0
+             ORDER BY CASE
+                        WHEN username_lower = $1 THEN 0
+                        WHEN STARTS_WITH(username_lower, $1) THEN 1
+                        ELSE 2
+                      END,
+                      username_lower ASC, id ASC
+             LIMIT $2 OFFSET $3",
+        )
+        .bind(&needle)
+        .bind(i64::from(limit))
+        .bind(i64::from(offset))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        let total: i64 = sqlx::query(
+            "SELECT COUNT(*) AS n FROM users
+             WHERE restricted = FALSE AND POSITION($1 IN username_lower) > 0",
+        )
+        .bind(&needle)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?
+        .try_get("n")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        let users = rows
+            .iter()
+            .map(|row| map_user_row(row).map(|stored| stored.user))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)?;
+        Ok((users, total as u64))
+    }
 }
 
 #[async_trait]
