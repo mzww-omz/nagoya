@@ -15,11 +15,16 @@
 
 use std::sync::Arc;
 
+use nagoya_core::ports::{NewScoreToken, ScoreTokenRepository};
 use nagoya_domain::{
     BeatmapId, CredentialKind, ModConfiguration, Readiness, RoomId, Ruleset, Team, TeamMode,
     Timestamp, UserId, WinCondition,
 };
-use nagoya_multiplayer::{MultiplayerRepository, NewMatchResult, NewRoomChatMessage};
+use nagoya_domain::{RoomKind, ScoreId};
+use nagoya_multiplayer::{
+    MatchStartedDetail, MultiplayerRepository, NewMatchResult, NewRoomChatMessage, NewRoomEvent,
+    NewRoomScoreAttempt, RoomEventDetail, RoomEventQuery, RoomEventType,
+};
 use nagoya_social::{NewNotification, SocialRepository};
 use nagoya_storage::PostgresStorage;
 
@@ -35,7 +40,7 @@ async fn storage() -> Option<PostgresStorage> {
         .await
         .expect("connect + migrate must succeed");
     sqlx::query(
-        "TRUNCATE TABLE sessions, users, match_results, match_result_entries, room_chat_messages, notifications RESTART IDENTITY CASCADE",
+        "TRUNCATE TABLE sessions, users, match_results, match_result_entries, room_chat_messages, notifications, multiplayer_realtime_room_events, multiplayer_playlist_item_scores, multiplayer_scores_high, score_tokens, scores RESTART IDENTITY CASCADE",
     )
     .execute(storage.pool())
     .await
@@ -439,4 +444,325 @@ async fn notifications_retention_prune_keeps_the_newest() {
             .len(),
         3
     );
+}
+
+#[tokio::test]
+async fn room_events_round_trip_paginate_and_survive_reconnect() {
+    let _guard = DB_LOCK.lock().await;
+    let storage = require_db!();
+    let alice = create_user(&storage, "alice").await;
+    let bob = create_user(&storage, "bob").await;
+    let room_id = RoomId(77);
+    let other_room = RoomId(88);
+
+    let mut ids = Vec::new();
+    let created = storage
+        .add_room_event(&NewRoomEvent {
+            room_id,
+            event_type: RoomEventType::RoomCreated,
+            playlist_item_id: None,
+            user_id: Some(alice),
+            detail: None,
+            created_at: Timestamp::from_unix(1_000_000),
+        })
+        .await
+        .unwrap();
+    ids.push(created.id);
+    assert_eq!(created.event_type, RoomEventType::RoomCreated);
+    assert!(created.id >= 1);
+    let joined = storage
+        .add_room_event(&NewRoomEvent {
+            room_id,
+            event_type: RoomEventType::PlayerJoined,
+            playlist_item_id: None,
+            user_id: Some(bob),
+            detail: None,
+            created_at: Timestamp::from_unix(1_000_001),
+        })
+        .await
+        .unwrap();
+    ids.push(joined.id);
+    let mut slots = std::collections::BTreeMap::new();
+    slots.insert(alice, 0u8);
+    slots.insert(bob, 1u8);
+    let mut teams = std::collections::BTreeMap::new();
+    teams.insert(alice, "red".to_owned());
+    teams.insert(bob, "blue".to_owned());
+    let started = storage
+        .add_room_event(&NewRoomEvent {
+            room_id,
+            event_type: RoomEventType::GameStarted,
+            playlist_item_id: Some(9100),
+            user_id: None,
+            detail: Some(RoomEventDetail::MatchStarted(MatchStartedDetail {
+                room_type: "team_versus".to_owned(),
+                slots: Some(slots.clone()),
+                teams: Some(teams.clone()),
+            })),
+            created_at: Timestamp::from_unix(1_000_002),
+        })
+        .await
+        .unwrap();
+    ids.push(started.id);
+    assert_eq!(
+        started.detail,
+        Some(RoomEventDetail::MatchStarted(MatchStartedDetail {
+            room_type: "team_versus".to_owned(),
+            slots: Some(slots),
+            teams: Some(teams),
+        }))
+    );
+    let aborted = storage
+        .add_room_event(&NewRoomEvent {
+            room_id,
+            event_type: RoomEventType::GameAborted,
+            playlist_item_id: Some(9100),
+            user_id: None,
+            detail: None,
+            created_at: Timestamp::from_unix(1_000_003),
+        })
+        .await
+        .unwrap();
+    ids.push(aborted.id);
+    // Another room's events do not leak into this room's queries.
+    storage
+        .add_room_event(&NewRoomEvent {
+            room_id: other_room,
+            event_type: RoomEventType::RoomCreated,
+            playlist_item_id: None,
+            user_id: Some(alice),
+            detail: None,
+            created_at: Timestamp::from_unix(1_000_004),
+        })
+        .await
+        .unwrap();
+    assert!(ids.windows(2).all(|w| w[0] < w[1]));
+
+    let all = storage
+        .room_events(
+            room_id,
+            &RoomEventQuery {
+                limit: 100,
+                after: None,
+                before: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(all.iter().map(|e| e.id).collect::<Vec<_>>(), ids);
+    assert_eq!(
+        all.iter().map(|e| e.event_type).collect::<Vec<_>>(),
+        vec![
+            RoomEventType::RoomCreated,
+            RoomEventType::PlayerJoined,
+            RoomEventType::GameStarted,
+            RoomEventType::GameAborted
+        ]
+    );
+    assert_eq!(
+        storage.room_event_bounds(room_id).await.unwrap(),
+        (ids[0], *ids.last().unwrap())
+    );
+    assert_eq!(
+        storage.room_event_bounds(RoomId(999)).await.unwrap(),
+        (0, 0)
+    );
+
+    // after takes precedence over before, ascending.
+    let after = storage
+        .room_events(
+            room_id,
+            &RoomEventQuery {
+                limit: 10,
+                after: Some(ids[1]),
+                before: Some(ids[0]),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        after.iter().map(|e| e.id).collect::<Vec<_>>(),
+        ids[2..].to_vec()
+    );
+    // before + limit selects the last N before the cursor, reversed
+    // into ascending order.
+    let before = storage
+        .room_events(
+            room_id,
+            &RoomEventQuery {
+                limit: 2,
+                after: None,
+                before: Some(ids[3]),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        before.iter().map(|e| e.id).collect::<Vec<_>>(),
+        vec![ids[1], ids[2]]
+    );
+    let detail_event = storage
+        .room_playlist_game_started_event(room_id, 9100)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(detail_event.id, started.id);
+    assert!(detail_event.detail.is_some());
+
+    // Persistence across a new connection ("server restart").
+    let url = std::env::var("NAGOYA_TEST_DATABASE_URL").unwrap();
+    let reopened = PostgresStorage::connect(&url).await.unwrap();
+    let persisted = reopened
+        .room_events(
+            room_id,
+            &RoomEventQuery {
+                limit: 100,
+                after: None,
+                before: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(persisted, all);
+}
+
+#[tokio::test]
+async fn room_score_attempts_links_and_high_scores_round_trip() {
+    let _guard = DB_LOCK.lock().await;
+    let storage = require_db!();
+    let alice = create_user(&storage, "alice").await;
+    let bob = create_user(&storage, "bob").await;
+    let room_id = RoomId(314);
+    let created_at = Timestamp::from_unix(2_000_000);
+
+    // Seed the core score token row (migration 0009) that migration
+    // 0015 links to the room playlist item.
+    let token = storage
+        .create_token(&NewScoreToken {
+            user_id: alice,
+            beatmap_id: BeatmapId::new(75).unwrap(),
+            ruleset: Ruleset::Osu,
+            created_at,
+            expires_at: Timestamp::from_unix(2_003_600),
+        })
+        .await
+        .unwrap();
+    let attempt = NewRoomScoreAttempt {
+        token_id: token.id,
+        room_id,
+        playlist_item_id: 9100,
+        user_id: alice,
+        beatmap_id: BeatmapId::new(75).unwrap(),
+        ruleset: Ruleset::Osu,
+        room_kind: RoomKind::Playlist,
+        created_at,
+    };
+    assert!(storage
+        .create_room_score_attempt(&attempt, Some(1), Some(5))
+        .await
+        .unwrap());
+    let pending = storage
+        .find_room_score_link(token.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(pending.score_id.is_none());
+    let highs = storage.room_high_scores(room_id).await.unwrap();
+    assert_eq!(highs.len(), 1);
+    assert_eq!(highs[0].attempts, 1);
+
+    // Item attempt limit (1) rejects a second attempt before writing
+    // a second link/row.
+    let second_token = storage
+        .create_token(&NewScoreToken {
+            user_id: bob,
+            beatmap_id: BeatmapId::new(75).unwrap(),
+            ruleset: Ruleset::Osu,
+            created_at,
+            expires_at: Timestamp::from_unix(2_003_600),
+        })
+        .await
+        .unwrap();
+    let bob_attempt = NewRoomScoreAttempt {
+        token_id: second_token.id,
+        playlist_item_id: 9100,
+        user_id: bob,
+        ..attempt.clone()
+    };
+    assert!(storage
+        .create_room_score_attempt(&bob_attempt, Some(1), Some(5))
+        .await
+        .unwrap());
+    let third_token = storage
+        .create_token(&NewScoreToken {
+            user_id: bob,
+            beatmap_id: BeatmapId::new(75).unwrap(),
+            ruleset: Ruleset::Osu,
+            created_at,
+            expires_at: Timestamp::from_unix(2_003_600),
+        })
+        .await
+        .unwrap();
+    let over_limit = NewRoomScoreAttempt {
+        token_id: third_token.id,
+        ..bob_attempt
+    };
+    assert!(!storage
+        .create_room_score_attempt(&over_limit, Some(1), Some(5))
+        .await
+        .unwrap());
+
+    // Seed a stored score row and complete Alice's link; the high score
+    // is updated and repeated completion is idempotent.
+    let score_id: i64 = sqlx::query_scalar(
+        "INSERT INTO scores
+             (user_id, beatmap_id, submission_key, ruleset, mods_repr, category,
+              client_kind, client_version, n300, n100, n50, n_geki, n_katu, n_miss,
+              grade, passed, perfect, total_score, max_combo, client_accuracy,
+              accuracy_percent, accuracy_source, competitive, unranked_reason,
+              pp, algorithm_version, inputs_digest, replay_format, replay_key,
+              replay_md5, submitted_at)
+         VALUES ($1, 75, $2, 'osu', 'lazer:', 'vanilla', 'lazer', 'test',
+                 45, 0, 0, 0, 0, 5, 'A', true, false, 900000, 40, 0.9,
+                 90, 'verified', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL, $3)
+         RETURNING id",
+    )
+    .bind(alice.get())
+    .bind(format!("room-token-{}", token.id))
+    .bind(2_000_100i64)
+    .fetch_one(storage.pool())
+    .await
+    .unwrap();
+    let score_id = ScoreId(score_id as u64);
+    let completed = storage
+        .complete_room_score_link(
+            token.id,
+            score_id,
+            true,
+            0.9,
+            900_000,
+            Timestamp::from_unix(2_000_200),
+        )
+        .await
+        .unwrap();
+    assert_eq!(completed.score_id, Some(score_id));
+    assert_eq!(completed.passed, Some(true));
+    let repeated = storage
+        .complete_room_score_link(
+            token.id,
+            score_id,
+            false,
+            0.1,
+            1,
+            Timestamp::from_unix(2_000_300),
+        )
+        .await
+        .unwrap();
+    assert_eq!(repeated, completed, "completion is idempotent");
+    let highs = storage.room_high_scores(room_id).await.unwrap();
+    let alice_high = highs.iter().find(|row| row.user_id == alice).unwrap();
+    assert_eq!(alice_high.score_id, Some(score_id));
+    assert_eq!(alice_high.total_score, 900_000);
+    let links = storage.room_score_links(room_id).await.unwrap();
+    assert_eq!(links.len(), 2);
 }

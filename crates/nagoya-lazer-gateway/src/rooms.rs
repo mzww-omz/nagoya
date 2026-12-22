@@ -49,9 +49,11 @@
 //! - Beatmap existence/checksum validation against a beatmap provider
 //!   is not performed (no provider port on the multiplayer service);
 //!   playlist items carry client-supplied checksums.
-//! - Room events (`GET /api/v2/rooms/{room}/events`) remain unimplemented
-//!   (honest 404); room playlist score endpoints and the aggregate
-//!   leaderboard are implemented (v0.7.0 follow-up).
+//! - `GET /api/v2/rooms/{room}/events` — realtime room event log with
+//!   pagination (`limit`/`after`/`before`), playlist item details/scores
+//!   includes and referenced beatmap/user metadata (v0.7.0 follow-up).
+//!   Closed rooms are not retained (ephemeral room model), so their
+//!   event history is not retrievable via REST and answers 404.
 //! - Room score submissions reuse the shared solo score pipeline and
 //!   token repository (token ids shared with solo tokens; room links
 //!   stored in `multiplayer_playlist_item_scores`). Freestyle
@@ -68,7 +70,9 @@ use nagoya_domain::{
     BeatmapId, MatchPhase, PlaylistItem, RoomId, RoomKind, RoomSettings, RoomSnapshot, Ruleset,
     Score, ScoreId, TeamMode, Timestamp, UserId,
 };
-use nagoya_multiplayer::{MultiplayerError, PlaylistHighScore, RoomFilter, RoomScoreLink};
+use nagoya_multiplayer::{
+    MultiplayerError, PlaylistHighScore, RoomEventDetail, RoomEventQuery, RoomFilter, RoomScoreLink,
+};
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -135,6 +139,10 @@ fn map_service_error(err: &MultiplayerError) -> Response {
         ScoreSubmissionRejected(message) => {
             error_response(StatusCode::UNPROCESSABLE_ENTITY, message.clone())
         }
+        EventsUnsupported => error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "retrieving events is only supported for realtime rooms",
+        ),
         Storage(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
@@ -509,6 +517,7 @@ fn playlist_item_from_request(
         allowed_mods: acronyms(&request.allowed_mods)?,
         freestyle: request.freestyle.unwrap_or(false),
         expired: false,
+        created_at: nagoya_domain::Timestamp::from_unix(0),
         playlist_order: 0,
         played_at: None,
         star_rating: 0.0,
@@ -1603,6 +1612,283 @@ pub async fn room_leaderboard(
         axum::Json(serde_json::json!({
             "leaderboard": leaderboard_json,
             "user_score": viewer_json,
+        })),
+    )
+        .into_response()
+}
+
+fn room_base_json(room: &RoomSnapshot) -> serde_json::Value {
+    let kind = match (room.kind, room.team_mode) {
+        (RoomKind::Playlist, _) => "playlists",
+        (RoomKind::Realtime, TeamMode::HeadToHead) => "head_to_head",
+        (RoomKind::Realtime, TeamMode::TeamVsTeam) => "team_versus",
+    };
+    serde_json::json!({
+        "id": room.id.0,
+        "name": room.name,
+        "description": serde_json::Value::Null,
+        "category": "normal",
+        "status": if room.phase == MatchPhase::Playing { "playing" } else { "idle" },
+        "type": kind,
+        "user_id": room.host.get(),
+        "starts_at": iso(room.created_at),
+        "ends_at": room.ends_at.map(iso),
+        "max_attempts": room.max_attempts,
+        "max_participants": room.max_slots,
+        "participant_count": room.player_count,
+        "channel_id": serde_json::Value::Null,
+        "active": true,
+        "has_password": room.is_private,
+        "queue_mode": room.queue_mode.as_str(),
+        "auto_skip": room.auto_skip,
+        "pinned": false,
+    })
+}
+
+fn event_detail_json(
+    detail: Option<&nagoya_multiplayer::RoomEventDetail>,
+    started_at: Timestamp,
+) -> serde_json::Value {
+    let mut body = match detail {
+        Some(RoomEventDetail::MatchStarted(detail)) => {
+            let mut map = serde_json::Map::new();
+            map.insert(
+                "room_type".to_owned(),
+                serde_json::Value::String(detail.room_type.clone()),
+            );
+            if let Some(slots) = &detail.slots {
+                let mut obj = serde_json::Map::new();
+                for (user_id, slot) in slots {
+                    obj.insert(user_id.get().to_string(), serde_json::json!(slot));
+                }
+                map.insert("slots".to_owned(), serde_json::Value::Object(obj));
+            }
+            if let Some(teams) = &detail.teams {
+                let mut obj = serde_json::Map::new();
+                for (user_id, team) in teams {
+                    obj.insert(
+                        user_id.get().to_string(),
+                        serde_json::Value::String(team.clone()),
+                    );
+                }
+                map.insert("teams".to_owned(), serde_json::Value::Object(obj));
+            }
+            serde_json::Value::Object(map)
+        }
+        None => serde_json::json!({ "room_type": "head_to_head" }),
+    };
+    body["started_at"] = serde_json::json!(iso(started_at));
+    body
+}
+
+/// `GET /api/v2/rooms/{room}/events` — realtime room event log
+/// (ppy/osu-web `RoomsController@events`,
+/// `RealtimeRoomEventTransformer`, `PlaylistItemTransformer`; ppy/osu
+/// @ `88a1332` room event consumers). Public with the same visibility as
+/// room details; playlist rooms answer 422 with the verified message.
+pub async fn room_events(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(room_id): Path<u64>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(multiplayer) = &state.multiplayer else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let viewer = optional_session(&state, &headers)
+        .await
+        .map(|session| session.user_id);
+    let limit = query
+        .get("limit")
+        .and_then(|v| v.parse::<i64>().ok())
+        .map(|v| v.clamp(1, 101) as u32)
+        .unwrap_or(100);
+    let after = query.get("after").and_then(|v| v.parse::<u64>().ok());
+    let before = query.get("before").and_then(|v| v.parse::<u64>().ok());
+    let page = match multiplayer
+        .room_events(
+            viewer,
+            RoomId(room_id),
+            RoomEventQuery {
+                limit,
+                after,
+                before,
+            },
+        )
+        .await
+    {
+        Ok(page) => page,
+        Err(err) => return map_service_error(&err),
+    };
+
+    // Referenced playlist items, in first-event order.
+    let mut item_order: Vec<u64> = Vec::new();
+    for event in &page.events {
+        if let Some(item_id) = event.playlist_item_id {
+            if !item_order.contains(&item_id) {
+                item_order.push(item_id);
+            }
+        }
+    }
+    let mut playlist_items = Vec::new();
+    let mut referenced_item_ids = Vec::new();
+    for item_id in &item_order {
+        let Some(item) = page.room.playlist.iter().find(|item| item.id == *item_id) else {
+            continue;
+        };
+        referenced_item_ids.push(item.id);
+        let scores = match multiplayer
+            .room_playlist_score_links(page.room.id, item.id)
+            .await
+        {
+            Ok(links) => links,
+            Err(err) => return map_service_error(&err),
+        };
+        let mut score_json = Vec::new();
+        if let Some(services) = state.score_services.as_ref() {
+            for link in &scores {
+                let Some(score_id) = link.score_id else {
+                    continue;
+                };
+                let score = match fetch_score(services, score_id).await {
+                    Ok(Some(score)) => score,
+                    Ok(None) => continue,
+                    Err(response) => return response,
+                };
+                score_json.push(
+                    multiplayer_score_json(&state, services, link, &score, None, None, None).await,
+                );
+            }
+        }
+        let detail_event = page.playlist_details.get(item_id).and_then(|e| e.as_ref());
+        let (detail, started_at) = match detail_event {
+            Some(event) => (event.detail.as_ref(), event.created_at),
+            None => (None, item.created_at),
+        };
+        let details = event_detail_json(detail, started_at);
+        playlist_items.push(serde_json::json!({
+            "id": item.id,
+            "room_id": page.room.id.0,
+            "beatmap_id": item.beatmap_id.get(),
+            "created_at": iso(item.created_at),
+            "ruleset_id": item.ruleset.stable_mode_byte(),
+            "allowed_mods": item.allowed_mods,
+            "required_mods": item.required_mods,
+            "freestyle": item.freestyle,
+            "expired": item.expired,
+            "owner_id": item.owner_id.get(),
+            "playlist_order": item.playlist_order,
+            "played_at": item.played_at.map(iso),
+            "details": details,
+            "scores": score_json,
+        }));
+    }
+
+    // Beatmaps/beatmapsets referenced by playlist items (and their
+    // scores), resolved through the configured providers.
+    let mut beatmap_ids: std::collections::BTreeSet<u64> = referenced_item_ids
+        .iter()
+        .filter_map(|id| {
+            page.room
+                .playlist
+                .iter()
+                .find(|item| item.id == *id)
+                .map(|item| item.beatmap_id.get())
+        })
+        .collect();
+    let mut user_ids: std::collections::BTreeSet<UserId> = page
+        .events
+        .iter()
+        .filter_map(|event| event.user_id)
+        .collect();
+    for item_id in &referenced_item_ids {
+        if let Ok(links) = multiplayer
+            .room_playlist_score_links(page.room.id, *item_id)
+            .await
+        {
+            for link in links {
+                user_ids.insert(link.user_id);
+                beatmap_ids.insert(link.beatmap_id.get());
+            }
+        }
+    }
+    let mut beatmaps = Vec::new();
+    let mut beatmapset_ids = std::collections::BTreeSet::new();
+    if let Some(provider) = state.beatmaps.as_ref() {
+        for id in &beatmap_ids {
+            let Some(beatmap_id) = BeatmapId::new(*id) else {
+                continue;
+            };
+            match provider.beatmap_by_id(beatmap_id).await {
+                Ok(metadata) => {
+                    beatmapset_ids.insert(metadata.beatmapset_id);
+                    beatmaps.push(crate::beatmaps::beatmap_json(&metadata));
+                }
+                Err(nagoya_beatmaps::BeatmapLookupError::Unknown) => {}
+                Err(nagoya_beatmaps::BeatmapLookupError::Unavailable(message)) => {
+                    tracing::debug!(%message, "beatmap provider unavailable");
+                    return error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "beatmap provider unavailable",
+                    );
+                }
+            }
+        }
+    }
+    let mut beatmapsets = Vec::new();
+    if let Some(sets) = state.beatmap_sets.as_ref() {
+        for set_id in &beatmapset_ids {
+            match sets.set_by_id(*set_id).await {
+                Ok(set) => beatmapsets.push(crate::beatmaps::beatmap_set_json(&set)),
+                Err(nagoya_beatmaps::BeatmapLookupError::Unknown) => {}
+                Err(nagoya_beatmaps::BeatmapLookupError::Unavailable(message)) => {
+                    tracing::debug!(%message, "beatmapset provider unavailable");
+                    return error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "beatmap set provider unavailable",
+                    );
+                }
+            }
+        }
+    }
+    let mut users = Vec::new();
+    for user_id in user_ids {
+        match state.accounts.find_user(user_id).await {
+            Ok(Some(user)) if !user.restricted => {
+                users.push(crate::models::user_compact_json(&state, &user));
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::debug!(?err, "event user lookup failed");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        }
+    }
+    let events: Vec<serde_json::Value> = page
+        .events
+        .iter()
+        .map(|event| {
+            serde_json::json!({
+                "created_at": iso(event.created_at),
+                "event_type": event.event_type.as_str(),
+                "id": event.id,
+                "playlist_item_id": event.playlist_item_id,
+                "user_id": event.user_id.map(|id| id.get()),
+            })
+        })
+        .collect();
+    (
+        StatusCode::OK,
+        axum::Json(serde_json::json!({
+            "beatmaps": beatmaps,
+            "beatmapsets": beatmapsets,
+            "current_playlist_item_id": page.room.current_item_id,
+            "events": events,
+            "first_event_id": page.first_event_id,
+            "last_event_id": page.last_event_id,
+            "playlist_items": playlist_items,
+            "room": room_base_json(&page.room),
+            "users": users,
         })),
     )
         .into_response()

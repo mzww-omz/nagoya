@@ -393,6 +393,7 @@ impl PlaylistItemInput {
             allowed_mods: self.allowed_mods.clone(),
             freestyle: self.freestyle,
             expired: false,
+            created_at: nagoya_domain::Timestamp::from_unix(0),
             playlist_order: 0,
             played_at: None,
             star_rating: 0.0,

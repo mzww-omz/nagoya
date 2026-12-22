@@ -2423,6 +2423,7 @@ dependencies = [
  "nagoya-scoring",
  "nagoya-social",
  "rand 0.8.8",
+ "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",

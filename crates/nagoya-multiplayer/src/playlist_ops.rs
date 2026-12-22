@@ -17,6 +17,7 @@ use nagoya_domain::{
     RoomState, SlotState, Timestamp, UserId, MAX_SLOTS,
 };
 
+use crate::events::{NewRoomEvent, RoomEventType};
 use crate::router::MultiplayerEvent;
 use crate::service::{BucketKind, MultiplayerError, MultiplayerService};
 
@@ -85,6 +86,7 @@ fn insert_playlist_item_locked(
         .saturating_add(1);
     item.id = id;
     item.owner_id = actor;
+    item.created_at = now;
     item.playlist_order = order;
     item.expired = false;
     item.played_at = None;
@@ -203,6 +205,26 @@ impl MultiplayerService {
         };
         self.router
             .deliver_lobby(MultiplayerEvent::RoomCreated { room: snapshot });
+        if room.settings.kind == nagoya_domain::RoomKind::Realtime {
+            self.log_room_event(NewRoomEvent {
+                room_id: room.id,
+                event_type: RoomEventType::RoomCreated,
+                playlist_item_id: None,
+                user_id: Some(actor),
+                detail: None,
+                created_at: now,
+            })
+            .await;
+            self.log_room_event(NewRoomEvent {
+                room_id: room.id,
+                event_type: RoomEventType::PlayerJoined,
+                playlist_item_id: None,
+                user_id: Some(actor),
+                detail: None,
+                created_at: now,
+            })
+            .await;
+        }
         Ok(room)
     }
 
@@ -243,6 +265,7 @@ impl MultiplayerService {
             }
             // Server-owned fields are preserved from the stored item.
             item.owner_id = existing.owner_id;
+            item.created_at = existing.created_at;
             item.playlist_order = existing.playlist_order;
             item.expired = existing.expired;
             item.played_at = existing.played_at;
