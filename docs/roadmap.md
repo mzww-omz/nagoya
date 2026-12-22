@@ -537,14 +537,27 @@ flows **NOT TESTED** (v0.7.0 section in
 - [ ] P1 cross-client interoperability verification — both gateways
       share one service/router, but wire-level interop is NOT claimed
       without actual-client verification.
-- [ ] P1 notification generation wiring (invite/report →
-      `notify_user` at the composition root) — port exists, wiring
-      deferred.
+- [x] P1 notification generation (v0.7.0 follow-up): verified
+      `channel_message` (PM) and `channel_mention` (public) generation
+      with per-message idempotency, filters and best-effort semantics;
+      WebSocket `new` event push via `NewPrivateNotificationEvent`
+      with per-session dedup and REST bundle reconnect catch-up.
+      `room_invite`/`report_resolved` persistent types remain
+      ungenerated (no verified client contract/payload).
 - [x] Room score token/submission, high-score listing/detail/user and
       leaderboard REST routes (v0.7.0 follow-up): atomic attempt limits,
       mod validation before storage, durable high scores/links
       (migration 0015), idempotent completion; 3 HTTP integration
-      scenarios. Room events REST route remains deferred (honest 404).
+      scenarios.
+- [x] Room events REST route (`GET /api/v2/rooms/{room}/events`)
+      (v0.7.0 follow-up): typed durable events (migration 0016, memory +
+      PostgreSQL), lifecycle hooks, ordering/pagination, visibility and
+      422 for playlist rooms; 2 HTTP integration scenarios + gated
+      PostgreSQL persistence test. Closed ephemeral rooms keep durable
+      rows but answer 404 via REST (documented deviation).
+- [ ] Live PostgreSQL verification of migrations 0015/0016 — gated tests
+      added but skipped in this environment (NAGOYA_TEST_DATABASE_URL
+      unset).
 - [ ] Actual-client verification of multiplayer flows (stable match
       UI, lazer lounge/hub) — NOT TESTED; requires a laboratory run.
 

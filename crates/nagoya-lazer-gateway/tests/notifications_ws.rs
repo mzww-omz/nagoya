@@ -578,3 +578,139 @@ async fn users_lookup_reports_profile_and_online_presence() {
         .await;
     assert_eq!(status, 400, "excess ids must be rejected");
 }
+
+#[tokio::test]
+async fn notification_new_event_is_pushed_without_chat_start_and_matches_bundle() {
+    let server = TestServer::start().await;
+    let alice = server.register("alice", "hunter2").await;
+    let bob = server.register("bob", "hunter2").await;
+    let alice_token = server.login("alice", "hunter2").await;
+    let bob_token = server.login("bob", "hunter2").await;
+
+    // Bob may PM Alice only after Alice friends Bob (default policy).
+    server
+        .state
+        .social
+        .as_ref()
+        .unwrap()
+        .add_friend(alice.id, bob.id)
+        .await
+        .unwrap();
+
+    let mut socket = connect_ws(server.addr, Some(&alice_token))
+        .await
+        .expect("ws connect");
+
+    // Bob sends a PM via the shared social service (the same call the
+    // REST/stable paths use). No chat.start is sent on Alice's socket.
+    let outcome = server
+        .state
+        .social
+        .as_ref()
+        .unwrap()
+        .send_private_message(bob.id, "alice", "hello alice", false, Some("ws-notify-1"))
+        .await
+        .unwrap();
+    let frame = tokio::time::timeout(Duration::from_secs(5), next_text(&mut socket))
+        .await
+        .expect("timed out waiting for new notification event");
+    let payload: serde_json::Value = serde_json::from_str(&frame).unwrap();
+    assert_eq!(payload["event"].as_str(), Some("new"));
+    let data = &payload["data"];
+    assert_eq!(data["name"].as_str(), Some("channel_message"));
+    assert_eq!(data["object_type"].as_str(), Some("channel"));
+    assert_eq!(data["object_id"].as_u64(), Some(outcome.channel.id.0));
+    assert_eq!(data["source_user_id"].as_i64(), Some(bob.id.get() as i64));
+    assert_eq!(data["is_read"].as_bool(), Some(false));
+    assert_eq!(data["details"]["type"].as_str(), Some("pm"));
+    assert_eq!(data["details"]["username"].as_str(), Some("bob"));
+    assert_eq!(data["details"]["title"].as_str(), Some("hello alice"));
+    assert!(data["id"].as_u64().is_some());
+    assert!(data["created_at"].as_str().unwrap_or("").contains('T'));
+
+    // The persisted REST bundle exposes the same notification and
+    // unread count (reconnect/catch-up source of truth).
+    let (status, text) = server
+        .http("GET", "/api/v2/notifications", Some(&alice_token), "")
+        .await;
+    assert_eq!(status, 200, "{text}");
+    let bundle: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(bundle["unread_count"].as_u64(), Some(1));
+    let listed = &bundle["notifications"][0];
+    assert_eq!(listed["id"].as_u64(), Some(data["id"].as_u64().unwrap()));
+    assert_eq!(listed["name"].as_str(), Some("channel_message"));
+    assert_eq!(
+        listed["object_id"].as_str(),
+        Some(outcome.channel.id.0.to_string().as_str())
+    );
+
+    // An idempotent retry with the same client UUID creates no second
+    // row and pushes no duplicate WebSocket event.
+    server
+        .state
+        .social
+        .as_ref()
+        .unwrap()
+        .send_private_message(bob.id, "alice", "hello alice", false, Some("ws-notify-1"))
+        .await
+        .unwrap();
+    let duplicate = tokio::time::timeout(Duration::from_millis(300), socket.next()).await;
+    assert!(duplicate.is_err(), "idempotent retry must not push twice");
+    let (_, text) = server
+        .http("GET", "/api/v2/notifications", Some(&alice_token), "")
+        .await;
+    let bundle: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(bundle["unread_count"].as_u64(), Some(1));
+
+    // Public-channel mentions also generate the verified
+    // `channel_mention` notification and push it live.
+    let channel_id = server.public_channel_id(&alice_token).await;
+    server.join(&alice_token, channel_id, &alice).await;
+    server.join(&bob_token, channel_id, &bob).await;
+    let mentioned = server
+        .state
+        .social
+        .as_ref()
+        .unwrap()
+        .send_channel_message(
+            bob.id,
+            nagoya_social::ChannelId(channel_id),
+            "@alice look",
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    let frame = tokio::time::timeout(Duration::from_secs(5), next_text(&mut socket))
+        .await
+        .expect("timed out waiting for mention notification");
+    let payload: serde_json::Value = serde_json::from_str(&frame).unwrap();
+    assert_eq!(payload["event"].as_str(), Some("new"));
+    let data = &payload["data"];
+    assert_eq!(data["name"].as_str(), Some("channel_mention"));
+    assert_eq!(data["object_type"].as_str(), Some("channel"));
+    assert_eq!(data["object_id"].as_u64(), Some(channel_id));
+    assert_eq!(data["source_user_id"].as_i64(), Some(bob.id.get() as i64));
+    assert_eq!(data["details"]["name"].as_str(), Some("#osu"));
+    assert_eq!(data["details"]["type"].as_str(), Some("public"));
+    assert_eq!(
+        data["details"]["message_id"].as_u64(),
+        Some(mentioned.message.id.0)
+    );
+
+    // Mark-read via REST clears the unread count; the rows persist.
+    server
+        .http(
+            "POST",
+            "/api/v2/notifications/mark-read",
+            Some(&alice_token),
+            "",
+        )
+        .await;
+    let (_, text) = server
+        .http("GET", "/api/v2/notifications", Some(&alice_token), "")
+        .await;
+    let bundle: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(bundle["unread_count"].as_u64(), Some(0));
+    assert_eq!(bundle["notifications"].as_array().unwrap().len(), 2);
+}

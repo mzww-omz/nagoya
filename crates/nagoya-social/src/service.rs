@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use nagoya_core::{StorageError, UserRepository};
-use nagoya_domain::{ClientPrivileges, Timestamp, UserId, Username};
+use nagoya_domain::{ClientPrivileges, Timestamp, User, UserId, Username};
 
 use crate::ports::{
     NewChannel, NewMessage, NewModerationAction, NewNotification, NewReport, SocialRepository,
@@ -841,6 +841,8 @@ impl SocialService {
                 .find_message_by_uuid(channel_id, sender_id, uuid)
                 .await?
             {
+                self.notify_message_events(&sender, &channel, &existing, None)
+                    .await;
                 return Ok(ChannelMessageOutcome {
                     message: existing,
                     channel,
@@ -876,6 +878,8 @@ impl SocialService {
             sender.username.as_str(),
             &recipients,
         );
+        self.notify_message_events(&sender, &channel, &message, None)
+            .await;
         Ok(ChannelMessageOutcome {
             message,
             channel,
@@ -928,6 +932,8 @@ impl SocialService {
                 .find_message_by_uuid(channel.id, sender_id, uuid)
                 .await?
             {
+                self.notify_message_events(&sender, &channel, &existing, Some(target.id))
+                    .await;
                 return Ok(PrivateMessageOutcome {
                     message: existing,
                     channel,
@@ -947,6 +953,8 @@ impl SocialService {
             sender.username.as_str(),
             target.id,
         );
+        self.notify_message_events(&sender, &channel, &message, Some(target.id))
+            .await;
         Ok(PrivateMessageOutcome {
             message,
             channel,
@@ -1426,6 +1434,127 @@ impl SocialService {
         }
     }
 
+    // --- notification generation (v0.7.0 follow-up) ----------------------
+
+    /// Generate the verified osu-web message notifications:
+    ///
+    /// - `channel_message` for PM messages (osu-web `ChannelMessage` /
+    ///   `Message::dispatchNotification` on `pm` channels; details
+    ///   `title` truncated to 36 chars, `type`, `cover_url`, `username`);
+    /// - `channel_mention` for public-channel messages containing an
+    ///   `@username` mention (osu-web `ChannelMention`; details include
+    ///   `message_id` and `name`, title truncated to 200 chars).
+    ///
+    /// Generation is best-effort (upstream dispatches an asynchronous
+    /// job after commit): a notification failure never fails the message
+    /// send. The recipient-scoped idempotency key (`chat-message:<id>`)
+    /// makes retries duplicate-free, and the persisted row is the
+    /// reconnect catch-up source.
+    async fn notify_message_events(
+        &self,
+        sender: &User,
+        channel: &SocialChannel,
+        message: &ChatMessage,
+        pm_target: Option<UserId>,
+    ) {
+        if is_chat_command(&message.content) {
+            return;
+        }
+        let cover_url = format!("https://a.ppy.sh/{}", sender.id.get());
+        match channel.kind {
+            ChannelKind::Pm => {
+                let target = pm_target.or_else(|| {
+                    channel
+                        .pm_participants()
+                        .map(|(a, b)| if a == sender.id { b } else { a })
+                });
+                let Some(target) = target else { return };
+                if target == sender.id {
+                    return;
+                }
+                let details = serde_json::json!({
+                    "title": truncate_chars(&message.content, 36),
+                    "type": channel.kind.as_str(),
+                    "cover_url": cover_url,
+                    "username": sender.username.as_str(),
+                })
+                .to_string();
+                if let Err(err) = self
+                    .notify_user(&NewNotification {
+                        user_id: target,
+                        name: "channel_message".to_owned(),
+                        object_type: Some("channel".to_owned()),
+                        object_id: Some(channel.id.0 as i64),
+                        source_user_id: Some(sender.id),
+                        details,
+                        idempotency_key: Some(format!("chat-message:{}", message.id.0)),
+                        created_at: message.sent_at,
+                    })
+                    .await
+                {
+                    tracing::debug!(
+                        ?err,
+                        channel_id = channel.id.0,
+                        "channel_message notification skipped"
+                    );
+                }
+            }
+            ChannelKind::Public => {
+                let Some(mentioned) = parse_channel_mention(&message.content) else {
+                    return;
+                };
+                let target = match self.users.find_user_by_name(mentioned).await {
+                    Ok(Some(stored)) => stored.user,
+                    Ok(None) => return,
+                    Err(err) => {
+                        tracing::warn!(?err, "mention lookup failed");
+                        return;
+                    }
+                };
+                if target.id == sender.id || target.restricted {
+                    return;
+                }
+                match self.repo.is_blocked(target.id, sender.id).await {
+                    Ok(true) => return,
+                    Ok(false) => {}
+                    Err(err) => {
+                        tracing::warn!(?err, "mention block check failed");
+                        return;
+                    }
+                }
+                let details = serde_json::json!({
+                    "title": truncate_chars(&message.content, 200),
+                    "type": channel.kind.as_str(),
+                    "cover_url": cover_url,
+                    "username": sender.username.as_str(),
+                    "message_id": message.id.0,
+                    "name": channel.name,
+                })
+                .to_string();
+                if let Err(err) = self
+                    .notify_user(&NewNotification {
+                        user_id: target.id,
+                        name: "channel_mention".to_owned(),
+                        object_type: Some("channel".to_owned()),
+                        object_id: Some(channel.id.0 as i64),
+                        source_user_id: Some(sender.id),
+                        details,
+                        idempotency_key: Some(format!("chat-message:{}", message.id.0)),
+                        created_at: message.sent_at,
+                    })
+                    .await
+                {
+                    tracing::debug!(
+                        ?err,
+                        channel_id = channel.id.0,
+                        "channel_mention notification skipped"
+                    );
+                }
+            }
+            ChannelKind::Private => {}
+        }
+    }
+
     // --- notifications (v0.6.0) ------------------------------------------
 
     /// Create a persistent notification for a user.
@@ -1485,7 +1614,13 @@ impl SocialService {
         if !details_is_object {
             return Err(SocialError::InvalidNotificationDetails);
         }
-        Ok(self.repo.add_notification(&new).await?)
+        let notification = self.repo.add_notification(&new).await?;
+        // Push the stored notification to online sessions (lazer
+        // `new` WebSocket event / NewPrivateNotificationEvent). The
+        // REST bundle remains the persisted reconnect catch-up path.
+        self.router
+            .deliver_notification(notification.user_id, notification.clone());
+        Ok(notification)
     }
 
     /// A user's notifications, newest first. Users only ever see their
@@ -1536,6 +1671,60 @@ impl SocialService {
         self.load_social_user(user_id).await?;
         Ok(self.repo.mark_all_notifications_read(user_id).await?)
     }
+}
+
+/// osu-web `Message::isUserCommand` (`/^![^ !]/`).
+fn is_chat_command(content: &str) -> bool {
+    let mut chars = content.chars();
+    match (chars.next(), chars.next()) {
+        (Some('!'), Some(next)) => next != ' ' && next != '!',
+        _ => false,
+    }
+}
+
+/// osu-web `truncate($text, $limit)` (character count, `...` suffix).
+fn truncate_chars(text: &str, limit: usize) -> String {
+    let count = text.chars().count();
+    if count <= limit {
+        return text.to_owned();
+    }
+    if limit <= 3 {
+        return ".".repeat(limit);
+    }
+    let mut out: String = text.chars().take(limit - 3).collect();
+    out.push_str("...");
+    out
+}
+
+/// osu-web `Message::mention()`: the first `@username` mention where
+/// the username uses `[A-Za-z0-9-\[\]_]` and is 3..=15 characters,
+/// preceded by start-of-string, whitespace or one of `'",./`.
+fn parse_channel_mention(content: &str) -> Option<&str> {
+    let chars: Vec<(usize, char)> = content.char_indices().collect();
+    let allowed_prefix = |c: char| c.is_whitespace() || matches!(c, '\'' | '"' | ',' | '.' | '/');
+    for (index, (byte_index, ch)) in chars.iter().enumerate() {
+        if *ch != '@' {
+            continue;
+        }
+        if index > 0 && !allowed_prefix(chars[index - 1].1) {
+            continue;
+        }
+        let start = byte_index + 1;
+        let mut end = start;
+        let mut length = 0usize;
+        for (_, c) in &chars[index + 1..] {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '[' | ']' | '_') {
+                end += c.len_utf8();
+                length += 1;
+            } else {
+                break;
+            }
+        }
+        if (3..=15).contains(&length) {
+            return Some(&content[start..end]);
+        }
+    }
+    None
 }
 
 #[cfg(test)]

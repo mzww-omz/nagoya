@@ -31,7 +31,7 @@ use std::sync::Mutex;
 
 use nagoya_domain::{SessionId, UserId};
 
-use crate::types::{ChannelId, ChatMessage, MessageId};
+use crate::types::{ChannelId, ChatMessage, Notification, NotificationId};
 
 /// Maximum events queued per session before the oldest are dropped.
 /// Bounded resource consumption (project requirements §11).
@@ -75,15 +75,22 @@ pub enum SocialEvent {
     ChannelJoined {
         channel: crate::types::SocialChannel,
     },
+    /// A persistent personal notification was created for this user
+    /// (`NewPrivateNotificationEvent`, lazer notifications WebSocket
+    /// `new` event). Gateways deliver the stored notification payload;
+    /// it is also available through the REST bundle (reconnect catch-up).
+    Notification { notification: Notification },
 }
 
 impl SocialEvent {
-    /// The message ID for dedup purposes, when the event carries one.
-    fn message_id(&self) -> Option<MessageId> {
+    /// The dedup key for queue de-duplication (kind tag + id), when the
+    /// event carries one.
+    fn dedup_key(&self) -> Option<(u8, u64)> {
         match self {
             Self::ChannelMessage { message, .. } | Self::PrivateMessage { message, .. } => {
-                Some(message.id)
+                Some((0, message.id.0))
             }
+            Self::Notification { notification } => Some((1, notification.id.0)),
             Self::KickedFromChannel { .. }
             | Self::ChannelInfoUpdated { .. }
             | Self::ChannelJoined { .. } => None,
@@ -104,11 +111,18 @@ pub struct DeliveryReport {
     pub dropped_queued: u64,
 }
 
+/// Bounded memory of recently delivered notification IDs per session
+/// outbox, so an idempotent notification-creation retry cannot push the
+/// same notification event twice to an online listener.
+const SEEN_NOTIFICATIONS_LIMIT: usize = 128;
+
 #[derive(Debug, Default)]
 struct Outbox {
     queue: VecDeque<SocialEvent>,
     /// Cumulative drops since the last drain (gateway warning signal).
     dropped: u64,
+    /// Recently delivered notification IDs (bounded).
+    seen_notifications: VecDeque<NotificationId>,
 }
 
 /// The result of pushing one event into an outbox.
@@ -123,10 +137,15 @@ enum Push {
 
 impl Outbox {
     fn push(&mut self, event: SocialEvent) -> Push {
-        // Duplicate delivery prevention: never queue the same message
-        // ID twice in one outbox.
-        if let Some(id) = event.message_id() {
-            if self.queue.iter().any(|e| e.message_id() == Some(id)) {
+        // Duplicate delivery prevention: never queue the same message /
+        // notification ID twice in one outbox.
+        if let Some(id) = event.dedup_key() {
+            if self.queue.iter().any(|e| e.dedup_key() == Some(id)) {
+                return Push::Duplicate;
+            }
+        }
+        if let SocialEvent::Notification { notification } = &event {
+            if self.seen_notifications.contains(&notification.id) {
                 return Push::Duplicate;
             }
         }
@@ -135,6 +154,12 @@ impl Outbox {
             self.queue.pop_front();
             self.dropped = self.dropped.saturating_add(1);
             result = Push::QueuedWithDrop;
+        }
+        if let SocialEvent::Notification { notification } = &event {
+            if self.seen_notifications.len() >= SEEN_NOTIFICATIONS_LIMIT {
+                self.seen_notifications.pop_front();
+            }
+            self.seen_notifications.push_back(notification.id);
         }
         self.queue.push_back(event);
         result
@@ -276,6 +301,44 @@ impl MessageRouter {
         self.fanout(&[user_id], event)
     }
 
+    /// Enqueue a persistent notification event into the recipient's
+    /// online sessions (`NewPrivateNotificationEvent`).
+    pub fn deliver_notification(
+        &self,
+        user_id: UserId,
+        notification: Notification,
+    ) -> DeliveryReport {
+        self.fanout(&[user_id], SocialEvent::Notification { notification })
+    }
+
+    /// Re-insert events at the front of a session's outbox in their
+    /// original order (used by the notifications socket to defer chat
+    /// events until `chat.start` while delivering notification events
+    /// immediately).
+    pub fn requeue_front(&self, session_id: SessionId, events: Vec<SocialEvent>) {
+        if events.is_empty() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(user_id) = inner.session_user.get(&session_id).copied() else {
+            return;
+        };
+        let Some(outbox) = inner
+            .by_user
+            .get_mut(&user_id)
+            .and_then(|sessions| sessions.get_mut(&session_id))
+        else {
+            return;
+        };
+        for event in events.into_iter().rev() {
+            outbox.queue.push_front(event);
+        }
+        while outbox.queue.len() > MAX_QUEUED_EVENTS {
+            outbox.queue.pop_front();
+            outbox.dropped = outbox.dropped.saturating_add(1);
+        }
+    }
+
     fn fanout(&self, recipients: &[UserId], event: SocialEvent) -> DeliveryReport {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut report = DeliveryReport::default();
@@ -334,7 +397,7 @@ impl MessageRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::ChannelId;
+    use crate::types::{ChannelId, MessageId};
     use nagoya_domain::Timestamp;
 
     fn msg(id: u64, sender: i32) -> ChatMessage {
