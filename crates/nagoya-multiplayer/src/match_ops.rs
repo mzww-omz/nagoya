@@ -8,6 +8,7 @@ use nagoya_domain::{
     SlotState, Timestamp, UserId,
 };
 
+use crate::events::{NewRoomEvent, RoomEventDetail, RoomEventType};
 use crate::ports::{NewMatchResult, NewRoomChatMessage};
 use crate::router::MultiplayerEvent;
 use crate::service::{BucketKind, MultiplayerError, MultiplayerService};
@@ -26,7 +27,7 @@ impl MultiplayerService {
         now: Timestamp,
     ) -> Result<Timestamp, MultiplayerError> {
         self.load_user(actor).await?;
-        let (participants, starts_at, countdown_id) = {
+        let (participants, starts_at, countdown_id, room_kind, playlist_item_id, detail) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room) = inner.rooms.get_mut(&room_id) else {
                 return Err(MultiplayerError::NotFound);
@@ -61,7 +62,17 @@ impl MultiplayerService {
             });
             room.last_activity = now;
             let participants = room.participant_ids();
-            (participants, starts_at, countdown_id)
+            let room_kind = room.settings.kind;
+            let playlist_item_id = room.current_item_id;
+            let detail = Self::match_started_detail(room);
+            (
+                participants,
+                starts_at,
+                countdown_id,
+                room_kind,
+                playlist_item_id,
+                detail,
+            )
         };
         self.router.deliver(
             &participants,
@@ -71,6 +82,17 @@ impl MultiplayerService {
                 countdown_id,
             },
         );
+        if room_kind == nagoya_domain::RoomKind::Realtime {
+            self.log_room_event(NewRoomEvent {
+                room_id,
+                event_type: RoomEventType::GameStarted,
+                playlist_item_id,
+                user_id: None,
+                detail: Some(RoomEventDetail::MatchStarted(detail)),
+                created_at: now,
+            })
+            .await;
+        }
         Ok(starts_at)
     }
 
@@ -182,7 +204,7 @@ impl MultiplayerService {
         now: Timestamp,
     ) -> Result<(), MultiplayerError> {
         self.load_user(actor).await?;
-        let (participants, snapshot) = {
+        let (participants, snapshot, room_kind, playlist_item_id) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room) = inner.rooms.get_mut(&room_id) else {
                 return Err(MultiplayerError::NotFound);
@@ -200,8 +222,10 @@ impl MultiplayerService {
             room.last_activity = now;
             let participants = room.participant_ids();
             let snapshot = room.snapshot();
+            let room_kind = room.settings.kind;
+            let playlist_item_id = room.current_item_id;
             inner.pending_results.remove(&room_id);
-            (participants, snapshot)
+            (participants, snapshot, room_kind, playlist_item_id)
         };
         self.router
             .deliver(&participants, MultiplayerEvent::MatchAborted { room_id });
@@ -213,6 +237,17 @@ impl MultiplayerService {
         );
         self.router
             .deliver_lobby(MultiplayerEvent::RoomUpdated { room: snapshot });
+        if room_kind == nagoya_domain::RoomKind::Realtime {
+            self.log_room_event(NewRoomEvent {
+                room_id,
+                event_type: RoomEventType::GameAborted,
+                playlist_item_id,
+                user_id: None,
+                detail: None,
+                created_at: now,
+            })
+            .await;
+        }
         Ok(())
     }
 
@@ -498,7 +533,7 @@ impl MultiplayerService {
         room_id: RoomId,
         now: Timestamp,
     ) -> Result<Option<MatchResult>, MultiplayerError> {
-        let (participants, new_result) = {
+        let (participants, new_result, room_kind, playlist_item_id) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room) = inner.rooms.get_mut(&room_id) else {
                 return Ok(None);
@@ -526,8 +561,10 @@ impl MultiplayerService {
             room.phase = MatchPhase::Results;
             room.last_activity = now;
             let participants = room.participant_ids();
+            let room_kind = room.settings.kind;
+            let playlist_item_id = room.current_item_id;
             inner.pending_results.insert(room_id, new_result.clone());
-            (participants, new_result)
+            (participants, new_result, room_kind, playlist_item_id)
         };
         match self.repo.record_match_result(&new_result).await {
             Ok(result) => {
@@ -542,6 +579,17 @@ impl MultiplayerService {
                         result: result.clone(),
                     },
                 );
+                if room_kind == nagoya_domain::RoomKind::Realtime {
+                    self.log_room_event(NewRoomEvent {
+                        room_id,
+                        event_type: RoomEventType::GameCompleted,
+                        playlist_item_id,
+                        user_id: None,
+                        detail: None,
+                        created_at: now,
+                    })
+                    .await;
+                }
                 Ok(Some(result))
             }
             Err(err) => {
@@ -650,7 +698,7 @@ impl MultiplayerService {
         user_id: UserId,
         now: Timestamp,
     ) -> Result<(), MultiplayerError> {
-        let (room_id, participants, new_host, slot) = {
+        let (room_id, participants, new_host, slot, room_kind) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room_id) = inner.user_room.get(&user_id).copied() else {
                 return Ok(());
@@ -677,7 +725,8 @@ impl MultiplayerService {
                 }
             }
             let participants = room.participant_ids();
-            (room_id, participants, new_host, slot)
+            let room_kind = room.settings.kind;
+            (room_id, participants, new_host, slot, room_kind)
         };
         // Host transfer notification before the slot update, so the new
         // host receives the transfer packet (S50) before the updated
@@ -696,6 +745,19 @@ impl MultiplayerService {
             &participants,
             MultiplayerEvent::SlotUpdated { room_id, slot },
         );
+        if let Some(new_host) = new_host {
+            if room_kind == nagoya_domain::RoomKind::Realtime {
+                self.log_room_event(NewRoomEvent {
+                    room_id,
+                    event_type: RoomEventType::HostChanged,
+                    playlist_item_id: None,
+                    user_id: Some(new_host),
+                    detail: None,
+                    created_at: now,
+                })
+                .await;
+            }
+        }
         Ok(())
     }
 
@@ -814,19 +876,20 @@ impl MultiplayerService {
             for action in actions {
                 match action {
                     Action::CloseRoom => {
-                        let (participants, name) = {
+                        let (participants, name, room_kind) = {
                             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                             let Some(room) = inner.rooms.get(&room_id) else {
                                 continue;
                             };
                             let participants = room.participant_ids();
                             let name = room.settings.name.clone();
+                            let room_kind = room.settings.kind;
                             for user_id in &participants {
                                 inner.user_room.remove(user_id);
                             }
                             inner.rooms.remove(&room_id);
                             inner.pending_results.remove(&room_id);
-                            (participants, name)
+                            (participants, name, room_kind)
                         };
                         let _ = self.repo.delete_room_chat(room_id).await;
                         self.router.deliver(
@@ -838,6 +901,17 @@ impl MultiplayerService {
                         );
                         self.router
                             .deliver_lobby(MultiplayerEvent::RoomClosed { room_id, name });
+                        if room_kind == nagoya_domain::RoomKind::Realtime {
+                            self.log_room_event(NewRoomEvent {
+                                room_id,
+                                event_type: RoomEventType::RoomDisbanded,
+                                playlist_item_id: None,
+                                user_id: None,
+                                detail: None,
+                                created_at: now,
+                            })
+                            .await;
+                        }
                         report.closed_rooms += 1;
                     }
                     Action::RemovePlayer(user_id) => {
@@ -872,19 +946,32 @@ impl MultiplayerService {
         for (room_id, new_result) in pending {
             match self.repo.record_match_result(&new_result).await {
                 Ok(result) => {
-                    let participants = {
+                    let (participants, room_kind, playlist_item_id) = {
                         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                         inner.pending_results.remove(&room_id);
-                        inner
-                            .rooms
-                            .get(&room_id)
-                            .map(MultiplayerRoom::participant_ids)
-                            .unwrap_or_default()
+                        let room = inner.rooms.get(&room_id);
+                        (
+                            room.map(MultiplayerRoom::participant_ids)
+                                .unwrap_or_default(),
+                            room.map(|room| room.settings.kind),
+                            room.and_then(|room| room.current_item_id),
+                        )
                     };
                     self.router.deliver(
                         &participants,
                         MultiplayerEvent::MatchCompleted { room_id, result },
                     );
+                    if room_kind == Some(nagoya_domain::RoomKind::Realtime) {
+                        self.log_room_event(NewRoomEvent {
+                            room_id,
+                            event_type: RoomEventType::GameCompleted,
+                            playlist_item_id,
+                            user_id: None,
+                            detail: None,
+                            created_at: now,
+                        })
+                        .await;
+                    }
                     report.flushed_results += 1;
                 }
                 Err(err) => {

@@ -577,6 +577,95 @@ fn lookup_set_json(set: &BeatmapSetMetadata) -> Value {
     body
 }
 
+/// Maximum number of IDs honored by the batch endpoint (osu-web
+/// `BeatmapsController@index` slices to 50; the client enforces the
+/// same bound in `GetBeatmapsRequest`).
+const MAX_BATCH_BEATMAP_IDS: usize = 50;
+
+/// Parse `ids[]` values from a raw query string, both raw and
+/// percent-encoded bracket keys. `form_urlencoded` would collapse
+/// repeated keys, so the pairs are scanned directly; values are
+/// integer IDs and malformed entries are ignored (matching osu-web's
+/// `get_arr(..., 'get_int')`). The list is bounded to 50 entries.
+fn parse_batch_ids(raw_query: Option<&str>) -> Vec<u64> {
+    let Some(raw) = raw_query else {
+        return Vec::new();
+    };
+    let mut ids = Vec::new();
+    for pair in raw.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let is_ids_key = key == "ids[]" || key == "ids%5B%5D" || key == "ids%5b%5d" || key == "ids";
+        if !is_ids_key {
+            continue;
+        }
+        if let Ok(id) = value.parse::<u64>() {
+            if BeatmapId::new(id).is_some() && !ids.contains(&id) {
+                ids.push(id);
+                if ids.len() >= MAX_BATCH_BEATMAP_IDS {
+                    break;
+                }
+            }
+        }
+    }
+    ids
+}
+
+/// `GET /api/v2/beatmaps?ids[]=…` — batch beatmap lookup.
+///
+/// Contract (ppy/osu @ `88a1332` `GetBeatmapsRequest`/
+/// `GetBeatmapsResponse`; ppy/osu-web @ `110e9d0`
+/// `BeatmapsController@index`): up to 50 IDs, response
+/// `{"beatmaps": [APIBeatmap…]}` ordered by beatmap ID, each carrying
+/// the nested `beatmapset` include the client uses to render room and
+/// playlist metadata. Unknown IDs are omitted; provider outages fail
+/// honestly with 503.
+pub async fn get_beatmaps(
+    State(state): State<Arc<LazerGatewayState>>,
+    axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
+) -> Response {
+    let Some(provider) = state.beatmaps.as_ref() else {
+        return error_response(StatusCode::NOT_FOUND, "beatmap lookup is not configured");
+    };
+    let mut ids = parse_batch_ids(raw_query.as_deref());
+    ids.sort_unstable();
+
+    let mut beatmaps = Vec::with_capacity(ids.len());
+    for id in ids {
+        let Some(beatmap_id) = BeatmapId::new(id) else {
+            continue;
+        };
+        match provider.beatmap_by_id(beatmap_id).await {
+            Ok(metadata) => beatmaps.push(metadata),
+            Err(BeatmapLookupError::Unknown) => {}
+            Err(err) => return lookup_error(err),
+        }
+    }
+    beatmaps.sort_by_key(|metadata| metadata.beatmap_id.get());
+
+    let mut body = Vec::with_capacity(beatmaps.len());
+    for metadata in &beatmaps {
+        let mut item = beatmap_json(metadata);
+        if let Some(updated) = metadata.last_updated {
+            item["last_updated"] =
+                json!(format!("{}+00:00", crate::me::unix_to_iso(updated.unix())));
+        }
+        // The batch response includes the full beatmapset so rooms and
+        // playlists can render title/artist/creator metadata.
+        if let Some(sets) = state.beatmap_sets.as_ref() {
+            if let Ok(set) = sets.set_by_id(metadata.beatmapset_id).await {
+                if let Some(creator) = set.creator_user_id {
+                    item["user_id"] = json!(creator.get());
+                }
+                item["beatmapset"] = beatmap_set_json(&set);
+            }
+        }
+        body.push(item);
+    }
+    (StatusCode::OK, Json(json!({ "beatmaps": body }))).into_response()
+}
+
 /// `GET /api/v2/beatmaps/lookup` — resolve one beatmap by online ID or
 /// the MD5 checksum of its .osu file.
 ///

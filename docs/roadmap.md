@@ -529,14 +529,43 @@ flows **NOT TESTED** (v0.7.0 section in
       honest errors, honest `has_more`, restricted-user policy,
       details validation, idempotent creation with migration 0014,
       retention prune port).
+- [x] Batch beatmap lookup `GET /api/v2/beatmaps?ids[]=…`
+      (v0.7.0 follow-up): up to 50 IDs, `{beatmaps}` with nested
+      beatmapset metadata, unknown IDs omitted, honest 503 on
+      provider outage; addresses the actual-client room-metadata
+      404 observed in the v0.7.0 lab run.
 - [ ] P1 cross-client interoperability verification — both gateways
       share one service/router, but wire-level interop is NOT claimed
       without actual-client verification.
-- [ ] P1 notification generation wiring (invite/report →
-      `notify_user` at the composition root) — port exists, wiring
-      deferred.
-- [ ] Room score token/submission, leaderboard and events REST routes
-      — deferred (solo score pipeline exists).
+- [x] P1 notification generation (v0.7.0 follow-up): verified
+      `channel_message` (PM) and `channel_mention` (public) generation
+      with per-message idempotency, filters and best-effort semantics;
+      WebSocket `new` event push via `NewPrivateNotificationEvent`
+      with per-session dedup and REST bundle reconnect catch-up.
+      `room_invite`/`report_resolved` persistent types remain
+      ungenerated (no verified client contract/payload).
+- [x] Room score token/submission, high-score listing/detail/user and
+      leaderboard REST routes (v0.7.0 follow-up): atomic attempt limits,
+      mod validation before storage, durable high scores/links
+      (migration 0015), idempotent completion; 3 HTTP integration
+      scenarios.
+- [x] Room events REST route (`GET /api/v2/rooms/{room}/events`)
+      (v0.7.0 follow-up): typed durable events (migration 0016, memory +
+      PostgreSQL), lifecycle hooks, ordering/pagination, visibility and
+      422 for playlist rooms; 2 HTTP integration scenarios + real
+      PostgreSQL persistence/pagination/restart test. Closed ephemeral rooms keep durable
+      rows but answer 404 via REST (documented deviation).
+- [x] Real PostgreSQL verification (v0.7.0 follow-up): disposable
+      PostgreSQL 18 instance, clean migrations 0001–0016, automated
+      0014→0016 upgrade with legacy data preserved, all storage
+      integration tests green (11 `multiplayer_postgres` DB-backed
+      tests incl. concurrent attempt/completion idempotency). Evidence:
+      `docs/verification/v0.7.0-backend-verification.md`.
+- [x] Backend correctness audit fixes (v0.7.0 follow-up): PostgreSQL
+      attempt-limit advisory lock, private-room score/leaderboard
+      visibility, mention parser parity, duplicate event query removed.
+- [ ] Actual-client verification of room events/notifications/full match
+      journey — NOT TESTED in the follow-up session (no lab run).
 - [ ] Actual-client verification of multiplayer flows (stable match
       UI, lazer lounge/hub) — NOT TESTED; requires a laboratory run.
 

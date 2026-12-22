@@ -122,10 +122,8 @@ async fn handle_socket(
                 }
             }
             _ = interval.tick() => {
-                if !chat_active.load(Ordering::SeqCst) {
-                    continue;
-                }
-                if let Err(err) = flush_outbox(&state, &social, &session, &mut socket).await {
+                let chat_active = chat_active.load(Ordering::SeqCst);
+                if let Err(err) = flush_outbox(&state, &social, &session, &mut socket, chat_active).await {
                     debug!(%user_id, %err, "socket send failed");
                     break;
                 }
@@ -146,6 +144,7 @@ async fn flush_outbox(
     social: &Arc<nagoya_social::SocialService>,
     session: &PlayerSession,
     socket: &mut WebSocket,
+    chat_active: bool,
 ) -> Result<(), axum::Error> {
     let (events, dropped) = social.router().drain(session.id);
     if dropped > 0 {
@@ -154,6 +153,26 @@ async fn flush_outbox(
     if events.is_empty() {
         return Ok(());
     }
+    let events = if chat_active {
+        events
+    } else {
+        // Chat events wait for `chat.start` (existing actual-client
+        // contract), but personal notification events (`new`) are
+        // delivered whenever the socket is connected.
+        let mut notifications = Vec::new();
+        let mut deferred = Vec::new();
+        for event in events {
+            match event {
+                SocialEvent::Notification { .. } => notifications.push(event),
+                other => deferred.push(other),
+            }
+        }
+        social.router().requeue_front(session.id, deferred);
+        if notifications.is_empty() {
+            return Ok(());
+        }
+        notifications
+    };
 
     // Moderated-channel lookup for message kind mapping (one bounded
     // query per batch, mirroring the REST updates endpoint).
@@ -172,6 +191,7 @@ async fn flush_outbox(
     let mut users: BTreeMap<i32, String> = BTreeMap::new();
     let mut parts = Vec::new();
     let mut joins = Vec::new();
+    let mut notifications = Vec::new();
     for event in events {
         match event {
             SocialEvent::ChannelMessage { message, .. }
@@ -205,6 +225,9 @@ async fn flush_outbox(
                         .await;
                 joins.push(json);
             }
+            SocialEvent::Notification { notification } => {
+                notifications.push(notification_event_json(&notification));
+            }
         }
     }
 
@@ -236,5 +259,33 @@ async fn flush_outbox(
             .send(Message::Text(payload.to_string().into()))
             .await?;
     }
+    for data in notifications {
+        // ppy/osu @ 88a1332 NewPrivateNotificationEvent /
+        // osu-web NewPrivateNotificationEvent::broadcastAs() == "new".
+        let payload = json!({ "event": "new", "data": data });
+        socket
+            .send(Message::Text(payload.to_string().into()))
+            .await?;
+    }
     Ok(())
+}
+
+/// `NewPrivateNotificationEvent` payload (`NotificationTransformer`
+/// field names; object_id/source_user_id are numeric in the socket
+/// contract, unlike the REST bundle's string object_id).
+fn notification_event_json(notification: &nagoya_social::Notification) -> serde_json::Value {
+    json!({
+        "id": notification.id.0,
+        "name": notification.name,
+        "created_at": format!(
+            "{}+00:00",
+            crate::me::unix_to_iso(notification.created_at.unix())
+        ),
+        "object_type": notification.object_type,
+        "object_id": notification.object_id,
+        "source_user_id": notification.source_user_id.map(|id| id.get()),
+        "is_read": notification.is_read,
+        "details": serde_json::from_str::<serde_json::Value>(&notification.details)
+            .unwrap_or_else(|_| json!({})),
+    })
 }

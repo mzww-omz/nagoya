@@ -169,6 +169,20 @@ fn map_error(err: &MultiplayerError) -> CompletionResult {
         ),
         Settings(e) => hub_error("InvalidStateException", &e.to_string()),
         Playlist(e) => hub_error("InvalidStateException", &e.to_string()),
+        RoomEnded => hub_error("InvalidStateException", "Room has already ended."),
+        MaxAttemptsReached => hub_error(
+            "InvalidStateException",
+            "You have reached the maximum number of tries allowed.",
+        ),
+        ScoreSubmissionClosed => hub_error(
+            "InvalidStateException",
+            "Room is no longer accepting scores.",
+        ),
+        ScoreSubmissionRejected(message) => hub_error("InvalidStateException", message),
+        EventsUnsupported => hub_error(
+            "InvalidStateException",
+            "retrieving events is only supported for realtime rooms",
+        ),
         Storage(_) => hub_error("InvalidStateException", "Internal storage error."),
     };
     CompletionResult::Error(message)

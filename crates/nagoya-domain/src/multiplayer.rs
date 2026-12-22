@@ -423,6 +423,8 @@ pub struct PlaylistItem {
     pub freestyle: bool,
     /// Whether the item was already played and left the queue.
     pub expired: bool,
+    /// When the item was added to the room.
+    pub created_at: Timestamp,
     /// Position in the queue (undefined for expired items).
     pub playlist_order: u16,
     /// When the item was played, once expired.

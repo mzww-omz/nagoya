@@ -23,6 +23,56 @@ amendments and ADR-0018.
 
 ### Added
 
+- **Realtime room event log** (v0.7.0 follow-up):
+  `GET /api/v2/rooms/{room}/events` per osu-web `RoomsController@events`
+  / `RealtimeRoomEventTransformer` and osu-server-spectator
+  `MultiplayerEventDispatcher`: typed events (`room_created`,
+  `room_disbanded`, `player_joined`, `player_left`, `player_kicked`,
+  `host_changed`, `game_started` with `room_type`/`slots`/`teams`
+  detail, `game_aborted`, `game_completed`), durable memory +
+  PostgreSQL repository (migration 0016), ascending event ordering,
+  `limit` clamp 1..101, `after` precedence over `before`, private-room
+  visibility matching room details and 422 for playlist rooms.
+  Response includes referenced `beatmaps`/`beatmapsets`, `playlist_items`
+  with `details` and `scores`, base `room`, and referenced `users`.
+  2 HTTP integration scenarios + real PostgreSQL persistence test.
+  Closed ephemeral rooms retain durable event rows but answer 404 via
+  REST (documented deviation).
+- **Verified notification generation and live push** (v0.7.0
+  follow-up): PM messages generate `channel_message` notifications and
+  public-channel `@username` mentions generate `channel_mention`
+  notifications per osu-web `Message::dispatchNotification` /
+  `ChannelMessage` / `ChannelMention` (fields, truncation, command,
+  self/unknown/block/private filters), recipient-scoped idempotency
+  per message, best-effort after-commit semantics and reconciliation on
+  idempotent sends. `notify_user` now enqueues `SocialEvent::Notification`;
+  the notifications WebSocket delivers `{event: "new", data}` as
+  `NewPrivateNotificationEvent` regardless of `chat.start` with
+  per-session dedup, while the REST bundle remains the reconnect
+  catch-up path. Unverified `room_invite`/`report_resolved` persistent
+  rows are deliberately not invented.
+- **Room playlist scoring and leaderboard** (v0.7.0 follow-up):
+  `POST/PUT/GET /api/v2/rooms/{room}/playlist/{item}/scores…`
+  (token creation, idempotent submission, high-score listing,
+  score detail with `scores_around`, user best) and
+  `GET /api/v2/rooms/{room}/leaderboard` (`UserScoreAggregate`),
+  backed by shared service validation in `nagoya-multiplayer` and
+  migration 0015 (memory + PostgreSQL adapters). Attempt limits are
+  enforced atomically, required/allowed mods are validated before
+  score storage, freestyle set membership is resolved through the
+  beatmap provider, playlist rooms ignore failed high scores and
+  realtime rooms accept them, and high scores replace only on strictly
+  higher `total_score`. 3 HTTP integration scenarios.
+
+- **Batch beatmap lookup** (v0.7.0 follow-up):
+  `GET /api/v2/beatmaps?ids[]=…` (trailing slash included) per
+  `GetBeatmapsRequest`/`GetBeatmapsResponse` and osu-web
+  `BeatmapsController@index`: up to 50 IDs, response
+  `{"beatmaps": [...]}` ordered by beatmap ID with nested
+  `beatmapset` metadata; unknown/malformed IDs omitted; provider
+  outage answers 503. Addresses the actual-client 404 that degraded
+  multiplayer room beatmap metadata.
+
 - **Lazer SignalR `/multiplayer` hub** (P0): negotiate + WebSocket +
   MessagePack on the shared protocol-independent `MultiplayerService`
   (no separate lazer domain model). Methods: CreateRoom, JoinRoom(+
@@ -82,6 +132,30 @@ amendments and ADR-0018.
   Fixed with atomic `create_room_with_playlist` (no per-item pushes
   at creation; hub and REST create both use it), regression-tested,
   and re-verified with the actual client (room creates and renders).
+
+- **v0.7.0 follow-up correctness fixes**: PostgreSQL room-score
+  attempt limits serialized per (room, user) to close a concurrent
+  over-limit race; private-room playlist scores/leaderboard visibility
+  aligned with room details; channel-mention parser aligned with
+  osu-web first-match semantics; duplicate score-link query removed
+  from the room-events response builder; gateway test temporary
+  directories made collision-free under parallel test execution.
+
+### Verification (v0.7.0 follow-up, release readiness)
+
+- **Real PostgreSQL verification (PASS)**: disposable
+  `postgres:18-alpine` instance; clean migrations 0001–0016 and
+  automated upgrade 0014→0016 with legacy data preserved; full
+  `cargo test -p nagoya-storage --all-features` green (11
+  `multiplayer_postgres` database-backed tests including concurrent
+  attempt limits/completions and notification idempotency). Details:
+  `docs/verification/v0.7.0-backend-verification.md`.
+- **Audit fixes**: PostgreSQL attempt-limit race fixed with a
+  transaction advisory lock; private-room score/leaderboard visibility
+  aligned with room details; mention parsing matched to upstream
+  first-match semantics; duplicate event score-link query removed.
+- **Actual-client verification**: NOT TESTED in this follow-up session;
+  no production-readiness claim.
 
 ### Notification defect fixes (detail, merged from `fix/v07-notifications`)
 

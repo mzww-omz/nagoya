@@ -107,6 +107,7 @@ fn encode_playlist_item_matches_fixture_bytes() {
         allowed_mods: vec!["HD".to_owned()],
         freestyle: false,
         expired: false,
+        created_at: nagoya_domain::Timestamp::from_unix(0),
         playlist_order: 0,
         played_at: None,
         star_rating: 4.25,

@@ -69,6 +69,13 @@ pub(crate) struct MultiplayerInner {
     /// Ordered chat message IDs per room (ascending).
     pub(crate) chat_ids_by_room: HashMap<u64, Vec<u64>>,
     pub(crate) next_chat_id: u64,
+    /// Room score token links keyed by core score token id.
+    pub(crate) score_links_by_token: HashMap<u64, nagoya_multiplayer::RoomScoreLink>,
+    /// Playlist high-score / attempt rows keyed by (room, item, user).
+    pub(crate) high_scores_by_key: HashMap<(u64, u64, i32), nagoya_multiplayer::PlaylistHighScore>,
+    /// Durable room events, ordered by monotonically increasing id.
+    pub(crate) room_events: Vec<nagoya_multiplayer::RoomEvent>,
+    pub(crate) next_room_event_id: u64,
 }
 
 /// In-memory social state (v0.3.0). Kept separate from the account /
@@ -140,6 +147,7 @@ impl MemoryStorage {
                 multiplayer: MultiplayerInner {
                     next_match_result_id: 1,
                     next_chat_id: 1,
+                    next_room_event_id: 1,
                     ..MultiplayerInner::default()
                 },
                 ..Inner::default()

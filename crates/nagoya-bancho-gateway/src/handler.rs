@@ -894,6 +894,10 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
                     // in the join response; no asynchronous packet is
                     // synthesized for this event.
                 }
+                SocialEvent::Notification { .. } => {
+                    // Stable Bancho has no persistent-notification
+                    // transport; the event is lazer-specific.
+                }
             }
         }
     }

@@ -127,6 +127,23 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/rooms/{room_id}/users/{user_id}",
             axum::routing::put(rooms::join_room).delete(rooms::part_room),
         )
+        .route(
+            "/api/v2/rooms/{room_id}/leaderboard",
+            get(rooms::room_leaderboard),
+        )
+        .route("/api/v2/rooms/{room_id}/events", get(rooms::room_events))
+        .route(
+            "/api/v2/rooms/{room_id}/playlist/{playlist_item_id}/scores",
+            get(rooms::playlist_scores).post(rooms::create_playlist_score_token),
+        )
+        .route(
+            "/api/v2/rooms/{room_id}/playlist/{playlist_item_id}/scores/users/{user_id}",
+            get(rooms::get_playlist_user_score),
+        )
+        .route(
+            "/api/v2/rooms/{room_id}/playlist/{playlist_item_id}/scores/{score_id}",
+            get(rooms::get_playlist_score).put(rooms::submit_playlist_score),
+        )
         // Requested by the actual lazer client before login; contract per
         // ppy/osu @ 88a1332 GetSeasonalBackgroundsRequest/APISeasonalBackgrounds.
         .route(
@@ -196,6 +213,14 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // ever requested. Contract per ppy/osu @ 88a1332
         // GetBeatmapRequest/APIBeatmap (docs/protocol/lazer.md).
         .route("/api/v2/beatmaps/lookup", get(beatmaps::lookup_beatmap))
+        // Batch beatmap lookup (v0.7.0): ppy/osu @ 88a1332
+        // GetBeatmapsRequest targets `beatmaps/?ids[]=…` (up to 50 ids);
+        // osu-web BeatmapsController@index returns `{beatmaps: [...]}`
+        // with nested beatmapset includes. Observed with the actual
+        // client: without it multiplayer rooms render "unknown
+        // beatmap" and players stay "no map" (2026-12-21 lab run).
+        .route("/api/v2/beatmaps", get(beatmaps::get_beatmaps))
+        .route("/api/v2/beatmaps/", get(beatmaps::get_beatmaps))
         .route(
             "/api/v2/beatmaps/{beatmap_id}/solo/scores",
             post(scores::create_token_endpoint),

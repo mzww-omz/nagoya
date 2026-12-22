@@ -11,10 +11,13 @@
 use async_trait::async_trait;
 use nagoya_core::StorageError;
 use nagoya_domain::{
-    MatchResult, MatchScoreEntry, ModConfiguration, Readiness, RoomChatMessage, RoomId, Ruleset,
-    SlotScore, Team, TeamMode, Timestamp, UserId, WinCondition,
+    BeatmapId, MatchResult, MatchScoreEntry, ModConfiguration, Readiness, RoomChatMessage, RoomId,
+    RoomKind, Ruleset, ScoreId, SlotScore, Team, TeamMode, Timestamp, UserId, WinCondition,
 };
-use nagoya_multiplayer::{MultiplayerRepository, NewMatchResult, NewRoomChatMessage};
+use nagoya_multiplayer::{
+    MultiplayerRepository, NewMatchResult, NewRoomChatMessage, NewRoomEvent, NewRoomScoreAttempt,
+    PlaylistHighScore, RoomEvent, RoomEventQuery, RoomEventType, RoomScoreLink,
+};
 use sqlx::Row;
 
 use crate::postgres::PostgresStorage;
@@ -129,6 +132,95 @@ fn map_chat_row(row: &sqlx::postgres::PgRow) -> Result<RoomChatMessage, StorageE
         sender_id: UserId::new(sender_id).ok_or_else(|| invalid("invalid sender_id".to_owned()))?,
         content: row.try_get("content").map_err(err)?,
         sent_at: Timestamp::from_unix(row.try_get("sent_at").map_err(err)?),
+    })
+}
+
+fn map_score_link_row(row: &sqlx::postgres::PgRow) -> Result<RoomScoreLink, StorageError> {
+    let token_id: i64 = row.try_get("token_id").map_err(err)?;
+    let score_id: Option<i64> = row.try_get("score_id").map_err(err)?;
+    let room_id: i64 = row.try_get("room_id").map_err(err)?;
+    let playlist_item_id: i64 = row.try_get("playlist_item_id").map_err(err)?;
+    let user_id: i32 = row.try_get("user_id").map_err(err)?;
+    let beatmap_id: i64 = row.try_get("beatmap_id").map_err(err)?;
+    let ruleset_str: String = row.try_get("ruleset").map_err(err)?;
+    let room_kind_str: String = row.try_get("room_kind").map_err(err)?;
+    let passed: Option<bool> = row.try_get("passed").map_err(err)?;
+    let accuracy: Option<f64> = row.try_get("accuracy").map_err(err)?;
+    let total_score: Option<i64> = row.try_get("total_score").map_err(err)?;
+    let submitted_at: Option<i64> = row.try_get("submitted_at").map_err(err)?;
+    Ok(RoomScoreLink {
+        token_id: u64::try_from(token_id).map_err(|_| invalid("negative token_id".to_owned()))?,
+        room_id: RoomId(
+            u64::try_from(room_id).map_err(|_| invalid("negative room_id".to_owned()))?,
+        ),
+        playlist_item_id: u64::try_from(playlist_item_id)
+            .map_err(|_| invalid("negative playlist_item_id".to_owned()))?,
+        user_id: UserId::new(user_id).ok_or_else(|| invalid("invalid user_id".to_owned()))?,
+        beatmap_id: BeatmapId::new_trusted(
+            u64::try_from(beatmap_id).map_err(|_| invalid("negative beatmap_id".to_owned()))?,
+        ),
+        ruleset: Ruleset::from_lazer_short_name(&ruleset_str)
+            .ok_or_else(|| invalid(format!("unknown ruleset {ruleset_str}")))?,
+        room_kind: RoomKind::parse(&room_kind_str)
+            .ok_or_else(|| invalid(format!("unknown room_kind {room_kind_str}")))?,
+        created_at: Timestamp::from_unix(row.try_get("created_at").map_err(err)?),
+        score_id: score_id.map(|id| ScoreId(id as u64)),
+        passed,
+        accuracy,
+        total_score,
+        submitted_at: submitted_at.map(Timestamp::from_unix),
+    })
+}
+
+fn map_high_score_row(row: &sqlx::postgres::PgRow) -> Result<PlaylistHighScore, StorageError> {
+    let room_id: i64 = row.try_get("room_id").map_err(err)?;
+    let playlist_item_id: i64 = row.try_get("playlist_item_id").map_err(err)?;
+    let user_id: i32 = row.try_get("user_id").map_err(err)?;
+    let score_id: Option<i64> = row.try_get("score_id").map_err(err)?;
+    let attempts: i32 = row.try_get("attempts").map_err(err)?;
+    Ok(PlaylistHighScore {
+        room_id: RoomId(
+            u64::try_from(room_id).map_err(|_| invalid("negative room_id".to_owned()))?,
+        ),
+        playlist_item_id: u64::try_from(playlist_item_id)
+            .map_err(|_| invalid("negative playlist_item_id".to_owned()))?,
+        user_id: UserId::new(user_id).ok_or_else(|| invalid("invalid user_id".to_owned()))?,
+        score_id: score_id.map(|id| ScoreId(id as u64)),
+        accuracy: row.try_get("accuracy").map_err(err)?,
+        total_score: row.try_get("total_score").map_err(err)?,
+        attempts: u32::try_from(attempts).map_err(|_| invalid("negative attempts".to_owned()))?,
+        updated_at: Timestamp::from_unix(row.try_get("updated_at").map_err(err)?),
+    })
+}
+
+fn map_room_event_row(row: &sqlx::postgres::PgRow) -> Result<RoomEvent, StorageError> {
+    let id: i64 = row.try_get("id").map_err(err)?;
+    let room_id: i64 = row.try_get("room_id").map_err(err)?;
+    let event_type_str: String = row.try_get("event_type").map_err(err)?;
+    let playlist_item_id: Option<i64> = row.try_get("playlist_item_id").map_err(err)?;
+    let user_id: Option<i32> = row.try_get("user_id").map_err(err)?;
+    let event_detail: Option<String> = row.try_get("event_detail").map_err(err)?;
+    Ok(RoomEvent {
+        id: u64::try_from(id).map_err(|_| invalid("negative event id".to_owned()))?,
+        room_id: RoomId(
+            u64::try_from(room_id).map_err(|_| invalid("negative room_id".to_owned()))?,
+        ),
+        event_type: RoomEventType::parse(&event_type_str)
+            .ok_or_else(|| invalid(format!("unknown event_type {event_type_str}")))?,
+        playlist_item_id: playlist_item_id
+            .map(|id| {
+                u64::try_from(id).map_err(|_| invalid("negative playlist_item_id".to_owned()))
+            })
+            .transpose()?,
+        user_id: user_id
+            .map(|id| UserId::new(id).ok_or_else(|| invalid("invalid event user_id".to_owned())))
+            .transpose()?,
+        detail: match event_detail {
+            Some(raw) => Some(crate::event_detail::decode_detail(&raw)?),
+            None => None,
+        },
+        created_at: Timestamp::from_unix(row.try_get("created_at").map_err(err)?),
+        updated_at: Timestamp::from_unix(row.try_get("updated_at").map_err(err)?),
     })
 }
 
@@ -362,5 +454,328 @@ impl MultiplayerRepository for PostgresStorage {
             .await
             .map_err(err)?;
         Ok(result.rows_affected())
+    }
+
+    async fn create_room_score_attempt(
+        &self,
+        new: &NewRoomScoreAttempt,
+        item_max_attempts: Option<u32>,
+        room_max_attempts: Option<u32>,
+    ) -> Result<bool, StorageError> {
+        let mut tx = self.pool().begin().await.map_err(err)?;
+        // Serialize attempt accounting per (room, user) across playlist
+        // items so concurrent token requests cannot both pass the
+        // room-wide or per-item limit check. The advisory lock is
+        // transaction-scoped and released on commit/rollback.
+        let lock_key = format!(
+            "multiplayer-score-attempt:{}:{}",
+            new.room_id.0,
+            new.user_id.get()
+        );
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(&lock_key)
+            .execute(&mut *tx)
+            .await
+            .map_err(err)?;
+        let item_attempts: Option<i32> = sqlx::query_scalar(
+            "SELECT attempts FROM multiplayer_scores_high
+             WHERE room_id = $1 AND playlist_item_id = $2 AND user_id = $3
+             FOR UPDATE",
+        )
+        .bind(new.room_id.0 as i64)
+        .bind(new.playlist_item_id as i64)
+        .bind(new.user_id.get())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(err)?;
+        let item_attempts = item_attempts.unwrap_or(0).max(0) as u32;
+        if item_max_attempts.is_some_and(|max| item_attempts >= max) {
+            return Ok(false);
+        }
+        let room_attempts: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(attempts), 0)::BIGINT FROM multiplayer_scores_high
+             WHERE room_id = $1 AND user_id = $2",
+        )
+        .bind(new.room_id.0 as i64)
+        .bind(new.user_id.get())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(err)?;
+        if room_max_attempts.is_some_and(|max| room_attempts.max(0) as u32 >= max) {
+            return Ok(false);
+        }
+        sqlx::query(
+            "INSERT INTO multiplayer_playlist_item_scores
+                 (token_id, score_id, room_id, playlist_item_id, user_id, beatmap_id,
+                  ruleset, room_kind, created_at)
+             VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(new.token_id as i64)
+        .bind(new.room_id.0 as i64)
+        .bind(new.playlist_item_id as i64)
+        .bind(new.user_id.get())
+        .bind(new.beatmap_id.get() as i64)
+        .bind(new.ruleset.lazer_short_name())
+        .bind(new.room_kind.as_str())
+        .bind(new.created_at.unix())
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+        sqlx::query(
+            "INSERT INTO multiplayer_scores_high
+                 (room_id, playlist_item_id, user_id, score_id, accuracy, total_score,
+                  attempts, updated_at)
+             VALUES ($1, $2, $3, NULL, 0, 0, 1, $4)
+             ON CONFLICT (room_id, playlist_item_id, user_id)
+             DO UPDATE SET attempts = multiplayer_scores_high.attempts + 1,
+                           updated_at = EXCLUDED.updated_at",
+        )
+        .bind(new.room_id.0 as i64)
+        .bind(new.playlist_item_id as i64)
+        .bind(new.user_id.get())
+        .bind(new.created_at.unix())
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+        tx.commit().await.map_err(err)?;
+        Ok(true)
+    }
+
+    async fn find_room_score_link(
+        &self,
+        token_id: u64,
+    ) -> Result<Option<RoomScoreLink>, StorageError> {
+        let row = sqlx::query("SELECT * FROM multiplayer_playlist_item_scores WHERE token_id = $1")
+            .bind(token_id as i64)
+            .fetch_optional(self.pool())
+            .await
+            .map_err(err)?;
+        row.as_ref().map(map_score_link_row).transpose()
+    }
+
+    async fn complete_room_score_link(
+        &self,
+        token_id: u64,
+        score_id: ScoreId,
+        passed: bool,
+        accuracy: f64,
+        total_score: i64,
+        submitted_at: Timestamp,
+    ) -> Result<RoomScoreLink, StorageError> {
+        let mut tx = self.pool().begin().await.map_err(err)?;
+        let row = sqlx::query(
+            "SELECT * FROM multiplayer_playlist_item_scores WHERE token_id = $1 FOR UPDATE",
+        )
+        .bind(token_id as i64)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(err)?;
+        let Some(row) = row else {
+            return Err(StorageError::Other(
+                "room score token link not found".to_owned(),
+            ));
+        };
+        let existing = map_score_link_row(&row)?;
+        if existing.score_id.is_some() {
+            return Ok(existing);
+        }
+        let updated = sqlx::query(
+            "UPDATE multiplayer_playlist_item_scores
+             SET score_id = $2, passed = $3, accuracy = $4, total_score = $5, submitted_at = $6
+             WHERE token_id = $1
+             RETURNING *",
+        )
+        .bind(token_id as i64)
+        .bind(score_id.0 as i64)
+        .bind(passed)
+        .bind(accuracy)
+        .bind(total_score)
+        .bind(submitted_at.unix())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(err)?;
+        let link = map_score_link_row(&updated)?;
+        let high = sqlx::query(
+            "SELECT score_id, total_score FROM multiplayer_scores_high
+             WHERE room_id = $1 AND playlist_item_id = $2 AND user_id = $3
+             FOR UPDATE",
+        )
+        .bind(link.room_id.0 as i64)
+        .bind(link.playlist_item_id as i64)
+        .bind(link.user_id.get())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(err)?;
+        let (current_score_id, current_total): (Option<i64>, i64) = match high {
+            Some(row) => (
+                row.try_get("score_id").map_err(err)?,
+                row.try_get("total_score").map_err(err)?,
+            ),
+            None => (None, 0),
+        };
+        let _ = current_score_id;
+        let qualifies =
+            (passed || link.room_kind == RoomKind::Realtime) && total_score > current_total;
+        if qualifies {
+            sqlx::query(
+                "INSERT INTO multiplayer_scores_high
+                     (room_id, playlist_item_id, user_id, score_id, accuracy, total_score,
+                      attempts, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, 0, $7)
+                 ON CONFLICT (room_id, playlist_item_id, user_id)
+                 DO UPDATE SET score_id = EXCLUDED.score_id,
+                               accuracy = EXCLUDED.accuracy,
+                               total_score = EXCLUDED.total_score,
+                               updated_at = EXCLUDED.updated_at",
+            )
+            .bind(link.room_id.0 as i64)
+            .bind(link.playlist_item_id as i64)
+            .bind(link.user_id.get())
+            .bind(score_id.0 as i64)
+            .bind(accuracy)
+            .bind(total_score)
+            .bind(submitted_at.unix())
+            .execute(&mut *tx)
+            .await
+            .map_err(err)?;
+        } else {
+            sqlx::query(
+                "UPDATE multiplayer_scores_high SET updated_at = $4
+                 WHERE room_id = $1 AND playlist_item_id = $2 AND user_id = $3",
+            )
+            .bind(link.room_id.0 as i64)
+            .bind(link.playlist_item_id as i64)
+            .bind(link.user_id.get())
+            .bind(submitted_at.unix())
+            .execute(&mut *tx)
+            .await
+            .map_err(err)?;
+        }
+        tx.commit().await.map_err(err)?;
+        Ok(link)
+    }
+
+    async fn room_score_links(&self, room_id: RoomId) -> Result<Vec<RoomScoreLink>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT * FROM multiplayer_playlist_item_scores
+             WHERE room_id = $1 ORDER BY created_at ASC, token_id ASC",
+        )
+        .bind(room_id.0 as i64)
+        .fetch_all(self.pool())
+        .await
+        .map_err(err)?;
+        rows.iter().map(map_score_link_row).collect()
+    }
+
+    async fn room_high_scores(
+        &self,
+        room_id: RoomId,
+    ) -> Result<Vec<PlaylistHighScore>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT * FROM multiplayer_scores_high WHERE room_id = $1
+             ORDER BY playlist_item_id ASC, user_id ASC",
+        )
+        .bind(room_id.0 as i64)
+        .fetch_all(self.pool())
+        .await
+        .map_err(err)?;
+        rows.iter().map(map_high_score_row).collect()
+    }
+
+    async fn add_room_event(&self, new: &NewRoomEvent) -> Result<RoomEvent, StorageError> {
+        let detail = new
+            .detail
+            .as_ref()
+            .map(|detail| crate::event_detail::encode_detail(detail).to_string());
+        let row = sqlx::query(
+            "INSERT INTO multiplayer_realtime_room_events
+                 (room_id, event_type, playlist_item_id, user_id, event_detail,
+                  created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $6)
+             RETURNING *",
+        )
+        .bind(new.room_id.0 as i64)
+        .bind(new.event_type.as_str())
+        .bind(new.playlist_item_id.map(|id| id as i64))
+        .bind(new.user_id.map(|id| id.get()))
+        .bind(detail)
+        .bind(new.created_at.unix())
+        .fetch_one(self.pool())
+        .await
+        .map_err(err)?;
+        map_room_event_row(&row)
+    }
+
+    async fn room_events(
+        &self,
+        room_id: RoomId,
+        query: &RoomEventQuery,
+    ) -> Result<Vec<RoomEvent>, StorageError> {
+        let rows = if let Some(after) = query.after {
+            sqlx::query(
+                "SELECT * FROM multiplayer_realtime_room_events
+                 WHERE room_id = $1 AND id > $2
+                 ORDER BY id ASC LIMIT $3",
+            )
+            .bind(room_id.0 as i64)
+            .bind(after as i64)
+            .bind(i64::from(query.limit))
+            .fetch_all(self.pool())
+            .await
+            .map_err(err)?
+        } else {
+            let rows = sqlx::query(
+                "SELECT * FROM multiplayer_realtime_room_events
+                 WHERE room_id = $1 AND ($2::BIGINT IS NULL OR id < $2)
+                 ORDER BY id DESC LIMIT $3",
+            )
+            .bind(room_id.0 as i64)
+            .bind(query.before.map(|b| b as i64))
+            .bind(i64::from(query.limit))
+            .fetch_all(self.pool())
+            .await
+            .map_err(err)?;
+            let mut rows = rows;
+            rows.reverse();
+            rows
+        };
+        rows.iter().map(map_room_event_row).collect()
+    }
+
+    async fn room_event_bounds(&self, room_id: RoomId) -> Result<(u64, u64), StorageError> {
+        let row = sqlx::query(
+            "SELECT COALESCE(MIN(id), 0)::BIGINT AS first_id,
+                    COALESCE(MAX(id), 0)::BIGINT AS last_id
+             FROM multiplayer_realtime_room_events WHERE room_id = $1",
+        )
+        .bind(room_id.0 as i64)
+        .fetch_one(self.pool())
+        .await
+        .map_err(err)?;
+        let first: i64 = row.try_get("first_id").map_err(err)?;
+        let last: i64 = row.try_get("last_id").map_err(err)?;
+        Ok((
+            u64::try_from(first).map_err(|_| invalid("negative first_id".to_owned()))?,
+            u64::try_from(last).map_err(|_| invalid("negative last_id".to_owned()))?,
+        ))
+    }
+
+    async fn room_playlist_game_started_event(
+        &self,
+        room_id: RoomId,
+        playlist_item_id: u64,
+    ) -> Result<Option<RoomEvent>, StorageError> {
+        let row = sqlx::query(
+            "SELECT * FROM multiplayer_realtime_room_events
+             WHERE room_id = $1 AND playlist_item_id = $2 AND event_type = $3
+             ORDER BY id DESC LIMIT 1",
+        )
+        .bind(room_id.0 as i64)
+        .bind(playlist_item_id as i64)
+        .bind(RoomEventType::GameStarted.as_str())
+        .fetch_optional(self.pool())
+        .await
+        .map_err(err)?;
+        row.as_ref().map(map_room_event_row).transpose()
     }
 }
