@@ -1,6 +1,8 @@
 # Changelog
 
-All notable changes to Nagoya are documented here.
+All notable changes to Nagoya are documented here. Versions follow the
+roadmap milestones; compatibility claims carry evidence levels per
+ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
 ## [Unreleased] — `feat/client-playable-foundation`
 
@@ -53,9 +55,121 @@ skinning/interaction research. Evidence and limitations:
   macOS Metal only; no hardware latency/input-to-photon claims; actual
   osu!stable/lazer compatibility verification not repeated in this milestone.
 
- Versions follow the
-roadmap milestones; compatibility claims carry evidence levels per
-ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
+## [Unreleased] — `feat/v0.7.0` — "Multiplayer Maturity & Compatibility"
+
+v0.7.0 matures the v0.6.0 multiplayer foundation: 16 audited stable
+multiplayer defects fixed, the researched lazer SignalR `/multiplayer`
+hub implemented on the shared `MultiplayerService`, the room REST
+surface completed, and 7 notification defects fixed. New and changed
+behavior is integration-tested (synthetic clients over real
+HTTP + WebSocket + live PostgreSQL; codec byte-exact against the
+independent research fixtures), and the lazer login, hub connect,
+lounge listing and room creation flows are **actual-client verified**
+(2026-12-21 lab run, which also found and fixed one real defect —
+see Fixed); stable actual-client and full match-journey verification
+remain NOT TESTED/BLOCKED (see
+`docs/verification/actual-client-report.md`, v0.7.0 section).
+Semantics and deviations: `docs/protocol/multiplayer.md` §4, ADR-0016
+amendments and ADR-0018.
+
+### Added
+
+- **Lazer SignalR `/multiplayer` hub** (P0): negotiate + WebSocket +
+  MessagePack on the shared protocol-independent `MultiplayerService`
+  (no separate lazer domain model). Methods: CreateRoom, JoinRoom(+
+  WithPassword), LeaveRoom, InvitePlayer, TransferHost, KickUser,
+  ChangeSettings, ChangeState, ChangeBeatmapAvailability,
+  ChangeUserMods, SendMatchRequest (slot/team/lock/roll/countdown),
+  StartMatch, AbortMatch, AbortGameplay, Add/Edit/RemovePlaylistItem;
+  full snapshot completions; researched client callbacks via a
+  per-connection router forwarder; reconnect via the shared grace
+  policy with idempotent rejoin snapshots; explicit honest errors for
+  unsupported methods (matchmaking, ranked play, referee, style,
+  skip-intro, spectating). Typed bounded MessagePack codec validated
+  byte-exactly against the independent research fixtures.
+- **Domain/service extensions** (shared by both gateways): playlist
+  items with validation, room kinds (realtime/playlists), queue
+  modes, countdown ids, player-requested countdowns, room-wide slot
+  locking, bounded rolls, invite details, router notify hooks for
+  push-based gateways.
+- **Room REST completion** (P0): `POST /api/v2/rooms` (playlist and
+  realtime creation with validation), `PUT/DELETE
+  /api/v2/rooms/{room}/users/{user}` (join/part, self only),
+  `DELETE /api/v2/rooms/{room}` (owner close; realtime rooms
+  rejected per the researched contract); discovery/details made
+  public with optional viewer and researched `mode`/`status`/
+  `category`/`type_group`/`limit` filters; playlist include in room
+  JSON.
+- **Operations**: dedicated 1 s multiplayer countdown tick
+  (`NAGOYA_MULTIPLAYER_TICK_SECS`) with hub per-countdown timers as
+  the primary driver.
+
+### Fixed
+
+- **Stable multiplayer (16 audited defects)**: score-frame burst
+  misassociation (each event now relays the frame that produced
+  it); host-transfer notification ordering (S50 before S26);
+  idle-prune now starts the reconnect grace; `started_at` records
+  the actual play start; loading barrier released once per round and
+  re-evaluated on departure; final mid-play departure persists its
+  result; bounded rate-limiter maps (LRU eviction, both multiplayer
+  and social); constant-time room password comparison; full password
+  validation on change; private-room invites carry the password;
+  `player_no_map` phase guards (validate before mutate); reconnect
+  grace deadline enforced; empty-room TTL cleanup reachable; idle
+  no-map wire status byte 16; defensive slot-array bounds; forfeits
+  only during actual play.
+- **Notifications (7 audited defects)**: see the section below
+  (malformed mark-read no longer marks everything read, honest
+  error responses, honest `has_more`, restricted-user policy,
+  details validation, idempotent creation with migration 0014,
+  retention prune port).
+- **Lazer room creation crashed the actual client** (found during
+  the 2026-12-21 actual-client lab run): creation-time playlist
+  items were pushed as `PlaylistItemAdded` events while the
+  `CreateRoom` invocation was in flight, and upstream clients apply
+  such queued pushes on top of the response snapshot — duplicating
+  the items and crashing on `CurrentPlaylistItem`'s `Single(...)`.
+  Fixed with atomic `create_room_with_playlist` (no per-item pushes
+  at creation; hub and REST create both use it), regression-tested,
+  and re-verified with the actual client (room creates and renders).
+
+### Notification defect fixes (detail, merged from `fix/v07-notifications`)
+
+Audited defect fixes in the persistent notifications feature (v0.6.0,
+migration 0013). Every fix carries regression tests at the service
+level, in both storage adapters (memory + live PostgreSQL), and over
+real HTTP in the lazer gateway; evidence level remains
+**integration-tested** (actual-client NOT TESTED).
+
+### Fixed
+
+- Malformed `POST /api/v2/notifications/mark-read` JSON no longer
+  falls back to "acknowledge all" (previously it marked **every**
+  notification read); it returns 400 with an `{"error": ...}` body
+  and acknowledges nothing. The empty-body mark-all contract is
+  unchanged.
+- `GET /api/v2/notifications` no longer converts storage failures
+  into fake success (empty list / zero count); it returns an honest
+  404 (unknown or restricted reader) or 500 with an error body.
+- `has_more` is computed honestly (page-size + 1 fetch, 50-row page)
+  instead of hardcoded `false`.
+- Restricted users are treated as nonexistent (ADR-0008) on every
+  notification read/ack path and as notification sources at creation.
+- `details` is validated to be a JSON object at creation (typed error
+  `InvalidNotificationDetails`) instead of malformed stored text being
+  silently rendered as `{}`.
+
+### Added
+
+- Optional caller-supplied idempotency key on notification creation:
+  recipient-scoped uniqueness in both adapters (migration 0014 partial
+  unique index; migration 0013 untouched), retries return the original
+  row, and callers passing no key keep the original behavior.
+- `prune_notifications` retention port (keep the newest N per user)
+  with memory + PostgreSQL adapters. No scheduled job wires it up
+  yet — triggering retention remains the operator's responsibility
+  (documented on the port).
 
 ## [Unreleased] — research/stable-skinning-phase2 — "Skinning & Interaction Phase II"
 

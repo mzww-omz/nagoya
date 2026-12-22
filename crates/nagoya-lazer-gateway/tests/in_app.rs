@@ -953,15 +953,16 @@ async fn favourites_flow_end_to_end() {
 
 #[tokio::test]
 async fn rooms_listing_is_empty_when_no_rooms_exist() {
-    // v0.6.0: the endpoint is backed by the shared multiplayer
-    // service; with no rooms created the truthful listing is empty
-    // (v0.5.0's "honest empty" contract, now over a real service).
+    // v0.7.0: discovery is public with an optional viewer (researched
+    // osu-web contract); with no rooms created the truthful listing is
+    // empty for anonymous and authenticated callers alike.
     let server = TestServer::start().await;
     server.register("rooms-user").await;
     let token = server.login("rooms-user").await;
 
     let response = server.get("/api/v2/rooms", None).await;
-    assert_eq!(response.status, 401);
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json(), serde_json::json!([]));
     let response = server.get("/api/v2/rooms", Some(&token)).await;
     assert_eq!(response.status, 200);
     assert_eq!(response.json(), serde_json::json!([]));

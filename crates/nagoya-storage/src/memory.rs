@@ -96,6 +96,8 @@ pub(crate) struct SocialInner {
     pub(crate) notifications_by_id: HashMap<u64, nagoya_social::Notification>,
     /// Ordered notification IDs per user (ascending).
     pub(crate) notification_ids_by_user: HashMap<i32, Vec<u64>>,
+    /// Idempotency index: (recipient, key) -> notification ID (v0.7.0).
+    pub(crate) notification_id_by_idempotency_key: HashMap<(i32, String), u64>,
     pub(crate) next_notification_id: u64,
 }
 

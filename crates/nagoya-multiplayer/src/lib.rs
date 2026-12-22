@@ -36,12 +36,16 @@
 //!   or database operations.
 
 mod match_ops;
+mod playlist_ops;
 mod ports;
 mod router;
 mod service;
 
+pub use playlist_ops::InviteDetails;
 pub use ports::{MultiplayerRepository, NewMatchResult, NewRoomChatMessage};
-pub use router::{DeliveryReport, MultiplayerEvent, MultiplayerRouter, MAX_QUEUED_EVENTS};
+pub use router::{
+    DeliveryReport, MultiplayerEvent, MultiplayerRouter, NotifyHook, MAX_QUEUED_EVENTS,
+};
 pub use service::{
     CleanupReport, JoinOutcome, LeaveOutcome, MultiplayerConfig, MultiplayerError,
     MultiplayerService, RoomFilter,

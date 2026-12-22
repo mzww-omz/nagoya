@@ -171,7 +171,8 @@ pub enum Readiness {
     Failed,
     /// Skipped the play.
     Skipped,
-    /// Did not have the beatmap when the match started.
+    /// No beatmap: reported while idle (the slot shows the no-map
+    /// status), or did not have the beatmap when the match started.
     NoMap,
 }
 
@@ -266,6 +267,65 @@ impl TeamMode {
     }
 }
 
+/// The kind of a multiplayer room (protocol-independent; wire names are
+/// mapped at the gateways).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RoomKind {
+    /// A realtime room: head-to-head or team-versus play, created and
+    /// joined through the realtime hubs or the stable gateway.
+    Realtime,
+    /// A playlist room: a queue of playlist items with attempt limits,
+    /// created and joined through the REST API.
+    Playlist,
+}
+
+impl RoomKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Realtime => "realtime",
+            Self::Playlist => "playlists",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "realtime" => Some(Self::Realtime),
+            "playlists" => Some(Self::Playlist),
+            _ => None,
+        }
+    }
+}
+
+/// The playlist queue mode of a room (who may enqueue the next item).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum QueueMode {
+    /// Only the host selects the next playlist item.
+    HostOnly,
+    /// Every player may select the next item.
+    AllPlayers,
+    /// Every player selects in round-robin order.
+    AllPlayersRoundRobin,
+}
+
+impl QueueMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HostOnly => "host_only",
+            Self::AllPlayers => "all_players",
+            Self::AllPlayersRoundRobin => "all_players_round_robin",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "host_only" => Some(Self::HostOnly),
+            "all_players" => Some(Self::AllPlayers),
+            "all_players_round_robin" => Some(Self::AllPlayersRoundRobin),
+            _ => None,
+        }
+    }
+}
+
 /// How a match winner is determined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WinCondition {
@@ -336,6 +396,146 @@ impl SlotScore {
     }
 }
 
+/// One beatmap entry in a room's playlist.
+///
+/// Protocol-independent model of the lazer `MultiplayerPlaylistItem`
+/// (ppy/osu @ `88a1332`); stable rooms keep a single implicit item
+/// derived from the selected beatmap. Mod lists are stored as
+/// normalized upper-case acronyms (the lazer representation); the
+/// stable gateway maps them to/from legacy bitmasks at its boundary.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaylistItem {
+    /// Server-assigned item id (unique within the room's lifetime).
+    pub id: u64,
+    /// The user who added the item.
+    pub owner_id: UserId,
+    /// The beatmap (difficulty) played for this item.
+    pub beatmap_id: BeatmapId,
+    /// The beatmap MD5 checksum, when known (empty string otherwise).
+    pub beatmap_checksum: String,
+    /// The ruleset the item is played in.
+    pub ruleset: Ruleset,
+    /// Mods every player must use (normalized upper-case acronyms).
+    pub required_mods: Vec<String>,
+    /// Mods players may additionally choose (empty for freestyle).
+    pub allowed_mods: Vec<String>,
+    /// Whether players may pick any beatmap of the same set and any mods.
+    pub freestyle: bool,
+    /// Whether the item was already played and left the queue.
+    pub expired: bool,
+    /// Position in the queue (undefined for expired items).
+    pub playlist_order: u16,
+    /// When the item was played, once expired.
+    pub played_at: Option<Timestamp>,
+    /// Beatmap difficulty rating, when known (0.0 otherwise).
+    pub star_rating: f64,
+    /// Per-item attempt limit for playlist rooms.
+    pub max_attempts: Option<u32>,
+}
+
+/// Bounds for playlist items (project policy; the researched upstream
+/// limits are 50 items per room and per-item attempt caps).
+impl PlaylistItem {
+    /// Maximum playlist items per room.
+    pub const MAX_ITEMS_PER_ROOM: usize = 50;
+    /// Maximum mods in one required/allowed list.
+    pub const MAX_MODS_PER_LIST: usize = 64;
+    /// Maximum length of one mod acronym.
+    pub const MAX_MOD_ACRONYM_LEN: usize = 16;
+    /// Maximum beatmap checksum length (MD5 hex is 32).
+    pub const MAX_CHECKSUM_LEN: usize = 64;
+
+    /// Validate and normalize the item's mod lists and checksum.
+    ///
+    /// Mod acronyms are trimmed and upper-cased; empty acronyms,
+    /// control characters, over-long acronyms, duplicates within one
+    /// list, acronyms present in both lists, and freestyle items with
+    /// a non-empty allowed list are rejected (fail closed).
+    pub fn validate(&mut self) -> Result<(), PlaylistError> {
+        if self.beatmap_checksum.chars().count() > Self::MAX_CHECKSUM_LEN {
+            return Err(PlaylistError::ChecksumTooLong {
+                max: Self::MAX_CHECKSUM_LEN,
+            });
+        }
+        for list in [&mut self.required_mods, &mut self.allowed_mods] {
+            if list.len() > Self::MAX_MODS_PER_LIST {
+                return Err(PlaylistError::TooManyMods {
+                    max: Self::MAX_MODS_PER_LIST,
+                });
+            }
+            let mut normalized: Vec<String> = Vec::with_capacity(list.len());
+            for acronym in list.iter() {
+                let trimmed = acronym.trim();
+                if trimmed.is_empty()
+                    || trimmed.chars().count() > Self::MAX_MOD_ACRONYM_LEN
+                    || trimmed.chars().any(|c| c.is_control())
+                {
+                    return Err(PlaylistError::BadModAcronym);
+                }
+                let upper = trimmed.to_uppercase();
+                if normalized.contains(&upper) {
+                    return Err(PlaylistError::DuplicateMod(upper));
+                }
+                normalized.push(upper);
+            }
+            *list = normalized;
+        }
+        if self
+            .required_mods
+            .iter()
+            .any(|m| self.allowed_mods.contains(m))
+        {
+            return Err(PlaylistError::ModInBothLists);
+        }
+        if self.freestyle && !self.allowed_mods.is_empty() {
+            return Err(PlaylistError::FreestyleWithAllowedMods);
+        }
+        Ok(())
+    }
+}
+
+/// Playlist item validation failures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaylistError {
+    /// Too many playlist items in one room.
+    TooManyItems { max: usize },
+    /// Too many mods in one required/allowed list.
+    TooManyMods { max: usize },
+    /// A mod acronym was empty, over-long or contained control characters.
+    BadModAcronym,
+    /// The same mod acronym appeared twice in one list.
+    DuplicateMod(String),
+    /// A mod acronym appeared in both the required and allowed lists.
+    ModInBothLists,
+    /// A freestyle item must have an empty allowed-mods list.
+    FreestyleWithAllowedMods,
+    /// The beatmap checksum exceeded the length bound.
+    ChecksumTooLong { max: usize },
+    /// The attempt limit was outside the allowed range.
+    BadMaxAttempts,
+}
+
+impl std::fmt::Display for PlaylistError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooManyItems { max } => write!(f, "a room allows at most {max} playlist items"),
+            Self::TooManyMods { max } => write!(f, "a mod list allows at most {max} entries"),
+            Self::BadModAcronym => f.write_str("invalid mod acronym"),
+            Self::DuplicateMod(m) => write!(f, "duplicate mod acronym {m}"),
+            Self::ModInBothLists => f.write_str("a mod cannot be both required and allowed"),
+            Self::FreestyleWithAllowedMods => {
+                f.write_str("freestyle items must have an empty allowed-mods list")
+            }
+            Self::ChecksumTooLong { max } => {
+                write!(f, "beatmap checksum exceeds the {max} character limit")
+            }
+            Self::BadMaxAttempts => f.write_str("max_attempts must be within 1..=100"),
+        }
+    }
+}
+
+impl std::error::Error for PlaylistError {}
+
 /// The settings of a room, changeable by the host while idle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoomSettings {
@@ -357,6 +557,18 @@ pub struct RoomSettings {
     pub team_mode: TeamMode,
     /// How the winner is determined.
     pub win_condition: WinCondition,
+    /// The kind of room (realtime or playlist).
+    pub kind: RoomKind,
+    /// Who may enqueue the next playlist item.
+    pub queue_mode: QueueMode,
+    /// Auto-start countdown duration in seconds; 0 disables auto-start.
+    pub auto_start_duration_secs: u64,
+    /// Whether expired playlist items are skipped automatically.
+    pub auto_skip: bool,
+    /// Attempt limit per player for playlist rooms.
+    pub max_attempts: Option<u32>,
+    /// Scheduled end time for playlist rooms (`None` = open-ended).
+    pub ends_at: Option<Timestamp>,
 }
 
 impl RoomSettings {
@@ -364,6 +576,8 @@ impl RoomSettings {
     pub const MAX_NAME_LEN: usize = 64;
     /// Maximum password length in characters.
     pub const MAX_PASSWORD_LEN: usize = 64;
+    /// Maximum attempt limit for playlist rooms.
+    pub const MAX_ATTEMPTS_LIMIT: u32 = 100;
 
     /// Default settings for a new room.
     pub fn new(name: String) -> Self {
@@ -376,6 +590,12 @@ impl RoomSettings {
             freemod: false,
             team_mode: TeamMode::HeadToHead,
             win_condition: WinCondition::Score,
+            kind: RoomKind::Realtime,
+            queue_mode: QueueMode::HostOnly,
+            auto_start_duration_secs: 0,
+            auto_skip: false,
+            max_attempts: None,
+            ends_at: None,
         }
     }
 
@@ -391,7 +611,21 @@ impl RoomSettings {
         if self.name.chars().any(|c| c.is_control()) {
             return Err(RoomSettingsError::ControlCharacters);
         }
-        if let Some(password) = &self.password {
+        Self::validate_password(self.password.as_deref())?;
+        if let Some(attempts) = self.max_attempts {
+            if attempts == 0 || attempts > Self::MAX_ATTEMPTS_LIMIT {
+                return Err(RoomSettingsError::BadMaxAttempts);
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate a room password on its own (length bound and control
+    /// character rejection). Used by [`Self::validate`] and by the
+    /// service's dedicated password-change operation so both enforce
+    /// the same rules.
+    pub fn validate_password(password: Option<&str>) -> Result<(), RoomSettingsError> {
+        if let Some(password) = password {
             let len = password.chars().count();
             if len > Self::MAX_PASSWORD_LEN {
                 return Err(RoomSettingsError::BadPasswordLength {
@@ -419,6 +653,7 @@ pub enum RoomSettingsError {
     BadNameLength { max: usize, actual: usize },
     BadPasswordLength { max: usize, actual: usize },
     ControlCharacters,
+    BadMaxAttempts,
 }
 
 impl std::fmt::Display for RoomSettingsError {
@@ -437,6 +672,7 @@ impl std::fmt::Display for RoomSettingsError {
             Self::ControlCharacters => {
                 f.write_str("room name or password contains control characters")
             }
+            Self::BadMaxAttempts => f.write_str("max_attempts must be within 1..=100"),
         }
     }
 }
@@ -453,6 +689,16 @@ pub struct MultiplayerRoom {
     pub phase: MatchPhase,
     /// Fixed-size slot array; index is the slot index.
     pub slots: Vec<SlotState>,
+    /// The room's playlist (lazer playlist model; stable rooms leave it
+    /// empty and use `settings.beatmap_id` only).
+    pub playlist: Vec<PlaylistItem>,
+    /// The currently selected playlist item, when the room uses the
+    /// playlist model.
+    pub current_item_id: Option<u64>,
+    /// Next server-assigned playlist item id (monotonic per room).
+    pub next_playlist_item_id: u64,
+    /// Next countdown id (monotonic per room).
+    pub next_countdown_id: u32,
     /// When the current countdown started (phase `Countdown`), and when
     /// play begins (`starts_at`).
     pub countdown: Option<MatchCountdown>,
@@ -469,11 +715,18 @@ pub struct MultiplayerRoom {
     /// `Failed` with their last live score) when the match finalizes.
     /// Cleared on abort, return-to-lobby and beatmap changes.
     pub forfeited: Vec<(SlotIndex, PlayerSlot)>,
+    /// Whether the loading barrier (`AllPlayersLoaded`) was already
+    /// released for the current round. Guards against duplicate
+    /// release on repeated load reports; reset when a new round
+    /// begins and when the room returns to idle.
+    pub loading_released: bool,
 }
 
 /// Countdown bookkeeping for a started match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MatchCountdown {
+    /// Server-assigned countdown id (monotonic per room).
+    pub id: u32,
     /// When the host requested the start.
     pub requested_at: Timestamp,
     /// When play begins (requested_at + configured countdown seconds).
@@ -492,12 +745,17 @@ impl MultiplayerRoom {
             state: RoomState::Open,
             phase: MatchPhase::Idle,
             slots,
+            playlist: Vec::new(),
+            current_item_id: None,
+            next_playlist_item_id: 1,
+            next_countdown_id: 1,
             countdown: None,
             started_at: None,
             created_at: at,
             last_activity: at,
             empty_since: None,
             forfeited: Vec::new(),
+            loading_released: false,
         }
     }
 
@@ -593,6 +851,24 @@ impl MultiplayerRoom {
             .find(|id| Some(*id) != exclude)
     }
 
+    /// The playlist item with the given id, if present.
+    pub fn playlist_item(&self, item_id: u64) -> Option<&PlaylistItem> {
+        self.playlist.iter().find(|item| item.id == item_id)
+    }
+
+    /// The current playlist item, when the room uses the playlist model.
+    pub fn current_item(&self) -> Option<&PlaylistItem> {
+        self.current_item_id.and_then(|id| self.playlist_item(id))
+    }
+
+    /// The non-expired playlist items in queue order.
+    pub fn active_items(&self) -> Vec<&PlaylistItem> {
+        let mut items: Vec<&PlaylistItem> =
+            self.playlist.iter().filter(|item| !item.expired).collect();
+        items.sort_by_key(|item| item.playlist_order);
+        items
+    }
+
     /// A discovery/details snapshot of this room.
     pub fn snapshot(&self) -> RoomSnapshot {
         RoomSnapshot {
@@ -611,6 +887,13 @@ impl MultiplayerRoom {
             freemod: self.settings.freemod,
             required_mods: self.settings.required_mods.clone(),
             created_at: self.created_at,
+            kind: self.settings.kind,
+            queue_mode: self.settings.queue_mode,
+            auto_skip: self.settings.auto_skip,
+            max_attempts: self.settings.max_attempts,
+            ends_at: self.settings.ends_at,
+            current_item_id: self.current_item_id,
+            playlist: self.playlist.clone(),
         }
     }
 }
@@ -636,6 +919,20 @@ pub struct RoomSnapshot {
     pub freemod: bool,
     pub required_mods: ModConfiguration,
     pub created_at: Timestamp,
+    /// The kind of room (realtime or playlist).
+    pub kind: RoomKind,
+    /// Who may enqueue the next playlist item.
+    pub queue_mode: QueueMode,
+    /// Whether expired playlist items are skipped automatically.
+    pub auto_skip: bool,
+    /// Attempt limit per player for playlist rooms.
+    pub max_attempts: Option<u32>,
+    /// Scheduled end time for playlist rooms.
+    pub ends_at: Option<Timestamp>,
+    /// The currently selected playlist item id, when any.
+    pub current_item_id: Option<u64>,
+    /// The room's playlist (empty for stable-style single-beatmap rooms).
+    pub playlist: Vec<PlaylistItem>,
 }
 
 /// A persisted room chat message (durable history; live delivery goes

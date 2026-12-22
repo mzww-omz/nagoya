@@ -847,10 +847,14 @@ impl SocialRepository for PostgresStorage {
         &self,
         new: &nagoya_social::NewNotification,
     ) -> Result<nagoya_social::Notification, StorageError> {
+        // ON CONFLICT DO NOTHING + re-select implements idempotent
+        // creation on the (user_id, idempotency_key) partial unique
+        // index (migration 0014): a retry returns the original row.
         let row = sqlx::query(
             "INSERT INTO notifications
-                 (user_id, name, object_type, object_id, source_user_id, details, is_read, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7)
+                 (user_id, name, object_type, object_id, source_user_id, details, is_read, created_at, idempotency_key)
+             VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7, $8)
+             ON CONFLICT DO NOTHING
              RETURNING id, user_id, name, object_type, object_id, source_user_id, details, is_read, created_at",
         )
         .bind(new.user_id.get())
@@ -860,10 +864,33 @@ impl SocialRepository for PostgresStorage {
         .bind(new.source_user_id.map(|u| u.get()))
         .bind(&new.details)
         .bind(new.created_at.unix())
-        .fetch_one(self.pool())
+        .bind(&new.idempotency_key)
+        .fetch_optional(self.pool())
         .await
         .map_err(err)?;
-        map_notification_row(&row)
+        match row {
+            Some(row) => map_notification_row(&row),
+            None => {
+                // The insert conflicted on the idempotency index;
+                // return the originally stored notification.
+                let key = new.idempotency_key.as_deref().ok_or_else(|| {
+                    StorageError::Other(
+                        "notification insert conflicted without an idempotency key".to_owned(),
+                    )
+                })?;
+                let existing = sqlx::query(
+                    "SELECT id, user_id, name, object_type, object_id, source_user_id, details, is_read, created_at
+                     FROM notifications
+                     WHERE user_id = $1 AND idempotency_key = $2",
+                )
+                .bind(new.user_id.get())
+                .bind(key)
+                .fetch_one(self.pool())
+                .await
+                .map_err(err)?;
+                map_notification_row(&existing)
+            }
+        }
     }
 
     async fn list_notifications(
@@ -926,6 +953,22 @@ impl SocialRepository for PostgresStorage {
             "UPDATE notifications SET is_read = TRUE WHERE user_id = $1 AND is_read = FALSE",
         )
         .bind(user_id.get())
+        .execute(self.pool())
+        .await
+        .map_err(err)?;
+        Ok(result.rows_affected())
+    }
+
+    async fn prune_notifications(&self, user_id: UserId, keep: u64) -> Result<u64, StorageError> {
+        let keep = i64::try_from(keep).unwrap_or(i64::MAX);
+        let result = sqlx::query(
+            "DELETE FROM notifications
+             WHERE user_id = $1 AND id NOT IN (
+                 SELECT id FROM notifications WHERE user_id = $1 ORDER BY id DESC LIMIT $2
+             )",
+        )
+        .bind(user_id.get())
+        .bind(keep)
         .execute(self.pool())
         .await
         .map_err(err)?;

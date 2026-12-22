@@ -22,6 +22,10 @@
 //! (ADR-0001).
 
 mod metadata;
+mod multiplayer;
+/// The typed MessagePack codec for the multiplayer hub contracts
+/// (public for golden/round-trip tests).
+pub mod multiplayer_codec;
 mod osr;
 mod spectator;
 mod transport;
@@ -36,7 +40,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use nagoya_auth::SessionToken;
-use nagoya_domain::UserId;
 use nagoya_signalr::negotiate::NegotiateStore;
 use serde::Deserialize;
 use serde_json::json;
@@ -49,6 +52,8 @@ use crate::oauth::LazerGatewayState;
 pub const METADATA_HUB_PATH: &str = "/metadata";
 /// The spectator hub path (replay upload subset, v0.4.3).
 pub const SPECTATOR_HUB_PATH: &str = "/spectator";
+/// The multiplayer hub path (realtime room contracts, v0.7.0).
+pub const MULTIPLAYER_HUB_PATH: &str = "/multiplayer";
 
 /// Shared SignalR state for the lazer gateway.
 pub struct SignalrState {
@@ -84,6 +89,11 @@ pub fn router() -> Router<Arc<LazerGatewayState>> {
         .route("/signalr/metadata", get(metadata_socket))
         .route("/signalr/spectator/negotiate", post(negotiate_spectator))
         .route("/signalr/spectator", get(spectator_socket))
+        .route(
+            "/signalr/multiplayer/negotiate",
+            post(negotiate_multiplayer),
+        )
+        .route("/signalr/multiplayer", get(multiplayer_socket))
         // Honest 404s for the unimplemented hubs: the actual client
         // negotiates all of them at startup and retries harmlessly.
         .route(
@@ -99,15 +109,18 @@ struct NegotiateQuery {
     negotiate_version: Option<i64>,
 }
 
-/// Resolve the authenticated user from the `Authorization: Bearer`
+/// Resolve the authenticated session from the `Authorization: Bearer`
 /// header or the `access_token` query parameter (the .NET SignalR
 /// client appends the token to the query string for socket
-/// transports, where headers are not always settable).
+/// transports, where headers are not always settable). The full
+/// session (id + user + client kind) is retained: the multiplayer hub
+/// registers the session with the shared multiplayer router, which is
+/// keyed by session id.
 async fn authenticate_request(
     state: &LazerGatewayState,
     headers: &HeaderMap,
     access_token: Option<&str>,
-) -> Result<UserId, Response> {
+) -> Result<nagoya_domain::PlayerSession, Response> {
     let token = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -118,7 +131,7 @@ async fn authenticate_request(
         return Err(unauthorized());
     };
     match state.sessions.resolve(&token).await {
-        Ok(Some(session)) => Ok(session.user_id),
+        Ok(Some(session)) => Ok(session),
         Ok(None) => Err(unauthorized()),
         Err(err) => {
             debug!(%err, "session resolution failed");
@@ -148,10 +161,11 @@ async fn negotiate_metadata(
     let Some(signalr) = state.signalr.as_ref() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let user_id = match authenticate_request(&state, &headers, None).await {
-        Ok(user_id) => user_id,
+    let session = match authenticate_request(&state, &headers, None).await {
+        Ok(session) => session,
         Err(response) => return response,
     };
+    let user_id = session.user_id;
     let token = signalr
         .negotiate
         .issue(METADATA_HUB_PATH, Some(user_id.get().to_string()));
@@ -195,11 +209,12 @@ async fn metadata_socket(
     let Some(token) = signalr.negotiate.consume(&token_id, METADATA_HUB_PATH) else {
         return (StatusCode::NOT_FOUND, "unknown connection id").into_response();
     };
-    let user_id = match authenticate_request(&state, &headers, query.access_token.as_deref()).await
+    let session = match authenticate_request(&state, &headers, query.access_token.as_deref()).await
     {
-        Ok(user_id) => user_id,
+        Ok(session) => session,
         Err(response) => return response,
     };
+    let user_id = session.user_id;
     if token.principal.as_deref() != Some(user_id.get().to_string().as_str()) {
         warn!(
             token_user = ?token.principal,
@@ -240,10 +255,11 @@ async fn negotiate_spectator(
     let Some(signalr) = state.signalr.as_ref() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let user_id = match authenticate_request(&state, &headers, None).await {
-        Ok(user_id) => user_id,
+    let session = match authenticate_request(&state, &headers, None).await {
+        Ok(session) => session,
         Err(response) => return response,
     };
+    let user_id = session.user_id;
     let token = signalr
         .negotiate
         .issue(SPECTATOR_HUB_PATH, Some(user_id.get().to_string()));
@@ -281,11 +297,12 @@ async fn spectator_socket(
     let Some(token) = signalr.negotiate.consume(&token_id, SPECTATOR_HUB_PATH) else {
         return (StatusCode::NOT_FOUND, "unknown connection id").into_response();
     };
-    let user_id = match authenticate_request(&state, &headers, query.access_token.as_deref()).await
+    let session = match authenticate_request(&state, &headers, query.access_token.as_deref()).await
     {
-        Ok(user_id) => user_id,
+        Ok(session) => session,
         Err(response) => return response,
     };
+    let user_id = session.user_id;
     if token.principal.as_deref() != Some(user_id.get().to_string().as_str()) {
         warn!(
             token_user = ?token.principal,
@@ -311,6 +328,100 @@ async fn spectator_socket(
             .await
             {
                 debug!(%err, "spectator hub connection ended");
+            }
+        })
+        .into_response()
+}
+
+/// `POST /signalr/multiplayer/negotiate` — issue a connection token
+/// for the multiplayer hub (realtime room contracts, v0.7.0).
+async fn negotiate_multiplayer(
+    State(state): State<Arc<LazerGatewayState>>,
+    Query(query): Query<NegotiateQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(signalr) = state.signalr.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if state.multiplayer.is_none() {
+        // Honest 404: the hub requires the shared multiplayer service.
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let session = match authenticate_request(&state, &headers, None).await {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    let user_id = session.user_id;
+    let token = signalr
+        .negotiate
+        .issue(MULTIPLAYER_HUB_PATH, Some(user_id.get().to_string()));
+    let version = query.negotiate_version.unwrap_or(0);
+    debug!(%version, user_id = user_id.get(), "signalr negotiate (multiplayer)");
+    (
+        StatusCode::OK,
+        Json(json!({
+            "negotiateVersion": 1,
+            "connectionId": token.id,
+            "connectionToken": token.id,
+            "availableTransports": [
+                { "transport": "WebSockets", "transferFormats": ["Text", "Binary"] }
+            ],
+        })),
+    )
+        .into_response()
+}
+
+/// `GET /signalr/multiplayer?id=…` — the multiplayer WebSocket
+/// transport. The hub translates the researched `IMultiplayerServer`
+/// contracts onto the shared `MultiplayerService`.
+async fn multiplayer_socket(
+    State(state): State<Arc<LazerGatewayState>>,
+    Query(query): Query<SocketQuery>,
+    headers: HeaderMap,
+    upgrade: axum::extract::ws::WebSocketUpgrade,
+) -> Response {
+    let Some(signalr) = state.signalr.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if state.multiplayer.is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(token_id) = query.id else {
+        return (StatusCode::BAD_REQUEST, "missing connection id").into_response();
+    };
+    let Some(token) = signalr.negotiate.consume(&token_id, MULTIPLAYER_HUB_PATH) else {
+        return (StatusCode::NOT_FOUND, "unknown connection id").into_response();
+    };
+    let session = match authenticate_request(&state, &headers, query.access_token.as_deref()).await
+    {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    if token.principal.as_deref() != Some(session.user_id.get().to_string().as_str()) {
+        warn!(
+            token_user = ?token.principal,
+            socket_user = session.user_id.get(),
+            "signalr socket user does not match the negotiate token"
+        );
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+
+    let gateway = state.clone();
+    let shutdown = signalr.shutdown.subscribe();
+    upgrade
+        .on_upgrade(move |socket| async move {
+            let hub = multiplayer::MultiplayerHub::new(session, gateway);
+            let transport = transport::AxumTransport::new(socket);
+            if let Err(err) = nagoya_signalr::hub::run_connection(
+                transport,
+                hub,
+                token.id.clone(),
+                nagoya_signalr::HubConfig::default(),
+                shutdown,
+            )
+            .await
+            {
+                debug!(%err, "multiplayer hub connection ended");
             }
         })
         .into_response()

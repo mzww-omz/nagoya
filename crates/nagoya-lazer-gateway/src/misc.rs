@@ -44,6 +44,22 @@ pub async fn seasonal_backgrounds() -> Response {
         .into_response()
 }
 
+/// Map a social service error to an honest HTTP response for the
+/// notification endpoints: unknown users — including restricted ones,
+/// which ADR-0008 treats as nonexistent — are 404; storage and other
+/// internal failures are 500 with an error body. Storage failures must
+/// never surface as a successful empty result (fake success).
+fn notification_error_response(err: &nagoya_social::SocialError) -> Response {
+    let (status, message) = match err {
+        nagoya_social::SocialError::NotFound => (StatusCode::NOT_FOUND, "not found"),
+        _ => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "notification storage failed",
+        ),
+    };
+    (status, axum::Json(json!({ "error": message }))).into_response()
+}
+
 /// `GET /api/v2/notifications` — the notifications bundle.
 ///
 /// Contract (primary evidence):
@@ -71,6 +87,10 @@ pub async fn seasonal_backgrounds() -> Response {
 /// **string** in the client model, `source_user_id`, `is_read`,
 /// `details` — a JSON object) and `APINotificationsBundle`
 /// (`has_more`, `notifications`, `notification_endpoint`).
+///
+/// The bundle page is 50 notifications; one extra row is requested so
+/// `has_more` reflects whether older notifications exist. Storage
+/// failures return an honest error response, never an empty success.
 pub async fn notifications(
     State(state): State<Arc<LazerGatewayState>>,
     headers: HeaderMap,
@@ -104,23 +124,33 @@ pub async fn notifications(
         notification_endpoint: Option<String>,
     }
 
-    let (list, unread_count) = match &state.social {
+    // The bundle page size; one extra row is fetched to compute
+    // `has_more` honestly (the service caps lists at 100, so the
+    // extra row always fits within the cap).
+    const PAGE_SIZE: u32 = 50;
+
+    let (list, unread_count, has_more) = match &state.social {
         Some(social) => {
-            let list = social
-                .list_notifications(session.user_id, 50, false)
+            let list = match social
+                .list_notifications(session.user_id, PAGE_SIZE + 1, false)
                 .await
-                .unwrap_or_default();
-            let unread = social
-                .unread_notification_count(session.user_id)
-                .await
-                .unwrap_or(0);
-            (list, unread)
+            {
+                Ok(list) => list,
+                Err(err) => return notification_error_response(&err),
+            };
+            let unread = match social.unread_notification_count(session.user_id).await {
+                Ok(count) => count,
+                Err(err) => return notification_error_response(&err),
+            };
+            let has_more = list.len() > PAGE_SIZE as usize;
+            (list, unread, has_more)
         }
-        None => (Vec::new(), 0),
+        None => (Vec::new(), 0, false),
     };
 
     let notifications = list
         .into_iter()
+        .take(PAGE_SIZE as usize)
         .map(|n| NotificationJson {
             id: n.id.0,
             name: n.name,
@@ -130,8 +160,9 @@ pub async fn notifications(
             object_id: n.object_id.map(|id| id.to_string()),
             source_user_id: n.source_user_id.map(|u| u.get()),
             is_read: n.is_read,
-            // details is a JSON object in the client model; fall back
-            // to an empty object for malformed stored text.
+            // details is a JSON object in the client model. Creation
+            // validates the stored text is a JSON object; the fallback
+            // only covers rows written before that validation existed.
             details: serde_json::from_str(&n.details).unwrap_or_else(|_| serde_json::json!({})),
         })
         .collect();
@@ -139,7 +170,7 @@ pub async fn notifications(
     let mut response = (
         StatusCode::OK,
         axum::Json(Bundle {
-            has_more: false,
+            has_more,
             notifications,
             unread_count,
             notification_endpoint: state.notifications_ws_url.clone(),
@@ -162,6 +193,9 @@ pub async fn notifications(
 /// which accepts notification IDs (or identity fields) and returns
 /// 204. Nagoya accepts a JSON body `{"ids": [...]}`; an absent or
 /// empty `ids` list acknowledges all of the user's notifications.
+/// A malformed JSON body is rejected with 400 and an `{"error": ...}`
+/// body — it must never fall back to "acknowledge all", which would
+/// mark every notification read on a client bug or truncated request.
 /// Only the authenticated user's own notifications are affected.
 pub async fn mark_notifications_read(
     State(state): State<Arc<LazerGatewayState>>,
@@ -185,7 +219,16 @@ pub async fn mark_notifications_read(
     let parsed: MarkRead = if body.is_empty() {
         MarkRead::default()
     } else {
-        serde_json::from_slice(&body).unwrap_or_default()
+        match serde_json::from_slice(&body) {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    axum::Json(json!({ "error": "malformed mark-read request body" })),
+                )
+                    .into_response();
+            }
+        }
     };
 
     let result = if parsed.ids.is_empty() {
@@ -200,7 +243,7 @@ pub async fn mark_notifications_read(
     };
     match result {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(err) => notification_error_response(&err),
     }
 }
 
