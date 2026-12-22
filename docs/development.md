@@ -312,9 +312,23 @@ conformance notes (see `tests/README.md`).
 ## nagoya! client (foundation milestone)
 
 The client crates (`crates/nagoya-client-*`, ADR-0015) build and test with
-the same workspace commands as the server; no additional system
-dependencies are required for the headless foundation (no GPU, audio
-device, or display needed):
+the same workspace commands as the server. The playable foundation uses
+wgpu, winit and CPAL, so Linux workspace builds require system libraries.
+On Ubuntu 24.04, install the same prerequisites as CI:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  pkg-config libasound2-dev libx11-dev libxi-dev libxrandr-dev \
+  libxcursor-dev libxkbcommon-dev libwayland-dev \
+  libvulkan1 mesa-vulkan-drivers libegl1 libgl1
+pkg-config --modversion alsa
+```
+
+A physical GPU, display or audio device is not required for deterministic
+headless tests. Mesa provides a software Vulkan adapter for offscreen GPU tests.
+
+Build and verify the client:
 
 ```sh
 cargo build -p nagoya-client
@@ -332,10 +346,9 @@ cargo run -p nagoya-client -- verify-replay /tmp/nagoya-demo/selftest.ngrp \
 
 ### macOS
 
-The foundation is pure safe Rust with pure-Rust dependencies
-(`flate2`/`miniz_oxide`, `sha2`, `png`, `crc32fast`, `md-5`; `zip` as a
-dev-dependency only), so it builds on macOS with the standard Rust
-toolchain — no Xcode, Wine, or lab tooling required:
+The playable foundation builds on macOS using the standard Rust toolchain
+and platform Metal/Core Audio frameworks. Wine is only required for
+external interoperability lab runs, not the native Nagoya client:
 
 ```sh
 # macOS (Apple Silicon or Intel), Rust 1.85+:
@@ -349,10 +362,14 @@ self-test is fully deterministic — the canonical hash
 identical on every host; a different hash on macOS indicates a real
 determinism bug and should be reported, not dismissed.
 
-Interactive GUI verification (windowing, wgpu rendering, real audio,
-OS raw input) is **not yet implemented** (documented milestone gap,
-ADR-0015); actual-client skin/gameplay comparison on macOS is coordinated
-with the separate Mac verification branch and `tools/client-lab/`.
+The playable foundation has an interactive GUI and real audio output:
+
+```sh
+cargo run -p nagoya-client --release -- play
+```
+
+See `docs/verification/client-playable-foundation.md` for host-specific
+runtime evidence and remaining input, platform and gameplay limitations.
 
 ## Quality engineering and release candidates
 
