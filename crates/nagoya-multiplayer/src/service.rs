@@ -154,6 +154,14 @@ pub enum MultiplayerError {
     RateLimited(std::time::Duration),
     #[error("room capacity reached")]
     CapacityReached,
+    #[error("Room has already ended.")]
+    RoomEnded,
+    #[error("You have reached the maximum number of tries allowed.")]
+    MaxAttemptsReached,
+    #[error("Room is no longer accepting scores.")]
+    ScoreSubmissionClosed,
+    #[error("{0}")]
+    ScoreSubmissionRejected(String),
     #[error(transparent)]
     Settings(#[from] RoomSettingsError),
     #[error(transparent)]

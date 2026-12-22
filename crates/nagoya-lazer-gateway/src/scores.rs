@@ -35,8 +35,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use nagoya_auth::SessionToken;
-use nagoya_core::ports::{NewScoreToken, ScoreTokenRepository, TokenConsumeResult};
-use nagoya_core::{ScoreService, SubmitError};
+use nagoya_core::ports::{NewScoreToken, ScoreToken, ScoreTokenRepository, TokenConsumeResult};
+use nagoya_core::{ScoreService, SubmitError, SubmitOutcome};
 use nagoya_domain::{
     BeatmapId, Grade, HitCounts, JudgementStatistics, LazerJudgementStats, ModConfiguration,
     Ruleset, Score, ScoreId, Timestamp, UserId,
@@ -74,26 +74,26 @@ pub struct CreateTokenRequest {
 #[derive(Debug, Deserialize)]
 pub struct SubmitScoreRequest {
     #[allow(dead_code)]
-    ruleset_id: Option<i64>,
-    passed: Option<bool>,
-    total_score: Option<i64>,
+    pub(crate) ruleset_id: Option<i64>,
+    pub(crate) passed: Option<bool>,
+    pub(crate) total_score: Option<i64>,
     #[allow(dead_code)]
-    total_score_without_mods: Option<i64>,
-    accuracy: Option<f64>,
-    max_combo: Option<u32>,
-    rank: Option<String>,
+    pub(crate) total_score_without_mods: Option<i64>,
+    pub(crate) accuracy: Option<f64>,
+    pub(crate) max_combo: Option<u32>,
+    pub(crate) rank: Option<String>,
     #[serde(default)]
-    mods: Vec<ApiMod>,
+    pub(crate) mods: Vec<ApiMod>,
     #[serde(default)]
-    statistics: HashMap<String, u64>,
+    pub(crate) statistics: HashMap<String, u64>,
     #[serde(default)]
-    maximum_statistics: HashMap<String, u64>,
+    pub(crate) maximum_statistics: HashMap<String, u64>,
 }
 
 /// A mod entry (`APIMod`: acronym plus optional settings).
 #[derive(Debug, Deserialize)]
 pub struct ApiMod {
-    acronym: String,
+    pub(crate) acronym: String,
 }
 
 /// Authenticate the bearer token and return the session user.
@@ -306,36 +306,107 @@ pub async fn submit_score_endpoint(
         return error_response(StatusCode::NOT_FOUND, "score token not found");
     }
 
+    let outcome = match submit_for_token(&state, services, user_id, &token, request).await {
+        Ok(outcome) => outcome,
+        Err(response) => return response,
+    };
+    consume_token_best_effort(services, token_id, outcome.score.id).await;
+    (StatusCode::OK, Json(score_response(&outcome.score))).into_response()
+}
+
+/// Mark a pending token consumed by the recorded score (best effort;
+/// callers still return the recorded score on failure, and a retry
+/// remains idempotent through the submission key).
+pub(crate) async fn consume_token_best_effort(
+    services: &ScoreServices,
+    token_id: u64,
+    score_id: ScoreId,
+) {
+    match services.tokens.consume_token(token_id, score_id).await {
+        Ok(TokenConsumeResult::Consumed) => {}
+        Ok(TokenConsumeResult::AlreadyConsumed { score_id: other }) => {
+            if other != score_id {
+                debug!(
+                    token = token_id,
+                    consumed_by = other.0,
+                    score = score_id.0,
+                    "token consumed by a different score"
+                );
+            }
+        }
+        Ok(TokenConsumeResult::NotPending) => {
+            debug!(token = token_id, "token not pending after submission");
+        }
+        Err(err) => {
+            debug!(%err, "token consumption failed after submission");
+        }
+    }
+}
+
+/// Validate a score submission body against the token and store the
+/// score through the shared score service. Shared by solo and room
+/// playlist score submission endpoints.
+pub(crate) async fn submit_for_token(
+    state: &LazerGatewayState,
+    services: &Arc<ScoreServices>,
+    user_id: UserId,
+    token: &ScoreToken,
+    request: SubmitScoreRequest,
+) -> Result<SubmitOutcome, Response> {
     // Field validation (osu-web `Score::assertCompleted` subset).
     let Some(passed) = request.passed else {
-        return error_response(StatusCode::UNPROCESSABLE_ENTITY, "passed is required");
+        return Err(error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "passed is required",
+        ));
     };
     let Some(total_score) = request.total_score else {
-        return error_response(StatusCode::UNPROCESSABLE_ENTITY, "total_score is required");
+        return Err(error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "total_score is required",
+        ));
     };
     if passed && !(1..=2_147_483_647).contains(&total_score) {
-        return error_response(StatusCode::UNPROCESSABLE_ENTITY, "total_score out of range");
+        return Err(error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "total_score out of range",
+        ));
     }
     let Some(accuracy) = request.accuracy else {
-        return error_response(StatusCode::UNPROCESSABLE_ENTITY, "accuracy is required");
+        return Err(error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "accuracy is required",
+        ));
     };
     if !(0.0..=1.0).contains(&accuracy) {
-        return error_response(StatusCode::UNPROCESSABLE_ENTITY, "accuracy out of range");
+        return Err(error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "accuracy out of range",
+        ));
     }
     let Some(max_combo) = request.max_combo else {
-        return error_response(StatusCode::UNPROCESSABLE_ENTITY, "max_combo is required");
+        return Err(error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "max_combo is required",
+        ));
     };
     let Some(rank) = request.rank else {
-        return error_response(StatusCode::UNPROCESSABLE_ENTITY, "rank is required");
+        return Err(error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "rank is required",
+        ));
     };
     let Some(grade) = Grade::parse_lazer(&rank) else {
-        return error_response(StatusCode::UNPROCESSABLE_ENTITY, "unknown rank");
+        return Err(error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unknown rank",
+        ));
     };
     if request.statistics.is_empty() {
-        return error_response(
+        return Err(error_response(
             StatusCode::UNPROCESSABLE_ENTITY,
             "statistics must not be empty",
-        );
+        ));
     }
 
     // Map the lazer statistics onto domain judgement counts.
@@ -360,9 +431,9 @@ pub async fn submit_score_endpoint(
     };
 
     let submission = ScoreSubmission {
-        submission_key: token_id.to_string(),
+        submission_key: token.id.to_string(),
         user_id,
-        beatmap_id,
+        beatmap_id: token.beatmap_id,
         beatmap_md5: String::new(), // resolved below from the token's beatmap
         ruleset: token.ruleset,
         mods,
@@ -383,9 +454,9 @@ pub async fn submit_score_endpoint(
 
     // The submission's beatmap md5 comes from the official metadata
     // (the token was created against a checksum-verified beatmap).
-    let metadata = match services.beatmaps.beatmap_by_id(beatmap_id).await {
+    let metadata = match services.beatmaps.beatmap_by_id(token.beatmap_id).await {
         Ok(metadata) => metadata,
-        Err(_) => return error_response(StatusCode::NOT_FOUND, "beatmap not found"),
+        Err(_) => return Err(error_response(StatusCode::NOT_FOUND, "beatmap not found")),
     };
     let submission = ScoreSubmission {
         beatmap_md5: metadata.md5.clone(),
@@ -393,52 +464,24 @@ pub async fn submit_score_endpoint(
     };
 
     match services.scores.submit(user_id, submission).await {
-        Ok(outcome) => {
-            // Atomically consume the token. A concurrent retry may have
-            // won the race; both paths recorded the same score (the
-            // (user, submission key) unique index is the final guard),
-            // so return the stored score either way.
-            match services
-                .tokens
-                .consume_token(token_id, outcome.score.id)
-                .await
-            {
-                Ok(TokenConsumeResult::Consumed) => {}
-                Ok(TokenConsumeResult::AlreadyConsumed { score_id }) => {
-                    if score_id != outcome.score.id {
-                        debug!(
-                            token = token_id,
-                            consumed_by = score_id.0,
-                            score = outcome.score.id.0,
-                            "token consumed by a different score"
-                        );
-                    }
-                }
-                Ok(TokenConsumeResult::NotPending) => {
-                    debug!(token = token_id, "token not pending after submission");
-                }
-                Err(err) => {
-                    debug!(%err, "token consumption failed after submission");
-                }
-            }
-            (StatusCode::OK, Json(score_response(&outcome.score))).into_response()
-        }
-        Err(SubmitError::Rejected(err)) => {
-            error_response(StatusCode::UNPROCESSABLE_ENTITY, &err.to_string())
-        }
+        Ok(outcome) => Ok(outcome),
+        Err(SubmitError::Rejected(err)) => Err(error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &err.to_string(),
+        )),
         Err(SubmitError::BeatmapUnknown) => {
-            error_response(StatusCode::NOT_FOUND, "beatmap not found")
+            Err(error_response(StatusCode::NOT_FOUND, "beatmap not found"))
         }
         Err(SubmitError::BeatmapUnavailable(message)) => {
             debug!(%message, "beatmap provider unavailable");
-            error_response(
+            Err(error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "beatmap provider unavailable",
-            )
+            ))
         }
         Err(SubmitError::Storage(err)) => {
             debug!(%err, "score storage failed");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            Err(StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
     }
 }

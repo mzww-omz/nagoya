@@ -39,13 +39,18 @@ mod match_ops;
 mod playlist_ops;
 mod ports;
 mod router;
+mod scoring;
 mod service;
 
 pub use playlist_ops::InviteDetails;
-pub use ports::{MultiplayerRepository, NewMatchResult, NewRoomChatMessage};
+pub use ports::{
+    MultiplayerRepository, NewMatchResult, NewRoomChatMessage, NewRoomScoreAttempt,
+    PlaylistHighScore, RoomScoreLink,
+};
 pub use router::{
     DeliveryReport, MultiplayerEvent, MultiplayerRouter, NotifyHook, MAX_QUEUED_EVENTS,
 };
+pub use scoring::{RoomLeaderboard, RoomLeaderboardEntry};
 pub use service::{
     CleanupReport, JoinOutcome, LeaveOutcome, MultiplayerConfig, MultiplayerError,
     MultiplayerService, RoomFilter,

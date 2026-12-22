@@ -10,8 +10,8 @@
 use async_trait::async_trait;
 use nagoya_core::StorageError;
 use nagoya_domain::{
-    BeatmapId, MatchResult, MatchScoreEntry, RoomChatMessage, RoomId, Ruleset, TeamMode, Timestamp,
-    UserId, WinCondition,
+    BeatmapId, MatchResult, MatchScoreEntry, RoomChatMessage, RoomId, RoomKind, Ruleset, ScoreId,
+    TeamMode, Timestamp, UserId, WinCondition,
 };
 
 /// The data required to persist a match result. The ID is assigned by
@@ -37,6 +37,57 @@ pub struct NewRoomChatMessage {
     pub sender_id: UserId,
     pub content: String,
     pub sent_at: Timestamp,
+}
+
+/// A pending or completed room-score token link (v0.7.0 follow-up).
+///
+/// One row per room score token, keyed by the core `score_tokens` id.
+/// `score_id` and the score fields are `None` until the token is
+/// completed. The room kind is captured at token creation so high-score
+/// rules (playlist rooms ignore failed scores) remain stable even if the
+/// ephemeral room is later closed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoomScoreLink {
+    pub token_id: u64,
+    pub room_id: RoomId,
+    pub playlist_item_id: u64,
+    pub user_id: UserId,
+    pub beatmap_id: BeatmapId,
+    pub ruleset: Ruleset,
+    pub room_kind: RoomKind,
+    pub created_at: Timestamp,
+    pub score_id: Option<ScoreId>,
+    pub passed: Option<bool>,
+    pub accuracy: Option<f64>,
+    pub total_score: Option<i64>,
+    pub submitted_at: Option<Timestamp>,
+}
+
+/// The data required to register a room score attempt and link the core
+/// score token to a room playlist item.
+#[derive(Debug, Clone)]
+pub struct NewRoomScoreAttempt {
+    pub token_id: u64,
+    pub room_id: RoomId,
+    pub playlist_item_id: u64,
+    pub user_id: UserId,
+    pub beatmap_id: BeatmapId,
+    pub ruleset: Ruleset,
+    pub room_kind: RoomKind,
+    pub created_at: Timestamp,
+}
+
+/// Per-user high score / attempt row for one playlist item.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaylistHighScore {
+    pub room_id: RoomId,
+    pub playlist_item_id: u64,
+    pub user_id: UserId,
+    pub score_id: Option<ScoreId>,
+    pub accuracy: f64,
+    pub total_score: i64,
+    pub attempts: u32,
+    pub updated_at: Timestamp,
 }
 
 /// Persistence port for durable multiplayer data: match results and
@@ -89,4 +140,48 @@ pub trait MultiplayerRepository: Send + Sync {
     /// Delete all chat messages of a room (room deletion cleanup).
     /// Returns the number removed.
     async fn delete_room_chat(&self, room_id: RoomId) -> Result<u64, StorageError>;
+
+    // --- room playlist scores (v0.7.0 follow-up) ---
+
+    /// Register a room score attempt: atomically check the optional
+    /// room-wide and playlist-item attempt limits, increment the
+    /// per-user/item attempt counter, and insert the pending token link.
+    /// Returns `Ok(false)` when a limit would be exceeded (nothing is
+    /// persisted in that case).
+    async fn create_room_score_attempt(
+        &self,
+        new: &NewRoomScoreAttempt,
+        item_max_attempts: Option<u32>,
+        room_max_attempts: Option<u32>,
+    ) -> Result<bool, StorageError>;
+
+    /// Find a room score token link by its core score token id.
+    async fn find_room_score_link(
+        &self,
+        token_id: u64,
+    ) -> Result<Option<RoomScoreLink>, StorageError>;
+
+    /// Complete a room score token link idempotently: fills the score
+    /// fields, updates the per-user playlist high score when the score
+    /// qualifies (strictly higher total_score; failed scores are ignored
+    /// for playlist rooms), and returns the completed link. Repeating the
+    /// call with the same token returns the already stored link.
+    async fn complete_room_score_link(
+        &self,
+        token_id: u64,
+        score_id: ScoreId,
+        passed: bool,
+        accuracy: f64,
+        total_score: i64,
+        submitted_at: Timestamp,
+    ) -> Result<RoomScoreLink, StorageError>;
+
+    /// All playlist score link rows of a room (pending and completed).
+    async fn room_score_links(&self, room_id: RoomId) -> Result<Vec<RoomScoreLink>, StorageError>;
+
+    /// All per-user playlist high-score / attempt rows of a room.
+    async fn room_high_scores(
+        &self,
+        room_id: RoomId,
+    ) -> Result<Vec<PlaylistHighScore>, StorageError>;
 }
