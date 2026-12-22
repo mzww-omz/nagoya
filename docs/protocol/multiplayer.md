@@ -403,10 +403,10 @@ Documented deviations (v0.7.0):
   (signalr-contracts.md `Invited`) shows the lazer client raises its
   own local notification from the realtime `Invited` callback, which
   is implemented — no persistent-row contract was evidenced.
-- `GET /api/v2/beatmaps/?ids[]=…` (batch beatmap lookup) is not
-  implemented (honest 404). Observed with the actual client
-  (2026-12-21): rooms render "unknown beatmap" metadata and players
-  stay "no map" until it exists.
+- `GET /api/v2/beatmaps/?ids[]=…` (batch beatmap lookup) is implemented
+  (v0.7.0 follow-up; `GetBeatmapsRequest`, up to 50 IDs, response
+  `{"beatmaps": [...]}` with nested beatmapset metadata), addressing
+  the observed actual-client 404 that degraded room beatmap metadata.
 
 ## 5. Testing evidence
 

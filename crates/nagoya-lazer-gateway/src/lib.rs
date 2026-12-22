@@ -196,6 +196,14 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // ever requested. Contract per ppy/osu @ 88a1332
         // GetBeatmapRequest/APIBeatmap (docs/protocol/lazer.md).
         .route("/api/v2/beatmaps/lookup", get(beatmaps::lookup_beatmap))
+        // Batch beatmap lookup (v0.7.0): ppy/osu @ 88a1332
+        // GetBeatmapsRequest targets `beatmaps/?ids[]=…` (up to 50 ids);
+        // osu-web BeatmapsController@index returns `{beatmaps: [...]}`
+        // with nested beatmapset includes. Observed with the actual
+        // client: without it multiplayer rooms render "unknown
+        // beatmap" and players stay "no map" (2026-12-21 lab run).
+        .route("/api/v2/beatmaps", get(beatmaps::get_beatmaps))
+        .route("/api/v2/beatmaps/", get(beatmaps::get_beatmaps))
         .route(
             "/api/v2/beatmaps/{beatmap_id}/solo/scores",
             post(scores::create_token_endpoint),

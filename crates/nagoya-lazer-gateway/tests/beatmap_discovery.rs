@@ -674,3 +674,55 @@ async fn lookup_resolves_by_checksum_and_id() {
     let no_params = server.get("/api/v2/beatmaps/lookup", None, &[]).await;
     assert_eq!(no_params.status, 422);
 }
+
+/// `GET /api/v2/beatmaps?ids[]=…` — the batch lookup issued by the
+/// pinned client's `GetBeatmapsRequest` (up to 50 IDs). Returns found
+/// difficulties ordered by ID with a nested beatmapset so multiplayer
+/// rooms render real metadata; unknown/malformed IDs are omitted.
+#[tokio::test]
+async fn batch_beatmap_lookup_returns_metadata_with_beatmapset() {
+    let server = TestServer::start().await;
+
+    // The exact trailing-slash request shape from GetBeatmapsRequest.
+    let batch = server
+        .get(
+            &format!("/api/v2/beatmaps/?ids[]={BEATMAP_ID}&ids[]=424242"),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(batch.status, 200, "{:?}", batch.json());
+    let body = batch.json();
+    let beatmaps = body["beatmaps"].as_array().unwrap();
+    assert_eq!(beatmaps.len(), 1, "unknown IDs are omitted");
+    let item = &beatmaps[0];
+    assert_eq!(item["id"].as_u64(), Some(BEATMAP_ID));
+    assert_eq!(item["checksum"].as_str(), Some(server.map_md5.as_str()));
+    assert_eq!(item["beatmapset_id"].as_u64(), Some(SET_ID));
+    assert_eq!(item["user_id"].as_u64(), Some(7));
+    // Nested set carries the fields the multiplayer room UI renders.
+    assert_eq!(item["beatmapset"]["id"].as_u64(), Some(SET_ID));
+    assert_eq!(item["beatmapset"]["title"].as_str(), Some("Discovery Test"));
+    assert_eq!(item["beatmapset"]["artist"].as_str(), Some("Synthetic"));
+    assert_eq!(item["beatmapset"]["creator"].as_str(), Some("Mapper"));
+
+    // Percent-encoded bracket keys and the plain route are accepted too.
+    let encoded = server
+        .get(
+            &format!("/api/v2/beatmaps?ids%5B%5D={BEATMAP_ID}"),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(encoded.status, 200);
+
+    // No IDs / only unknown IDs → honest empty list, not 404.
+    let empty = server
+        .get("/api/v2/beatmaps/?ids[]=424242", None, &[])
+        .await;
+    assert_eq!(empty.status, 200);
+    assert_eq!(empty.json()["beatmaps"].as_array().unwrap().len(), 0);
+    let none = server.get("/api/v2/beatmaps/", None, &[]).await;
+    assert_eq!(none.status, 200);
+    assert_eq!(none.json()["beatmaps"].as_array().unwrap().len(), 0);
+}

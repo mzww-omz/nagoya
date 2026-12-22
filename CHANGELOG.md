@@ -23,6 +23,15 @@ amendments and ADR-0018.
 
 ### Added
 
+- **Batch beatmap lookup** (v0.7.0 follow-up):
+  `GET /api/v2/beatmaps?ids[]=…` (trailing slash included) per
+  `GetBeatmapsRequest`/`GetBeatmapsResponse` and osu-web
+  `BeatmapsController@index`: up to 50 IDs, response
+  `{"beatmaps": [...]}` ordered by beatmap ID with nested
+  `beatmapset` metadata; unknown/malformed IDs omitted; provider
+  outage answers 503. Addresses the actual-client 404 that degraded
+  multiplayer room beatmap metadata.
+
 - **Lazer SignalR `/multiplayer` hub** (P0): negotiate + WebSocket +
   MessagePack on the shared protocol-independent `MultiplayerService`
   (no separate lazer domain model). Methods: CreateRoom, JoinRoom(+
