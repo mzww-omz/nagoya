@@ -249,6 +249,11 @@ The actual client discovers and imports beatmaps through:
   resolution (`APIBeatmapMetadataSource.TryLookup`); without it imported
   difficulties keep no online ID and no score token is requested
   (actual-client evidence 2026-12-20, fixed in `d1d517c`).
+- `GET /api/v2/beatmaps?ids[]=…` — batch lookup (up to 50 IDs,
+  `GetBeatmapsRequest` / `GetBeatmapsResponse`; osu-web
+  `BeatmapsController@index`), returning `{"beatmaps": [...]}` with
+  nested beatmapset metadata (v0.7.0 follow-up; needed for multiplayer
+  room/playlist beatmap rendering).
 - `GET /api/v2/beatmaps/{id}/scores` — leaderboards (`type=global` etc.);
   rendered in the actual client after submission (v0.4.0).
 

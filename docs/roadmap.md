@@ -562,6 +562,11 @@ flows **NOT TESTED** (v0.7.0 section in
       honest errors, honest `has_more`, restricted-user policy,
       details validation, idempotent creation with migration 0014,
       retention prune port).
+- [x] Batch beatmap lookup `GET /api/v2/beatmaps?ids[]=…`
+      (v0.7.0 follow-up): up to 50 IDs, `{beatmaps}` with nested
+      beatmapset metadata, unknown IDs omitted, honest 503 on
+      provider outage; addresses the actual-client room-metadata
+      404 observed in the v0.7.0 lab run.
 - [ ] P1 cross-client interoperability verification — both gateways
       share one service/router, but wire-level interop is NOT claimed
       without actual-client verification.
