@@ -9,6 +9,8 @@
 
 use async_trait::async_trait;
 use nagoya_core::StorageError;
+
+use crate::events::{NewRoomEvent, RoomEvent};
 use nagoya_domain::{
     BeatmapId, MatchResult, MatchScoreEntry, RoomChatMessage, RoomId, RoomKind, Ruleset, ScoreId,
     TeamMode, Timestamp, UserId, WinCondition,
@@ -184,4 +186,30 @@ pub trait MultiplayerRepository: Send + Sync {
         &self,
         room_id: RoomId,
     ) -> Result<Vec<PlaylistHighScore>, StorageError>;
+
+    // --- durable room events (v0.7.0 follow-up) ---
+
+    /// Append a room event, assigning the next monotonically increasing
+    /// id. Events are returned in insertion/id order.
+    async fn add_room_event(&self, new: &NewRoomEvent) -> Result<RoomEvent, StorageError>;
+
+    /// Query a room's events with osu-web `RoomsController@events`
+    /// pagination semantics (`after` takes precedence over `before`;
+    /// results are returned in ascending id order).
+    async fn room_events(
+        &self,
+        room_id: RoomId,
+        query: &crate::events::RoomEventQuery,
+    ) -> Result<Vec<RoomEvent>, StorageError>;
+
+    /// `(MIN(id), MAX(id))` of a room's events, or `(0, 0)` when none.
+    async fn room_event_bounds(&self, room_id: RoomId) -> Result<(u64, u64), StorageError>;
+
+    /// Latest `game_started` event for a playlist item (for the
+    /// playlist item `details` include in the events response).
+    async fn room_playlist_game_started_event(
+        &self,
+        room_id: RoomId,
+        playlist_item_id: u64,
+    ) -> Result<Option<RoomEvent>, StorageError>;
 }

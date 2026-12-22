@@ -12,6 +12,8 @@
 
 #[cfg(feature = "postgres")]
 mod beatmap_cache;
+#[cfg(feature = "postgres")]
+mod event_detail;
 mod memory;
 mod multiplayer;
 #[cfg(feature = "postgres")]

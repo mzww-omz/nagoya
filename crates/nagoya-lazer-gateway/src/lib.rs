@@ -131,6 +131,7 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/rooms/{room_id}/leaderboard",
             get(rooms::room_leaderboard),
         )
+        .route("/api/v2/rooms/{room_id}/events", get(rooms::room_events))
         .route(
             "/api/v2/rooms/{room_id}/playlist/{playlist_item_id}/scores",
             get(rooms::playlist_scores).post(rooms::create_playlist_score_token),

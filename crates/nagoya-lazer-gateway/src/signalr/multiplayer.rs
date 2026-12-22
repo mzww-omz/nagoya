@@ -179,6 +179,10 @@ fn map_error(err: &MultiplayerError) -> CompletionResult {
             "Room is no longer accepting scores.",
         ),
         ScoreSubmissionRejected(message) => hub_error("InvalidStateException", message),
+        EventsUnsupported => hub_error(
+            "InvalidStateException",
+            "retrieving events is only supported for realtime rooms",
+        ),
         Storage(_) => hub_error("InvalidStateException", "Internal storage error."),
     };
     CompletionResult::Error(message)

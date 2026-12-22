@@ -35,6 +35,8 @@
 //!   with explicit delivery semantics; it holds no locks across network
 //!   or database operations.
 
+mod events;
+mod events_ops;
 mod match_ops;
 mod playlist_ops;
 mod ports;
@@ -42,6 +44,10 @@ mod router;
 mod scoring;
 mod service;
 
+pub use events::{
+    MatchStartedDetail, NewRoomEvent, RoomEvent, RoomEventDetail, RoomEventPage, RoomEventQuery,
+    RoomEventType, RoomEvents,
+};
 pub use playlist_ops::InviteDetails;
 pub use ports::{
     MultiplayerRepository, NewMatchResult, NewRoomChatMessage, NewRoomScoreAttempt,

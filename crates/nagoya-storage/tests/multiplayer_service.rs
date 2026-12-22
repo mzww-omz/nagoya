@@ -1940,6 +1940,38 @@ impl MultiplayerRepository for FailOnceRepository {
     ) -> Result<Vec<nagoya_multiplayer::PlaylistHighScore>, nagoya_core::StorageError> {
         self.inner.room_high_scores(room_id).await
     }
+
+    async fn add_room_event(
+        &self,
+        new: &nagoya_multiplayer::NewRoomEvent,
+    ) -> Result<nagoya_multiplayer::RoomEvent, nagoya_core::StorageError> {
+        self.inner.add_room_event(new).await
+    }
+
+    async fn room_events(
+        &self,
+        room_id: RoomId,
+        query: &nagoya_multiplayer::RoomEventQuery,
+    ) -> Result<Vec<nagoya_multiplayer::RoomEvent>, nagoya_core::StorageError> {
+        self.inner.room_events(room_id, query).await
+    }
+
+    async fn room_event_bounds(
+        &self,
+        room_id: RoomId,
+    ) -> Result<(u64, u64), nagoya_core::StorageError> {
+        self.inner.room_event_bounds(room_id).await
+    }
+
+    async fn room_playlist_game_started_event(
+        &self,
+        room_id: RoomId,
+        playlist_item_id: u64,
+    ) -> Result<Option<nagoya_multiplayer::RoomEvent>, nagoya_core::StorageError> {
+        self.inner
+            .room_playlist_game_started_event(room_id, playlist_item_id)
+            .await
+    }
 }
 
 #[tokio::test]

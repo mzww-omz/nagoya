@@ -15,8 +15,8 @@ use nagoya_domain::{
     RoomKind, Ruleset, ScoreId, SlotScore, Team, TeamMode, Timestamp, UserId, WinCondition,
 };
 use nagoya_multiplayer::{
-    MultiplayerRepository, NewMatchResult, NewRoomChatMessage, NewRoomScoreAttempt,
-    PlaylistHighScore, RoomScoreLink,
+    MultiplayerRepository, NewMatchResult, NewRoomChatMessage, NewRoomEvent, NewRoomScoreAttempt,
+    PlaylistHighScore, RoomEvent, RoomEventQuery, RoomEventType, RoomScoreLink,
 };
 use sqlx::Row;
 
@@ -189,6 +189,37 @@ fn map_high_score_row(row: &sqlx::postgres::PgRow) -> Result<PlaylistHighScore, 
         accuracy: row.try_get("accuracy").map_err(err)?,
         total_score: row.try_get("total_score").map_err(err)?,
         attempts: u32::try_from(attempts).map_err(|_| invalid("negative attempts".to_owned()))?,
+        updated_at: Timestamp::from_unix(row.try_get("updated_at").map_err(err)?),
+    })
+}
+
+fn map_room_event_row(row: &sqlx::postgres::PgRow) -> Result<RoomEvent, StorageError> {
+    let id: i64 = row.try_get("id").map_err(err)?;
+    let room_id: i64 = row.try_get("room_id").map_err(err)?;
+    let event_type_str: String = row.try_get("event_type").map_err(err)?;
+    let playlist_item_id: Option<i64> = row.try_get("playlist_item_id").map_err(err)?;
+    let user_id: Option<i32> = row.try_get("user_id").map_err(err)?;
+    let event_detail: Option<String> = row.try_get("event_detail").map_err(err)?;
+    Ok(RoomEvent {
+        id: u64::try_from(id).map_err(|_| invalid("negative event id".to_owned()))?,
+        room_id: RoomId(
+            u64::try_from(room_id).map_err(|_| invalid("negative room_id".to_owned()))?,
+        ),
+        event_type: RoomEventType::parse(&event_type_str)
+            .ok_or_else(|| invalid(format!("unknown event_type {event_type_str}")))?,
+        playlist_item_id: playlist_item_id
+            .map(|id| {
+                u64::try_from(id).map_err(|_| invalid("negative playlist_item_id".to_owned()))
+            })
+            .transpose()?,
+        user_id: user_id
+            .map(|id| UserId::new(id).ok_or_else(|| invalid("invalid event user_id".to_owned())))
+            .transpose()?,
+        detail: match event_detail {
+            Some(raw) => Some(crate::event_detail::decode_detail(&raw)?),
+            None => None,
+        },
+        created_at: Timestamp::from_unix(row.try_get("created_at").map_err(err)?),
         updated_at: Timestamp::from_unix(row.try_get("updated_at").map_err(err)?),
     })
 }
@@ -635,5 +666,102 @@ impl MultiplayerRepository for PostgresStorage {
         .await
         .map_err(err)?;
         rows.iter().map(map_high_score_row).collect()
+    }
+
+    async fn add_room_event(&self, new: &NewRoomEvent) -> Result<RoomEvent, StorageError> {
+        let detail = new
+            .detail
+            .as_ref()
+            .map(|detail| crate::event_detail::encode_detail(detail).to_string());
+        let row = sqlx::query(
+            "INSERT INTO multiplayer_realtime_room_events
+                 (room_id, event_type, playlist_item_id, user_id, event_detail,
+                  created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $6)
+             RETURNING *",
+        )
+        .bind(new.room_id.0 as i64)
+        .bind(new.event_type.as_str())
+        .bind(new.playlist_item_id.map(|id| id as i64))
+        .bind(new.user_id.map(|id| id.get()))
+        .bind(detail)
+        .bind(new.created_at.unix())
+        .fetch_one(self.pool())
+        .await
+        .map_err(err)?;
+        map_room_event_row(&row)
+    }
+
+    async fn room_events(
+        &self,
+        room_id: RoomId,
+        query: &RoomEventQuery,
+    ) -> Result<Vec<RoomEvent>, StorageError> {
+        let rows = if let Some(after) = query.after {
+            sqlx::query(
+                "SELECT * FROM multiplayer_realtime_room_events
+                 WHERE room_id = $1 AND id > $2
+                 ORDER BY id ASC LIMIT $3",
+            )
+            .bind(room_id.0 as i64)
+            .bind(after as i64)
+            .bind(i64::from(query.limit))
+            .fetch_all(self.pool())
+            .await
+            .map_err(err)?
+        } else {
+            let rows = sqlx::query(
+                "SELECT * FROM multiplayer_realtime_room_events
+                 WHERE room_id = $1 AND ($2::BIGINT IS NULL OR id < $2)
+                 ORDER BY id DESC LIMIT $3",
+            )
+            .bind(room_id.0 as i64)
+            .bind(query.before.map(|b| b as i64))
+            .bind(i64::from(query.limit))
+            .fetch_all(self.pool())
+            .await
+            .map_err(err)?;
+            let mut rows = rows;
+            rows.reverse();
+            rows
+        };
+        rows.iter().map(map_room_event_row).collect()
+    }
+
+    async fn room_event_bounds(&self, room_id: RoomId) -> Result<(u64, u64), StorageError> {
+        let row = sqlx::query(
+            "SELECT COALESCE(MIN(id), 0)::BIGINT AS first_id,
+                    COALESCE(MAX(id), 0)::BIGINT AS last_id
+             FROM multiplayer_realtime_room_events WHERE room_id = $1",
+        )
+        .bind(room_id.0 as i64)
+        .fetch_one(self.pool())
+        .await
+        .map_err(err)?;
+        let first: i64 = row.try_get("first_id").map_err(err)?;
+        let last: i64 = row.try_get("last_id").map_err(err)?;
+        Ok((
+            u64::try_from(first).map_err(|_| invalid("negative first_id".to_owned()))?,
+            u64::try_from(last).map_err(|_| invalid("negative last_id".to_owned()))?,
+        ))
+    }
+
+    async fn room_playlist_game_started_event(
+        &self,
+        room_id: RoomId,
+        playlist_item_id: u64,
+    ) -> Result<Option<RoomEvent>, StorageError> {
+        let row = sqlx::query(
+            "SELECT * FROM multiplayer_realtime_room_events
+             WHERE room_id = $1 AND playlist_item_id = $2 AND event_type = $3
+             ORDER BY id DESC LIMIT 1",
+        )
+        .bind(room_id.0 as i64)
+        .bind(playlist_item_id as i64)
+        .bind(RoomEventType::GameStarted.as_str())
+        .fetch_optional(self.pool())
+        .await
+        .map_err(err)?;
+        row.as_ref().map(map_room_event_row).transpose()
     }
 }
