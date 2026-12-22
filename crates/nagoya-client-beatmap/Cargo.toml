@@ -8,5 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 nagoya-client-resources = { path = "../nagoya-client-resources" }
+nagoya-client-skin = { path = "../nagoya-client-skin" }
+nagoya-domain = { path = "../nagoya-domain" }
 thiserror.workspace = true
 md-5 = "0.10"

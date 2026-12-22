@@ -6,12 +6,21 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["gpu"]
+gpu = ["dep:wgpu", "dep:winit", "dep:pollster", "dep:bytemuck"]
+
 [dependencies]
 nagoya-client-gameplay = { path = "../nagoya-client-gameplay" }
 nagoya-client-skin = { path = "../nagoya-client-skin" }
 nagoya-client-resources = { path = "../nagoya-client-resources" }
 nagoya-client-input = { path = "../nagoya-client-input" }
 nagoya-domain = { path = "../nagoya-domain" }
+thiserror.workspace = true
+wgpu = { version = "30", optional = true, default-features = false, features = ["std", "metal", "vulkan", "dx12", "gles", "wgsl"] }
+winit = { version = "0.30", optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", optional = true, features = ["derive"] }
 
 [dev-dependencies]
 # Test-only: the full-pipeline integration test parses a generated .osu

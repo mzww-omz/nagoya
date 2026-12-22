@@ -75,7 +75,6 @@
 
 use nagoya_client_gameplay::{CircleVisualState, RenderSnapshot};
 use nagoya_client_input::{LogicalPosition, POSITION_SCALE};
-use nagoya_client_resources::hash::HashEncoder;
 use nagoya_client_skin::config::SkinConfig;
 use nagoya_client_skin::registry::{AssetId, Category};
 use nagoya_client_skin::resolver::{LookupStatus, Resolver, TextureLookup};
@@ -259,17 +258,17 @@ fn approach_factor(progress_pm: i32) -> f64 {
 /// Builds the [`TextureHandle`] for a successful lookup, deriving
 /// `package_hash` from the provider label (see the module docs).
 fn texture_handle(lookup: &TextureLookup) -> TextureHandle {
-    let mut h = HashEncoder::new();
-    h.write_str(lookup.provider.as_deref().unwrap_or(""));
-    TextureHandle {
-        package_hash: h.finish(),
-        candidate: lookup.candidate.clone().unwrap_or_default(),
-        scale_denominator: lookup.scale_denominator,
-    }
+    crate::command::texture_handle(
+        lookup.provider.as_deref().unwrap_or(""),
+        &lookup.candidate.clone().unwrap_or_default(),
+        lookup.scale_denominator,
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use nagoya_client_resources::hash::HashEncoder;
+
     use super::*;
     use nagoya_client_gameplay::{CircleSnapshot, SessionState};
     use nagoya_client_skin::config::Rgba;

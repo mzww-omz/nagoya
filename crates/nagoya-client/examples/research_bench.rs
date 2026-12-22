@@ -1,18 +1,17 @@
 //! Headless research microbenchmarks for the nagoya! client foundation.
 //!
-//! This example measures **computational** costs of components that exist
-//! in the foundation milestone. It does not measure input-to-photon
-//! latency, GPU texture upload, audio-device latency, or window-compositor
-//! frame pacing because those backends are not implemented yet. Results
-//! are printed as JSON lines; they are host-specific measurements, not
-//! compatibility claims.
+//! Phase II/III measurements: deterministic skin/input/audio components,
+//! cold vs warm cached resolver lookups, and headless GPU render/upload
+//! timing. These remain host-specific computational measurements; they do
+//! not claim input-to-photon, hardware audio latency or compositor pacing.
 
 use std::hint::black_box;
 use std::time::Instant;
 
 use nagoya_client_audio::{HitsoundCommand, SampleFrameScheduler, TriggerKind};
 use nagoya_client_input::{buttons, InputEvent, InputKind, InputQueue, LogicalPosition};
-use nagoya_client_render::FramePacer;
+use nagoya_client_render::gpu::{GpuRenderer, TextureImage, TextureSource};
+use nagoya_client_render::{DrawCommand, FramePacer, TextureHandle};
 use nagoya_client_resources::cache::{ByteBoundedLruCache, CacheKey};
 use nagoya_client_skin::default_skin::DefaultSkin;
 use nagoya_client_skin::fixtures;
@@ -21,7 +20,7 @@ use nagoya_client_skin::resolver::{ResolutionPolicy, Resolver};
 use nagoya_domain::Ruleset;
 
 fn emit(name: &str, iterations: u64, elapsed_ns: u128, per_op: &str) {
-    let ns = elapsed_ns as f64 / iterations as f64;
+    let ns = elapsed_ns as f64 / iterations.max(1) as f64;
     println!(
         "{{\"benchmark\":\"{name}\",\"iterations\":{iterations},\"total_ms\":{:.3},\"ns_per_op\":{:.1},\"unit\":\"{per_op}\"}}",
         elapsed_ns as f64 / 1_000_000.0,
@@ -174,19 +173,171 @@ fn bench_skin_resolver() {
     let pixels_1k = vec![[128u8, 64, 32, 255]; 1024 * 1024];
     let large_1k = fixtures::png_rgba(1024, 1024, &pixels_1k);
     let pkg_1k = fixtures::build_package("large-1k", vec![("hitcircle.png".to_string(), large_1k)]);
-    let resolver4 = Resolver::new(vec![&pkg_1k], ResolutionPolicy::HighResolution);
-    let n_1k = 100u64;
+    // Cold: fresh resolver (empty cache) per lookup measures decode + alpha scan.
+    let n_cold = 20u64;
     let start = Instant::now();
-    for _ in 0..n_1k {
-        let out = resolver4.resolve_texture(&hitcircle);
+    for _ in 0..n_cold {
+        let resolver = Resolver::new(vec![&pkg_1k], ResolutionPolicy::HighResolution);
+        let out = resolver.resolve_texture(&hitcircle);
         black_box(out.status);
     }
     emit(
-        "skin_resolver_texture_lookup_1024px",
-        n_1k,
+        "skin_resolver_texture_lookup_1024px_cold",
+        n_cold,
         start.elapsed().as_nanos(),
         "lookup",
     );
+    // Warm: content-keyed cache hit on the same resolver (the hot path).
+    let resolver_warm = Resolver::new(vec![&pkg_1k], ResolutionPolicy::HighResolution);
+    let first = resolver_warm.resolve_texture(&hitcircle);
+    black_box(first.status);
+    let n_warm = 1_000_000u64;
+    let start = Instant::now();
+    for _ in 0..n_warm {
+        let out = resolver_warm.resolve_texture(&hitcircle);
+        black_box(out.status);
+    }
+    let stats = resolver_warm.cache_stats();
+    emit(
+        "skin_resolver_texture_lookup_1024px_warm_cache",
+        n_warm,
+        start.elapsed().as_nanos(),
+        "lookup",
+    );
+    println!(
+        "{{\"metric\":\"skin_cache_stats\",\"texture_hits\":{},\"texture_misses\":{},\"decode_hits\":{},\"decode_misses\":{},\"decoded_bytes\":{},\"evictions\":{}}}",
+        stats.texture_hits, stats.texture_misses, stats.decode_hits, stats.decode_misses, stats.decoded_bytes, stats.evictions
+    );
+    let n_anim_warm = 200_000u64;
+    let resolver_anim = Resolver::new(vec![&frames], ResolutionPolicy::HighResolution);
+    let _ = resolver_anim.resolve_animation(&follow);
+    let start = Instant::now();
+    for _ in 0..n_anim_warm {
+        let out = resolver_anim.resolve_animation(&follow);
+        black_box(out.frames.len());
+    }
+    emit(
+        "skin_resolver_animation_lookup_3_frames_warm_cache",
+        n_anim_warm,
+        start.elapsed().as_nanos(),
+        "lookup",
+    );
+}
+
+struct BenchTextureSource {
+    skin: DefaultSkin,
+    decoded: std::collections::BTreeMap<String, TextureImage>,
+}
+
+impl TextureSource for BenchTextureSource {
+    fn texture(&mut self, handle: &TextureHandle) -> Option<TextureImage> {
+        if let Some(img) = self.decoded.get(&handle.candidate) {
+            return Some(TextureImage {
+                width: img.width,
+                height: img.height,
+                rgba: img.rgba.clone(),
+            });
+        }
+        let bytes = self.skin.get(&handle.candidate)?;
+        let decoded =
+            nagoya_client_skin::image::decode_image_bounded(bytes, 4096 * 4096, 4096 * 4096 * 4)
+                .ok()?;
+        let img = TextureImage {
+            width: decoded.width,
+            height: decoded.height,
+            rgba: decoded.rgba.clone(),
+        };
+        self.decoded.insert(handle.candidate.clone(), img);
+        Some(TextureImage {
+            width: decoded.width,
+            height: decoded.height,
+            rgba: decoded.rgba,
+        })
+    }
+}
+
+fn bench_gpu_headless() {
+    let mut gpu = match GpuRenderer::new_headless(1280, 800) {
+        Ok(g) => g,
+        Err(err) => {
+            println!("{{\"metric\":\"gpu_headless_unavailable\",\"reason\":\"{err}\"}}");
+            return;
+        }
+    };
+    println!(
+        "{{\"metric\":\"gpu_adapter\",\"adapter\":\"{}\"}}",
+        gpu.adapter_label()
+    );
+    let skin = DefaultSkin::generate();
+    let handle = nagoya_client_render::texture_handle("nagoya-default", "hitcircle.png", 1);
+    let mut commands = vec![
+        DrawCommand::Clear {
+            r: 11,
+            g: 16,
+            b: 24,
+            a: 255,
+        },
+        DrawCommand::rect(0.0, 0.0, 1280.0, 72.0, [15, 22, 34, 255]),
+        DrawCommand::text(
+            "NAGOYA FRAME BENCHMARK",
+            64.0,
+            24.0,
+            24.0,
+            [242, 184, 75, 255],
+        ),
+    ];
+    for i in 0..40 {
+        let x = 120.0 + (i % 10) as f32 * 100.0;
+        let y = 180.0 + (i / 10) as f32 * 140.0;
+        commands.push(DrawCommand::rect(x, y, 76.0, 76.0, [26, 39, 60, 255]));
+        commands.push(DrawCommand::Sprite {
+            texture: handle.clone(),
+            x_px: f64::from(x + 38.0),
+            y_px: f64::from(y + 38.0),
+            scale: 0.45,
+            rotation_rad: 0.0,
+            tint: [242, 184, 75, 255],
+        });
+    }
+    let mut source = BenchTextureSource {
+        skin,
+        decoded: std::collections::BTreeMap::new(),
+    };
+    // Cold frame includes first upload.
+    let start = Instant::now();
+    let first = gpu.render(&commands, &mut source).expect("first frame");
+    let first_ns = start.elapsed().as_nanos();
+    println!(
+        "{{\"metric\":\"gpu_frame_cold\",\"ns\":{},\"draw_calls\":{},\"vertices\":{},\"uploads\":{},\"cache_miss\":{}}}",
+        first_ns, first.draw_calls, first.vertices, first.uploads.uploads, first.uploads.cache_misses
+    );
+    let frames = 200u64;
+    let start = Instant::now();
+    for _ in 0..frames {
+        let stats = gpu.render(&commands, &mut source).expect("warm frame");
+        black_box(stats.draw_calls);
+    }
+    let elapsed = start.elapsed().as_nanos();
+    emit(
+        "gpu_headless_frame_warm_40_sprites_text",
+        frames,
+        elapsed,
+        "frame",
+    );
+    let stats = gpu.upload_stats();
+    println!(
+        "{{\"metric\":\"gpu_texture_cache\",\"uploads\":{},\"bytes\":{},\"cache_hits\":{},\"cache_misses\":{},\"evictions\":{},\"max_upload_ns\":{}}}",
+        stats.uploads, stats.bytes, stats.cache_hits, stats.cache_misses, stats.evictions, stats.max_upload_ns
+    );
+    let start = Instant::now();
+    let readback = gpu.readback_rgba();
+    let readback_ns = start.elapsed().as_nanos();
+    if let Ok((w, h, pixels)) = readback {
+        println!(
+            "{{\"metric\":\"gpu_readback\",\"width\":{w},\"height\":{h},\"bytes\":{},\"ns\":{readback_ns}}}",
+            pixels.len()
+        );
+    }
 }
 
 fn bench_package_import() {
@@ -241,6 +392,7 @@ fn main() {
     bench_pacer();
     bench_audio_scheduler();
     bench_skin_resolver();
+    bench_gpu_headless();
     bench_package_import();
     bench_lru();
 }

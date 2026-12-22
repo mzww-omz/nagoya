@@ -1,0 +1,13 @@
+[package]
+name = "nagoya-client-motion"
+description = "Original shared chrome motion system, state machines, accessibility settings and config persistence for the nagoya! client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nagoya-client-render = { path = "../nagoya-client-render" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+thiserror.workspace = true

@@ -247,6 +247,7 @@ mod tests {
             },
             timing_points: Vec::new(),
             hit_objects: objects,
+            colours: Vec::new(),
         }
     }
 

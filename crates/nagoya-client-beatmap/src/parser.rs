@@ -7,8 +7,8 @@
 
 use crate::decimal::parse_decimal_ms_to_ns;
 use crate::model::{
-    Beatmap, BeatmapError, DifficultySection, GeneralSection, HitObject, MetadataSection,
-    ParseLimits, TimingPoint,
+    Beatmap, BeatmapColour, BeatmapError, DifficultySection, GeneralSection, HitObject,
+    MetadataSection, ParseLimits, TimingPoint,
 };
 
 /// Maximum number of characters of a source line embedded in a
@@ -32,9 +32,10 @@ enum Section {
     Difficulty,
     TimingPoints,
     HitObjects,
-    /// `[Editor]`, `[Events]`, `[Colours]`, `[HitSamples]` and unknown
-    /// future sections: lines are skipped ([PROPOSED] forward
-    /// compatibility).
+    /// Beatmap-local skin colours (`[Colours]`, GAP-R14).
+    Colours,
+    /// `[Editor]`, `[Events]`, `[HitSamples]` and unknown future sections:
+    /// lines are skipped ([PROPOSED] forward compatibility).
     Ignored,
 }
 
@@ -51,6 +52,8 @@ fn section_from_header(name: &str) -> Section {
         Section::TimingPoints
     } else if name.eq_ignore_ascii_case("hitobjects") {
         Section::HitObjects
+    } else if name.eq_ignore_ascii_case("colours") {
+        Section::Colours
     } else {
         Section::Ignored
     }
@@ -88,6 +91,7 @@ struct ParseState {
     // [TimingPoints] / [HitObjects]
     timing_points: Vec<TimingPoint>,
     hit_objects: Vec<HitObject>,
+    colours: Vec<(String, BeatmapColour)>,
 }
 
 impl ParseState {
@@ -120,6 +124,7 @@ impl ParseState {
             slider_tick_rate: 1.0,
             timing_points: Vec::new(),
             hit_objects: Vec::new(),
+            colours: Vec::new(),
         }
     }
 
@@ -157,6 +162,7 @@ impl ParseState {
             },
             timing_points: self.timing_points,
             hit_objects: self.hit_objects,
+            colours: self.colours,
         }
     }
 }
@@ -232,6 +238,7 @@ impl Beatmap {
                 Section::Difficulty => parse_difficulty_kv(&mut state, line, line_no)?,
                 Section::TimingPoints => parse_timing_point(&mut state, line, line_no, limits)?,
                 Section::HitObjects => parse_hit_object_line(&mut state, line, line_no, limits)?,
+                Section::Colours => parse_colours_line(&mut state, line, line_no)?,
                 Section::Preamble | Section::Ignored => {}
             }
         }
@@ -250,6 +257,38 @@ fn parse_format_header(line: &str, line_no: usize) -> Result<u32, BeatmapError> 
     rest.trim()
         .parse::<u32>()
         .map_err(|_| malformed(line_no, "invalid file format version", line))
+}
+
+/// Parses one `[Colours]` line (`Key: R,G,B[,A]`) leniently into the
+/// beatmap-local colour list. Malformed colour lines are rejected as
+/// malformed input with a bounded diagnostic.
+fn parse_colours_line(
+    state: &mut ParseState,
+    line: &str,
+    line_no: usize,
+) -> Result<(), BeatmapError> {
+    let (key, value) = split_kv(line, line_no)?;
+    let parts: Vec<&str> = value.split(',').map(str::trim).collect();
+    if parts.len() != 3 && parts.len() != 4 {
+        return Err(malformed(line_no, "expected colour R,G,B[,A]", line));
+    }
+    let mut ch = [0u8; 4];
+    for (i, part) in parts.iter().enumerate() {
+        ch[i] = part
+            .parse::<u8>()
+            .map_err(|_| malformed(line_no, "invalid colour channel (0-255)", line))?;
+    }
+    let alpha = if parts.len() == 4 { ch[3] } else { 255 };
+    state.colours.push((
+        key.to_string(),
+        BeatmapColour {
+            r: ch[0],
+            g: ch[1],
+            b: ch[2],
+            a: alpha,
+        },
+    ));
+    Ok(())
 }
 
 /// Splits a `Key:Value` line at the first ':' ([OBSERVED-PUB]).

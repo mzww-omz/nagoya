@@ -204,3 +204,21 @@ Nagoya is an independent interoperability project. It is not affiliated with
 ppy Pty Ltd. No copyrighted beatmaps, music, skins or branding are
 redistributed. Reference repositories are used as evidence only and are
 never committed here.
+
+
+## Client foundation (feat/client-playable-foundation)
+
+An original playable desktop client lives in `crates/nagoya-client`:
+
+```sh
+cargo run -p nagoya-client -- play
+cargo run -p nagoya-client -- selftest
+cargo run -p nagoya-client -- capture --screen gameplay --out target/captures/gameplay.png
+cargo run -p nagoya-client -- import <file.osz|file.osu|folder|file.osk> [--data-dir <dir>]
+```
+
+Local data defaults to `~/.nagoya-client` (override with `--data-dir` or
+`NAGOYA_CLIENT_DATA_DIR`). The client generates its original diagnostic
+beatmap/audio and default skin locally; no proprietary assets are bundled.
+See `docs/verification/client-playable-foundation.md` for delivered
+functionality, measured evidence, and explicit limitations.

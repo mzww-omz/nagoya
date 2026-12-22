@@ -34,6 +34,13 @@
 
 use std::collections::VecDeque;
 
+pub mod interaction;
+
+pub use interaction::{
+    DeferralBoundary, DeferredActionId, FeedbackEvent, FeedbackKind, InteractionConfig,
+    InteractionRouter, InteractionStats, PendingToken, UiAction, UiEvent, UiTargetId,
+};
+
 use nagoya_client_platform::MonotonicNanos;
 
 /// Fixed-point scale: one logical unit = 1/256 pixel.
@@ -208,6 +215,29 @@ pub enum QueueError {
     Full(InputEvent),
 }
 
+/// Input queue instrumentation snapshots (perceptual-performance PP-03).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct InputQueueStats {
+    /// Events successfully pushed.
+    pub enqueued: u64,
+    /// Events successfully drained.
+    pub drained: u64,
+    /// Events rejected due to overflow.
+    pub dropped: u64,
+    /// Number of drain calls.
+    pub drain_calls: u64,
+    /// Peak queue occupancy observed.
+    pub peak_len: usize,
+    /// Events with timestamp source `Device`.
+    pub device_timestamps: u64,
+    /// Events with timestamp source `OsMonotonic`.
+    pub os_timestamps: u64,
+    /// Events with timestamp source `Receipt`.
+    pub receipt_timestamps: u64,
+    /// Events with timestamp source `Synthetic`.
+    pub synthetic_timestamps: u64,
+}
+
 /// A bounded FIFO input queue.
 ///
 /// [PROPOSED] input.md §6 specifies a bounded SPSC ring of 4096 events
@@ -220,6 +250,7 @@ pub struct InputQueue {
     queue: VecDeque<InputEvent>,
     overflowed: bool,
     dropped: u64,
+    stats: InputQueueStats,
 }
 
 impl InputQueue {
@@ -234,6 +265,7 @@ impl InputQueue {
             queue: VecDeque::with_capacity(capacity.min(4096)),
             overflowed: false,
             dropped: 0,
+            stats: InputQueueStats::default(),
         }
     }
 
@@ -244,22 +276,51 @@ impl InputQueue {
         if self.queue.len() >= self.capacity {
             self.overflowed = true;
             self.dropped = self.dropped.saturating_add(1);
+            self.stats.dropped = self.stats.dropped.saturating_add(1);
             return Err(QueueError::Full(ev));
         }
+        match ev.timestamp_source {
+            ClockSource::Device => self.stats.device_timestamps += 1,
+            ClockSource::OsMonotonic => self.stats.os_timestamps += 1,
+            ClockSource::Receipt => self.stats.receipt_timestamps += 1,
+            ClockSource::Synthetic => self.stats.synthetic_timestamps += 1,
+        }
         self.queue.push_back(ev);
+        self.stats.enqueued = self.stats.enqueued.saturating_add(1);
+        self.stats.peak_len = self.stats.peak_len.max(self.queue.len());
         Ok(())
     }
 
     /// Pops the oldest event.
     pub fn pop(&mut self) -> Option<InputEvent> {
-        self.queue.pop_front()
+        let ev = self.queue.pop_front();
+        if ev.is_some() {
+            self.stats.drained = self.stats.drained.saturating_add(1);
+        }
+        ev
     }
 
     /// Drains up to `max` events in FIFO order (batch drain,
     /// input.md §6).
     pub fn drain(&mut self, max: usize) -> Vec<InputEvent> {
         let n = max.min(self.queue.len());
-        self.queue.drain(..n).collect()
+        let out: Vec<InputEvent> = self.queue.drain(..n).collect();
+        self.stats.drained = self.stats.drained.saturating_add(out.len() as u64);
+        self.stats.drain_calls = self.stats.drain_calls.saturating_add(1);
+        out
+    }
+
+    /// Bounded per-turn batch drain (default cap 256 events per event-loop
+    /// turn; interaction-feedback.md IF-06).
+    pub fn drain_bounded(&mut self, max_events: usize) -> Vec<InputEvent> {
+        self.drain(max_events.min(256))
+    }
+
+    /// Current queue telemetry counters.
+    pub fn stats(&self) -> InputQueueStats {
+        let mut s = self.stats;
+        s.dropped = self.dropped;
+        s
     }
 
     /// Number of queued events.
@@ -293,6 +354,7 @@ impl InputQueue {
     pub fn clear_overflow(&mut self) {
         self.overflowed = false;
         self.dropped = 0;
+        self.stats.dropped = 0;
     }
 }
 

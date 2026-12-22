@@ -35,30 +35,22 @@
 //!   is honored as suppression and counted separately
 //!   ([`SnapshotMapper::suppressed_texture_count`]).
 //!
-//! ## Documented gaps for this milestone (client contracts §6)
+//! ## Backend status (Phase B)
 //!
-//! - **No wgpu backend.** The contract explicitly excludes a GPU backend
-//!   this milestone (rendering.md §3 recommends wgpu as the future primary
-//!   backend; §8's proposed wgpu `Renderer` struct is not implemented). The
-//!   [`Renderer`] trait is the seam where it will plug in;
-//!   [`RecordingRenderer`] is the only backend and serves tests and
-//!   headless/VPS operation.
-//! - Only circle presentation is mapped. Sliders/spinners/holds are not
-//!   compiled by `nagoya-client-gameplay` this milestone, so no draw
-//!   commands exist for them.
-//! - HUD/overlay passes (rendering.md §2 passes 2–3: score, combo,
-//!   accuracy, health, pause menu) are not mapped; [`DrawCommand`] has no
-//!   text primitive yet (rendering.md §7).
-//! - Hit-circle overlays (`hitcircleoverlay`), combo numbers and hit
-//!   explosion animations are not drawn.
-//! - The combo color index is the circle's ordinal in the snapshot's
-//!   canonical order ([`snapshot_to_commands`]); a compiled per-object
-//!   combo index is a gameplay-milestone gap.
-//! - [`TextureHandle::package_hash`] is derived from the resolved provider
-//!   label because `nagoya_client_skin::resolver::SkinProvider` exposes no
-//!   content hash (see [`crate::snapshot`] module docs).
-//! - [`FramePacer`] is a simple deadline computer; it does not sleep, does
-//!   not touch any clock itself, and never affects gameplay.
+//! - [`gpu::GpuRenderer`] (feature `gpu`, default) is a real wgpu-backed
+//!   renderer (Metal/Vulkan/DX12/GL) with texture uploads, bounded GPU
+//!   texture cache, alpha/additive pipelines, scissor clips, high-DPI
+//!   logical viewport, offscreen headless smoke target and readback.
+//!   [`RecordingRenderer`] remains for deterministic headless tests and VPS.
+//! - [`batch`] tessellates the extended command vocabulary (rects, stroke
+//!   font text, blend/clip/transform stacks) into consecutive compatible
+//!   batches; [`font`] is the original Nagoya stroke typeface.
+//! - Remaining limitations: gameplay snapshot mapping still covers circles
+//!   and approach circles (sliders/spinners/holds are not compiled by the
+//!   gameplay engine); HUD, menus and results are composed by the client
+//!   using the extended command vocabulary; `TextureHandle::package_hash`
+//!   remains the documented provider-label hash rather than a package
+//!   content hash.
 //!
 //! Dependency rule: this crate depends only on `nagoya-client-gameplay`,
 //! `nagoya-client-skin`, `nagoya-client-resources`, `nagoya-client-input`,
@@ -67,12 +59,24 @@
 
 #![forbid(unsafe_code)]
 
+pub mod batch;
 mod command;
+pub mod font;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 mod pacer;
 mod renderer;
 mod snapshot;
+pub mod telemetry;
 
-pub use command::{DrawCommand, TextureHandle};
+pub use batch::{
+    quad_corners, tessellate, BatchStats, ClipRect, DrawBatch, Quad, TessellatedFrame,
+};
+pub use command::{texture_handle, BlendMode, DrawCommand, TextAnchor, TextureHandle};
+#[cfg(feature = "gpu")]
+pub use gpu::{
+    GpuError, GpuFrameStats, GpuRenderer, NullTextureSource, TextureImage, TextureSource,
+};
 pub use pacer::FramePacer;
 pub use renderer::{RecordingRenderer, Renderer};
 pub use snapshot::{
@@ -80,3 +84,4 @@ pub use snapshot::{
     APPROACH_MIN_SCALE, APPROACH_TINT_ALPHA, CLEAR_COLOR, HIT_CIRCLE_NAME, HIT_TINT, MISS_TINT,
     REFERENCE_RADIUS_PX,
 };
+pub use telemetry::{FrameSample, FrameTimeRecorder, FrameTimeSummary, TextureUploadStats};
