@@ -138,3 +138,4 @@ lazer consumes the same event stream merged with history
 | [0013](adr/0013-legacy-cipher-provider.md) | Isolated legacy Rijndael-256 cipher provider (v0.4.3) |
 | [0014](adr/0014-spectator-replay-transport.md) | Lazer spectator replay upload transport and operations hardening (v0.4.3) |
 | [0016](adr/0016-multiplayer-semantics.md) | Multiplayer semantics, state machines and evidence model (v0.6.0) |
+| [0018](adr/0018-lazer-multiplayer-hub.md) | Lazer realtime multiplayer hub on the shared service (v0.7.0) |

@@ -1016,6 +1016,7 @@ async fn notifications_persist_list_and_acknowledge() {
             object_id: Some(42),
             source_user_id: Some(f.bob),
             details: "{\"room_name\":\"test\"}".to_owned(),
+            idempotency_key: None,
             created_at: at,
         })
         .await
@@ -1029,6 +1030,7 @@ async fn notifications_persist_list_and_acknowledge() {
             object_id: Some(7),
             source_user_id: None,
             details: "{}".to_owned(),
+            idempotency_key: None,
             created_at: at,
         })
         .await
@@ -1135,6 +1137,7 @@ async fn notifications_reject_invalid_input_and_restricted_recipients() {
         object_id: None,
         source_user_id: None,
         details: details.to_owned(),
+        idempotency_key: None,
         created_at: at,
     };
 
@@ -1167,4 +1170,258 @@ async fn notifications_reject_invalid_input_and_restricted_recipients() {
         f.social.notify_user(&base(f.carol, "n", "{}")).await,
         Err(SocialError::NotFound)
     ));
+}
+
+#[tokio::test]
+async fn notification_creation_is_idempotent_on_the_caller_key() {
+    let f = Fixture::new().await;
+    let at = nagoya_domain::Timestamp::from_unix(1_000_000);
+    let base = |user_id: UserId, key: Option<&str>| nagoya_social::NewNotification {
+        user_id,
+        name: "room_invite".to_owned(),
+        object_type: None,
+        object_id: None,
+        source_user_id: None,
+        details: "{}".to_owned(),
+        idempotency_key: key.map(str::to_owned),
+        created_at: at,
+    };
+
+    // A retry with the same (recipient, key) returns the original row
+    // instead of duplicating it.
+    let first = f
+        .social
+        .notify_user(&base(f.alice, Some("invite-42")))
+        .await
+        .unwrap();
+    let retry = f
+        .social
+        .notify_user(&base(f.alice, Some("invite-42")))
+        .await
+        .unwrap();
+    assert_eq!(retry.id, first.id);
+    assert_eq!(
+        f.social
+            .list_notifications(f.alice, 10, false)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Uniqueness is recipient-scoped: the same key for another user
+    // creates a separate notification.
+    let other = f
+        .social
+        .notify_user(&base(f.bob, Some("invite-42")))
+        .await
+        .unwrap();
+    assert_ne!(other.id, first.id);
+
+    // A different key creates a new row; callers that pass no key keep
+    // the original (duplicating) behavior.
+    let second = f
+        .social
+        .notify_user(&base(f.alice, Some("invite-43")))
+        .await
+        .unwrap();
+    assert_ne!(second.id, first.id);
+    f.social.notify_user(&base(f.alice, None)).await.unwrap();
+    f.social.notify_user(&base(f.alice, None)).await.unwrap();
+    assert_eq!(
+        f.social
+            .list_notifications(f.alice, 10, false)
+            .await
+            .unwrap()
+            .len(),
+        4
+    );
+
+    // The key itself is bounded.
+    assert!(matches!(
+        f.social.notify_user(&base(f.alice, Some(""))).await,
+        Err(SocialError::Forbidden(_))
+    ));
+    let long = "x".repeat(129);
+    assert!(matches!(
+        f.social.notify_user(&base(f.alice, Some(&long))).await,
+        Err(SocialError::Forbidden(_))
+    ));
+}
+
+#[tokio::test]
+async fn notification_retention_prune_keeps_the_newest() {
+    let f = Fixture::new().await;
+    let at = nagoya_domain::Timestamp::from_unix(1_000_000);
+    let mut ids = Vec::new();
+    for i in 0..5 {
+        let n = f
+            .social
+            .notify_user(&nagoya_social::NewNotification {
+                user_id: f.alice,
+                name: format!("n{i}"),
+                object_type: None,
+                object_id: None,
+                source_user_id: None,
+                details: "{}".to_owned(),
+                idempotency_key: Some(format!("k{i}")),
+                created_at: at,
+            })
+            .await
+            .unwrap();
+        ids.push(n.id);
+    }
+
+    // Pruning keeps the newest N rows and reports the removed count.
+    let removed = nagoya_social::SocialRepository::prune_notifications(&*f.storage, f.alice, 2)
+        .await
+        .unwrap();
+    assert_eq!(removed, 3);
+    let list = f
+        .social
+        .list_notifications(f.alice, 10, false)
+        .await
+        .unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].id, ids[4]);
+    assert_eq!(list[1].id, ids[3]);
+
+    // Idempotent once within the bound; other users are untouched.
+    assert_eq!(
+        nagoya_social::SocialRepository::prune_notifications(&*f.storage, f.alice, 2)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        nagoya_social::SocialRepository::prune_notifications(&*f.storage, f.bob, 0)
+            .await
+            .unwrap(),
+        0
+    );
+
+    // The idempotency index no longer points at pruned rows, so a
+    // retry with a pruned row's key creates a fresh notification.
+    let retried = f
+        .social
+        .notify_user(&nagoya_social::NewNotification {
+            user_id: f.alice,
+            name: "n0".to_owned(),
+            object_type: None,
+            object_id: None,
+            source_user_id: None,
+            details: "{}".to_owned(),
+            idempotency_key: Some("k0".to_owned()),
+            created_at: at,
+        })
+        .await
+        .unwrap();
+    assert_ne!(retried.id, ids[0]);
+    assert_eq!(
+        f.social
+            .list_notifications(f.alice, 10, false)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn notifications_treat_restricted_users_as_nonexistent() {
+    let f = Fixture::new().await;
+    let at = nagoya_domain::Timestamp::from_unix(1_000_000);
+    let base = |user_id: UserId, source: Option<UserId>| nagoya_social::NewNotification {
+        user_id,
+        name: "room_invite".to_owned(),
+        object_type: None,
+        object_id: None,
+        source_user_id: source,
+        details: "{}".to_owned(),
+        idempotency_key: None,
+        created_at: at,
+    };
+
+    // A notification stored while carol was still unrestricted.
+    let n = f
+        .social
+        .notify_user(&base(f.carol, Some(f.bob)))
+        .await
+        .unwrap();
+
+    // Once restricted, carol is treated as nonexistent (ADR-0008) by
+    // every notification read/ack path.
+    nagoya_social::SocialRepository::set_user_restricted(&*f.storage, f.carol, true)
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.social.list_notifications(f.carol, 10, false).await,
+        Err(SocialError::NotFound)
+    ));
+    assert!(matches!(
+        f.social.unread_notification_count(f.carol).await,
+        Err(SocialError::NotFound)
+    ));
+    assert!(matches!(
+        f.social.mark_notifications_read(f.carol, &[n.id]).await,
+        Err(SocialError::NotFound)
+    ));
+    assert!(matches!(
+        f.social.mark_all_notifications_read(f.carol).await,
+        Err(SocialError::NotFound)
+    ));
+    // The stored row itself is untouched (still unread).
+    assert_eq!(
+        nagoya_social::SocialRepository::unread_notification_count(&*f.storage, f.carol)
+            .await
+            .unwrap(),
+        1
+    );
+
+    // A restricted source is omitted exactly like an unknown one.
+    nagoya_social::SocialRepository::set_user_restricted(&*f.storage, f.bob, true)
+        .await
+        .unwrap();
+    let created = f
+        .social
+        .notify_user(&base(f.alice, Some(f.bob)))
+        .await
+        .unwrap();
+    assert_eq!(created.source_user_id, None);
+}
+
+#[tokio::test]
+async fn notifications_validate_details_as_a_json_object() {
+    let f = Fixture::new().await;
+    let at = nagoya_domain::Timestamp::from_unix(1_000_000);
+    let base = |details: &str| nagoya_social::NewNotification {
+        user_id: f.alice,
+        name: "n".to_owned(),
+        object_type: None,
+        object_id: None,
+        source_user_id: None,
+        details: details.to_owned(),
+        idempotency_key: None,
+        created_at: at,
+    };
+
+    // Anything that is not a JSON object is rejected with the typed
+    // error (gateways embed details verbatim; the client model types
+    // it as an object).
+    for bad in ["", "not json", "[1,2,3]", "42", "\"text\"", "null"] {
+        assert!(
+            matches!(
+                f.social.notify_user(&base(bad)).await,
+                Err(SocialError::InvalidNotificationDetails)
+            ),
+            "details {bad:?} must be rejected"
+        );
+    }
+    // JSON objects of any shape are accepted.
+    for good in ["{}", "{\"room_name\":\"lounge\"}", "{\"a\":{\"b\":[1,2]}}"] {
+        assert!(
+            f.social.notify_user(&base(good)).await.is_ok(),
+            "details {good:?} must be accepted"
+        );
+    }
 }

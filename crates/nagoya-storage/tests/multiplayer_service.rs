@@ -143,13 +143,12 @@ impl Fixture {
             .await
             .unwrap();
         self.join_ready(room_id, self.bob, 3).await;
-        let starts_at = self
-            .service
+        self.service
             .start_match(self.alice, room_id, Self::t(4))
             .await
             .unwrap();
-        assert!(!self.service.begin_play(room_id, Self::t(4)).await.unwrap());
-        assert!(self.service.begin_play(room_id, starts_at).await.unwrap());
+        // Gateway-style immediate begin at the actual time.
+        assert!(self.service.begin_play(room_id, Self::t(4)).await.unwrap());
     }
 
     fn score(total: u64, accuracy: f64) -> SlotScore {
@@ -216,7 +215,8 @@ async fn complete_room_lifecycle() {
         .await
         .unwrap();
     assert_eq!(starts_at.unix(), Fixture::t(3).unix() + 5);
-    assert!(f.service.begin_play(room_id, starts_at).await.unwrap());
+    // Gateway-style immediate begin at the actual time.
+    assert!(f.service.begin_play(room_id, Fixture::t(3)).await.unwrap());
 
     // Scores during play.
     f.service
@@ -440,6 +440,140 @@ async fn disconnected_player_removed_after_grace_by_cleanup() {
 }
 
 #[tokio::test]
+async fn reconnect_after_the_grace_deadline_is_rejected() {
+    let f = Fixture::with_config(MultiplayerConfig {
+        reconnect_grace_seconds: 60,
+        ..MultiplayerConfig::default()
+    })
+    .await;
+    let room_id = f.room_with_beatmap().await;
+    f.service
+        .join_room(f.bob, room_id, None, Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .player_disconnected(f.bob, Fixture::t(2))
+        .await
+        .unwrap();
+
+    // Within the grace period the reconnect succeeds.
+    f.service
+        .player_reconnected(f.bob, Fixture::t(2 + 59))
+        .await
+        .unwrap();
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert!(full.player(f.bob).unwrap().connected);
+
+    // Past the deadline — with no intervening cleanup — the reconnect
+    // is rejected and the slot stays disconnected for cleanup.
+    f.service
+        .player_disconnected(f.bob, Fixture::t(100))
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service
+            .player_reconnected(f.bob, Fixture::t(100 + 60))
+            .await,
+        Err(MultiplayerError::InvalidTransition(_))
+    ));
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    let bob = full.player(f.bob).unwrap();
+    assert!(!bob.connected);
+    assert!(bob.disconnected_at.is_some());
+
+    // Cleanup still removes the expired slot afterwards.
+    let report = f.service.cleanup(Fixture::t(100 + 61)).await.unwrap();
+    assert_eq!(report.removed_disconnected, 1);
+    assert_eq!(f.service.user_room(f.bob), None);
+}
+
+#[tokio::test]
+async fn leaving_during_countdown_is_not_a_forfeit() {
+    let f = Fixture::new().await;
+    let room_id = f.room_with_beatmap().await;
+    f.join_ready(room_id, f.bob, 1).await;
+    f.service
+        .set_beatmap_available(f.alice, room_id, true, Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .set_ready(f.alice, room_id, true, Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .start_match(f.alice, room_id, Fixture::t(2))
+        .await
+        .unwrap();
+
+    // Bob leaves during the countdown: no forfeit entry, no result.
+    let outcome = f
+        .service
+        .leave_room(f.bob, room_id, Fixture::t(3))
+        .await
+        .unwrap();
+    assert!(outcome.match_result.is_none());
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert!(full.forfeited.is_empty());
+    assert_eq!(full.phase, nagoya_domain::MatchPhase::Countdown);
+    assert!(f
+        .service
+        .room_match_results(room_id, 10)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // The countdown can still begin play with the remaining player.
+    assert!(f.service.begin_play(room_id, Fixture::t(3)).await.unwrap());
+
+    // A solo room whose only player leaves during the countdown closes
+    // without persisting a result (the match never reached play).
+    let solo = f
+        .service
+        .create_room(
+            f.carol,
+            RoomSettings::new("solo countdown".to_owned()),
+            Fixture::t(4),
+        )
+        .await
+        .unwrap()
+        .id;
+    f.service
+        .select_beatmap(
+            f.carol,
+            solo,
+            Some(BeatmapId::new(75).unwrap()),
+            Fixture::t(4),
+        )
+        .await
+        .unwrap();
+    f.service
+        .set_beatmap_available(f.carol, solo, true, Fixture::t(4))
+        .await
+        .unwrap();
+    f.service
+        .set_ready(f.carol, solo, true, Fixture::t(4))
+        .await
+        .unwrap();
+    f.service
+        .start_match(f.carol, solo, Fixture::t(5))
+        .await
+        .unwrap();
+    let outcome = f
+        .service
+        .leave_room(f.carol, solo, Fixture::t(6))
+        .await
+        .unwrap();
+    assert!(outcome.room_closed);
+    assert!(outcome.match_result.is_none());
+    assert!(f
+        .service
+        .room_match_results(solo, 10)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn last_player_leaving_closes_the_room() {
     let f = Fixture::new().await;
     let room_id = f
@@ -607,6 +741,60 @@ async fn private_rooms_are_hidden_and_password_protected() {
         .unwrap();
 }
 
+#[tokio::test]
+async fn set_password_applies_full_settings_validation() {
+    let f = Fixture::new().await;
+    let room_id = f
+        .service
+        .create_room(
+            f.alice,
+            RoomSettings::new("pw room".to_owned()),
+            Fixture::t(0),
+        )
+        .await
+        .unwrap()
+        .id;
+
+    // Control characters are rejected (previously only the length was
+    // checked, bypassing RoomSettings::validate).
+    assert!(matches!(
+        f.service
+            .set_password(f.alice, room_id, Some("a\u{0}b".to_owned()), Fixture::t(1))
+            .await,
+        Err(MultiplayerError::Settings(
+            nagoya_domain::RoomSettingsError::ControlCharacters
+        ))
+    ));
+    // The length bound is still enforced.
+    assert!(matches!(
+        f.service
+            .set_password(f.alice, room_id, Some("p".repeat(65)), Fixture::t(1))
+            .await,
+        Err(MultiplayerError::Settings(
+            nagoya_domain::RoomSettingsError::BadPasswordLength { .. }
+        ))
+    ));
+    // A rejected password leaves the room unchanged.
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert_eq!(full.settings.password, None);
+
+    // A valid password is accepted and protects the room.
+    f.service
+        .set_password(f.alice, room_id, Some("secret".to_owned()), Fixture::t(2))
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service
+            .join_room(f.bob, room_id, Some("wrong"), Fixture::t(3))
+            .await,
+        Err(MultiplayerError::WrongPassword)
+    ));
+    f.service
+        .join_room(f.bob, room_id, Some("secret"), Fixture::t(3))
+        .await
+        .unwrap();
+}
+
 // --- invalid state transitions ----------------------------------------------
 
 #[tokio::test]
@@ -656,8 +844,7 @@ async fn invalid_state_transitions_are_rejected() {
         .set_ready(f.alice, room_id, true, Fixture::t(2))
         .await
         .unwrap();
-    let starts_at = f
-        .service
+    f.service
         .start_match(f.alice, room_id, Fixture::t(3))
         .await
         .unwrap();
@@ -688,7 +875,7 @@ async fn invalid_state_transitions_are_rejected() {
         Err(MultiplayerError::InvalidTransition(_))
     ));
 
-    assert!(f.service.begin_play(room_id, starts_at).await.unwrap());
+    assert!(f.service.begin_play(room_id, Fixture::t(3)).await.unwrap());
     // Join during play rejected.
     assert!(matches!(
         f.service
@@ -725,7 +912,7 @@ async fn invalid_state_transitions_are_rejected() {
 }
 
 #[tokio::test]
-async fn begin_play_before_countdown_elapsed_does_not_transition() {
+async fn countdown_deadline_is_enforced_by_the_maintenance_tick() {
     let f = Fixture::new().await;
     let room_id = f.room_with_beatmap().await;
     f.join_ready(room_id, f.bob, 1).await;
@@ -742,15 +929,277 @@ async fn begin_play_before_countdown_elapsed_does_not_transition() {
         .start_match(f.alice, room_id, Fixture::t(2))
         .await
         .unwrap();
-    assert!(!f.service.begin_play(room_id, Fixture::t(2)).await.unwrap());
-    assert!(!f
-        .service
-        .begin_play(room_id, Timestamp::from_unix(starts_at.unix() - 1))
+    // Before the scheduled deadline the maintenance tick does not
+    // begin play.
+    assert_eq!(f.service.tick_countdowns(Fixture::t(2)).await.unwrap(), 0);
+    assert_eq!(
+        f.service
+            .tick_countdowns(Timestamp::from_unix(starts_at.unix() - 1))
+            .await
+            .unwrap(),
+        0
+    );
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert_eq!(full.phase, nagoya_domain::MatchPhase::Countdown);
+    // At the deadline play begins, stamped with the actual time.
+    assert_eq!(f.service.tick_countdowns(starts_at).await.unwrap(), 1);
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert_eq!(full.phase, nagoya_domain::MatchPhase::Playing);
+    assert_eq!(full.started_at, Some(starts_at));
+    // Idempotent: no double transition.
+    assert_eq!(f.service.tick_countdowns(starts_at).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn begin_play_records_the_actual_start_time() {
+    let f = Fixture::new().await;
+    let room_id = f.room_with_beatmap().await;
+    f.join_ready(room_id, f.bob, 1).await;
+    f.service
+        .set_beatmap_available(f.alice, room_id, true, Fixture::t(1))
         .await
-        .unwrap());
-    assert!(f.service.begin_play(room_id, starts_at).await.unwrap());
-    // Idempotent: a second call does not re-transition.
-    assert!(!f.service.begin_play(room_id, starts_at).await.unwrap());
+        .unwrap();
+    f.service
+        .set_ready(f.alice, room_id, true, Fixture::t(1))
+        .await
+        .unwrap();
+    let starts_at = f
+        .service
+        .start_match(f.alice, room_id, Fixture::t(2))
+        .await
+        .unwrap();
+    // The scheduled deadline is separate from the actual start.
+    assert_eq!(starts_at.unix(), Fixture::t(2).unix() + 5);
+
+    // Gateway-style immediate begin at the ACTUAL time (the stable
+    // gateway used to pass the future deadline here, stamping
+    // started_at in the future).
+    assert!(f.service.begin_play(room_id, Fixture::t(2)).await.unwrap());
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert_eq!(full.started_at, Some(Fixture::t(2)));
+
+    // A fast finish cannot record ended_at < started_at.
+    f.service
+        .submit_score(f.alice, room_id, Fixture::score(1000, 0.9), Fixture::t(3))
+        .await
+        .unwrap();
+    f.service
+        .submit_score(f.bob, room_id, Fixture::score(500, 0.8), Fixture::t(3))
+        .await
+        .unwrap();
+    f.service
+        .player_finished(f.alice, room_id, Fixture::t(3))
+        .await
+        .unwrap();
+    let result = f
+        .service
+        .player_finished(f.bob, room_id, Fixture::t(3))
+        .await
+        .unwrap()
+        .expect("match finalizes when all players are terminal");
+    assert_eq!(result.started_at, Fixture::t(2));
+    assert_eq!(result.ended_at, Fixture::t(3));
+    assert!(result.started_at.unix() <= result.ended_at.unix());
+}
+
+#[tokio::test]
+async fn player_no_map_validates_phase_before_mutating() {
+    let f = Fixture::new().await;
+    let room_id = f.room_with_beatmap().await;
+
+    // Idle: accepted, clears beatmap availability.
+    f.service
+        .set_beatmap_available(f.alice, room_id, true, Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .player_no_map(f.alice, room_id, Fixture::t(1))
+        .await
+        .unwrap();
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert!(!full.player(f.alice).unwrap().has_beatmap);
+
+    // Countdown: rejected without mutation.
+    f.join_ready(room_id, f.bob, 2).await;
+    f.service
+        .set_beatmap_available(f.alice, room_id, true, Fixture::t(2))
+        .await
+        .unwrap();
+    f.service
+        .set_ready(f.alice, room_id, true, Fixture::t(2))
+        .await
+        .unwrap();
+    f.service
+        .start_match(f.alice, room_id, Fixture::t(3))
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service.player_no_map(f.bob, room_id, Fixture::t(3)).await,
+        Err(MultiplayerError::InvalidTransition(_))
+    ));
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    let bob = full.player(f.bob).unwrap();
+    assert!(bob.has_beatmap);
+    assert_eq!(bob.readiness, nagoya_domain::Readiness::Ready);
+
+    // Playing: a terminal slot reporting no-map is rejected without
+    // mutation (previously has_beatmap was cleared before validation).
+    assert!(f.service.begin_play(room_id, Fixture::t(3)).await.unwrap());
+    f.service
+        .player_finished(f.alice, room_id, Fixture::t(4))
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service
+            .player_no_map(f.alice, room_id, Fixture::t(4))
+            .await,
+        Err(MultiplayerError::InvalidTransition(_))
+    ));
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    let alice = full.player(f.alice).unwrap();
+    assert!(alice.has_beatmap);
+    assert_eq!(alice.readiness, nagoya_domain::Readiness::Finished);
+
+    // Playing: a playing slot becomes NoMap (terminal) and the match
+    // finalizes once every slot is terminal.
+    let result = f
+        .service
+        .player_no_map(f.bob, room_id, Fixture::t(5))
+        .await
+        .unwrap()
+        .expect("match finalizes when all slots are terminal");
+    assert_eq!(result.entries.len(), 2);
+    let bob_entry = result.entries.iter().find(|e| e.user_id == f.bob).unwrap();
+    assert_eq!(bob_entry.readiness, nagoya_domain::Readiness::NoMap);
+
+    // Results: rejected without mutation.
+    assert!(matches!(
+        f.service
+            .player_no_map(f.alice, room_id, Fixture::t(6))
+            .await,
+        Err(MultiplayerError::InvalidTransition(_))
+    ));
+    let full = f.service.get_full_room(f.alice, room_id).await.unwrap();
+    assert_eq!(
+        full.player(f.alice).unwrap().readiness,
+        nagoya_domain::Readiness::Finished
+    );
+}
+
+#[tokio::test]
+async fn all_players_loaded_is_released_once_per_round() {
+    let f = Fixture::new().await;
+    let room_id = f.room_with_beatmap().await;
+    f.drive_to_playing(room_id).await;
+    f.router.register_session(SessionId(1), f.alice);
+    f.router.register_session(SessionId(2), f.bob);
+
+    f.service
+        .set_loaded(f.alice, room_id, Fixture::t(10))
+        .await
+        .unwrap();
+    f.service
+        .set_loaded(f.bob, room_id, Fixture::t(10))
+        .await
+        .unwrap();
+    let (events, _) = f.router.drain(SessionId(1));
+    let releases = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }
+            )
+        })
+        .count();
+    assert_eq!(releases, 1);
+
+    // A duplicate load report (C52) does not re-release the barrier.
+    f.service
+        .set_loaded(f.bob, room_id, Fixture::t(11))
+        .await
+        .unwrap();
+    let (events, _) = f.router.drain(SessionId(1));
+    let releases = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }
+            )
+        })
+        .count();
+    assert_eq!(releases, 0);
+}
+
+#[tokio::test]
+async fn departure_reevaluates_the_loading_barrier() {
+    let f = Fixture::new().await;
+    let room_id = f.room_with_beatmap().await;
+    // Three players: alice (host), bob and carol.
+    f.join_ready(room_id, f.bob, 2).await;
+    f.join_ready(room_id, f.carol, 2).await;
+    f.service
+        .set_beatmap_available(f.alice, room_id, true, Fixture::t(2))
+        .await
+        .unwrap();
+    f.service
+        .set_ready(f.alice, room_id, true, Fixture::t(2))
+        .await
+        .unwrap();
+    f.service
+        .start_match(f.alice, room_id, Fixture::t(3))
+        .await
+        .unwrap();
+    assert!(f.service.begin_play(room_id, Fixture::t(3)).await.unwrap());
+    f.router.register_session(SessionId(1), f.alice);
+    f.router.register_session(SessionId(2), f.bob);
+
+    // Alice and bob load; carol still waits, so no release yet.
+    f.service
+        .set_loaded(f.alice, room_id, Fixture::t(10))
+        .await
+        .unwrap();
+    f.service
+        .set_loaded(f.bob, room_id, Fixture::t(10))
+        .await
+        .unwrap();
+    let (events, _) = f.router.drain(SessionId(1));
+    assert!(!events.iter().any(|e| matches!(
+        e,
+        nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }
+    )));
+
+    // Carol departs mid-play: the survivors' barrier is re-evaluated
+    // and released exactly once for both of them.
+    f.service
+        .leave_room(f.carol, room_id, Fixture::t(11))
+        .await
+        .unwrap();
+    for session in [SessionId(1), SessionId(2)] {
+        let (events, _) = f.router.drain(session);
+        let releases = events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }
+                )
+            })
+            .count();
+        assert_eq!(releases, 1, "session {session:?} gets one release");
+    }
+
+    // No duplicate release on further load reports.
+    f.service
+        .set_loaded(f.alice, room_id, Fixture::t(12))
+        .await
+        .unwrap();
+    let (events, _) = f.router.drain(SessionId(1));
+    assert!(!events.iter().any(|e| matches!(
+        e,
+        nagoya_multiplayer::MultiplayerEvent::AllPlayersLoaded { .. }
+    )));
 }
 
 // --- duplicate events --------------------------------------------------------
@@ -957,6 +1406,77 @@ async fn leaving_mid_play_forfeits_and_finalizes() {
         .unwrap();
     assert_eq!(alice_entry.placement, 1);
     assert_eq!(bob_entry.placement, 2);
+}
+
+#[tokio::test]
+async fn last_mid_play_departure_still_persists_the_result() {
+    let f = Fixture::new().await;
+    // Solo room: alice alone.
+    let room_id = f
+        .service
+        .create_room(
+            f.alice,
+            RoomSettings::new("solo play".to_owned()),
+            Fixture::t(0),
+        )
+        .await
+        .unwrap()
+        .id;
+    f.service
+        .select_beatmap(
+            f.alice,
+            room_id,
+            Some(BeatmapId::new(75).unwrap()),
+            Fixture::t(1),
+        )
+        .await
+        .unwrap();
+    f.service
+        .set_beatmap_available(f.alice, room_id, true, Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .set_ready(f.alice, room_id, true, Fixture::t(1))
+        .await
+        .unwrap();
+    f.service
+        .start_match(f.alice, room_id, Fixture::t(2))
+        .await
+        .unwrap();
+    assert!(f.service.begin_play(room_id, Fixture::t(2)).await.unwrap());
+    f.service
+        .submit_score(f.alice, room_id, Fixture::score(1000, 0.9), Fixture::t(3))
+        .await
+        .unwrap();
+
+    // The final player leaves mid-play: the forfeit result is
+    // persisted BEFORE the room is removed (previously the empty-room
+    // early return skipped finalization entirely).
+    let outcome = f
+        .service
+        .leave_room(f.alice, room_id, Fixture::t(4))
+        .await
+        .unwrap();
+    assert!(outcome.room_closed);
+    let result = outcome
+        .match_result
+        .expect("final mid-play departure persists a result");
+    assert_eq!(result.entries.len(), 1);
+    assert_eq!(result.entries[0].user_id, f.alice);
+    assert_eq!(
+        result.entries[0].readiness,
+        nagoya_domain::Readiness::Failed
+    );
+    assert_eq!(result.entries[0].score.unwrap().total_score, 1000);
+    assert!(result.started_at.unix() <= result.ended_at.unix());
+    assert_eq!(f.service.room_count(), 0);
+
+    // The result row is durable.
+    let results = f.service.room_match_results(room_id, 10).await.unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].entries.len(), 1);
+    let user_results = f.service.user_match_results(f.alice, 10).await.unwrap();
+    assert_eq!(user_results.len(), 1);
 }
 
 #[tokio::test]
@@ -1266,6 +1786,7 @@ async fn discovery_filters_by_ruleset_and_query() {
                 ruleset: Some(nagoya_domain::Ruleset::Mania),
                 query: None,
                 limit: 0,
+                kind: None,
             },
         )
         .await
@@ -1281,6 +1802,7 @@ async fn discovery_filters_by_ruleset_and_query() {
                 ruleset: None,
                 query: Some("OSU".to_owned()),
                 limit: 0,
+                kind: None,
             },
         )
         .await
@@ -1399,8 +1921,9 @@ async fn failed_result_persistence_is_retained_and_retried_by_cleanup() {
         .await
         .unwrap();
     service.set_ready(alice, room_id, true, t(1)).await.unwrap();
-    let starts_at = service.start_match(alice, room_id, t(2)).await.unwrap();
-    assert!(service.begin_play(room_id, starts_at).await.unwrap());
+    service.start_match(alice, room_id, t(2)).await.unwrap();
+    // Gateway-style immediate begin at the actual time.
+    assert!(service.begin_play(room_id, t(2)).await.unwrap());
     service
         .submit_score(alice, room_id, Fixture::score(1000, 0.9), t(3))
         .await
@@ -1425,7 +1948,73 @@ async fn failed_result_persistence_is_retained_and_retried_by_cleanup() {
     assert_eq!(results[0].entries.len(), 1);
 }
 
-// --- invitations --------------------------------------------------------------
+// --- empty-room TTL cleanup ----------------------------------------------------
+
+#[tokio::test]
+async fn empty_room_ttl_cleanup_closes_a_room_left_empty() {
+    let storage = Arc::new(MemoryStorage::new());
+    let accounts = AccountService::new(storage.clone(), AuthRateLimit::default());
+    let alice = accounts
+        .register("alice", MD5_OF_PASSWORD, CredentialKind::StableMd5Hex)
+        .await
+        .unwrap()
+        .id;
+    let repo = Arc::new(FailOnceRepository {
+        inner: storage.clone(),
+        fail_next: std::sync::atomic::AtomicBool::new(true),
+    });
+    let router = Arc::new(MultiplayerRouter::new());
+    let service =
+        MultiplayerService::new(repo, storage.clone(), router, MultiplayerConfig::default());
+
+    let t = |s: i64| Timestamp::from_unix(1_000_000 + s);
+    let room = service
+        .create_room(alice, RoomSettings::new("ttl".to_owned()), t(0))
+        .await
+        .unwrap();
+    let room_id = room.id;
+    service
+        .select_beatmap(alice, room_id, Some(BeatmapId::new(75).unwrap()), t(1))
+        .await
+        .unwrap();
+    service
+        .set_beatmap_available(alice, room_id, true, t(1))
+        .await
+        .unwrap();
+    service.set_ready(alice, room_id, true, t(1)).await.unwrap();
+    service.start_match(alice, room_id, t(2)).await.unwrap();
+    assert!(service.begin_play(room_id, t(2)).await.unwrap());
+    service
+        .submit_score(alice, room_id, Fixture::score(1000, 0.9), t(3))
+        .await
+        .unwrap();
+
+    // The final mid-play departure fails to persist (injected
+    // failure): the room is left empty and closed instead of removed,
+    // with empty_since marking when it became empty.
+    let err = service.leave_room(alice, room_id, t(4)).await.unwrap_err();
+    assert!(matches!(err, MultiplayerError::Storage(_)));
+    assert_eq!(service.room_count(), 1);
+    let snapshot = service.get_room(alice, room_id).await.unwrap();
+    assert_eq!(snapshot.state, nagoya_domain::RoomState::Closed);
+    assert_eq!(snapshot.player_count, 0);
+
+    // Before the empty TTL elapses, cleanup keeps the room (and
+    // retries the pending result, which now succeeds).
+    let report = service.cleanup(t(4 + 59)).await.unwrap();
+    assert_eq!(report.closed_rooms, 0);
+    assert_eq!(report.flushed_results, 1);
+    assert_eq!(service.room_count(), 1);
+
+    // At the TTL the empty-room cleanup closes the room.
+    let report = service.cleanup(t(4 + 60)).await.unwrap();
+    assert_eq!(report.closed_rooms, 1);
+    assert_eq!(service.room_count(), 0);
+
+    // The result was persisted by the retry.
+    let results = service.room_match_results(room_id, 10).await.unwrap();
+    assert_eq!(results.len(), 1);
+}
 
 #[tokio::test]
 async fn invites_require_online_target_and_participant() {

@@ -127,6 +127,10 @@ fn social_error_response(err: &SocialError) -> Response {
             StatusCode::UNPROCESSABLE_ENTITY,
             "message must not be empty".to_owned(),
         ),
+        SocialError::InvalidNotificationDetails => error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "notification details must be a JSON object".to_owned(),
+        ),
         SocialError::RateLimited(retry) => error(
             StatusCode::TOO_MANY_REQUESTS,
             format!("rate limit exceeded; retry after {retry:?}"),
