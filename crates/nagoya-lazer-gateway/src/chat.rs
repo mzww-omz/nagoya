@@ -734,6 +734,10 @@ pub async fn get_updates(
                 // socket event by the notifications WebSocket; presence
                 // below is authoritative for REST polling clients.
             }
+            SocialEvent::Notification { .. } => {
+                // Persistent notifications are fetched from the REST
+                // bundle; the WebSocket pushes them as `new` events.
+            }
         }
     }
 

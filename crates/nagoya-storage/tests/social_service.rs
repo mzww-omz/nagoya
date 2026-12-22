@@ -261,7 +261,20 @@ async fn mute_filters_channel_messages_for_muter_only() {
         .await
         .unwrap();
     let (events, _) = f.router.drain(SessionId(2));
-    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, nagoya_social::SocialEvent::PrivateMessage { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, nagoya_social::SocialEvent::Notification { .. }))
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -1424,4 +1437,119 @@ async fn notifications_validate_details_as_a_json_object() {
             "details {good:?} must be accepted"
         );
     }
+}
+
+#[tokio::test]
+async fn pm_message_generates_channel_message_notification_with_dedup() {
+    let f = Fixture::new().await;
+    f.social.add_friend(f.bob, f.alice).await.unwrap();
+    let long = "x".repeat(60);
+    let outcome = f
+        .social
+        .send_private_message(f.alice, "bob", &long, false, Some("pm-notify-1"))
+        .await
+        .unwrap();
+    let list = f.social.list_notifications(f.bob, 10, false).await.unwrap();
+    assert_eq!(list.len(), 1);
+    let n = &list[0];
+    assert_eq!(n.name, "channel_message");
+    assert_eq!(n.object_type.as_deref(), Some("channel"));
+    assert_eq!(n.object_id, Some(outcome.channel.id.0 as i64));
+    assert_eq!(n.source_user_id, Some(f.alice));
+    assert!(!n.is_read);
+    let details: serde_json::Value = serde_json::from_str(&n.details).unwrap();
+    assert_eq!(details["title"].as_str().unwrap().chars().count(), 36);
+    assert!(details["title"].as_str().unwrap().ends_with("..."));
+    assert_eq!(details["type"].as_str(), Some("pm"));
+    assert_eq!(details["username"].as_str(), Some("alice"));
+    assert_eq!(
+        details["cover_url"].as_str(),
+        Some(format!("https://a.ppy.sh/{}", f.alice.get()).as_str())
+    );
+    // No notification for the sender.
+    assert!(f
+        .social
+        .list_notifications(f.alice, 10, false)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Idempotent retry with the same client UUID does not duplicate the
+    // notification row.
+    f.social
+        .send_private_message(f.alice, "bob", &long, false, Some("pm-notify-1"))
+        .await
+        .unwrap();
+    assert_eq!(
+        f.social
+            .list_notifications(f.bob, 10, false)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // A second distinct message creates a second notification.
+    f.social
+        .send_private_message(f.alice, "bob", "short", false, None)
+        .await
+        .unwrap();
+    let list = f.social.list_notifications(f.bob, 10, false).await.unwrap();
+    assert_eq!(list.len(), 2);
+    let newest: serde_json::Value = serde_json::from_str(&list[0].details).unwrap();
+    assert_eq!(newest["title"].as_str(), Some("short"));
+}
+
+#[tokio::test]
+async fn public_channel_mention_generates_channel_mention_notification() {
+    let f = Fixture::new().await;
+    let channel = f.public_channel("#mention").await;
+    f.social.join_channel(f.alice, channel).await.unwrap();
+    f.social.join_channel(f.bob, channel).await.unwrap();
+    f.social
+        .send_channel_message(f.alice, channel, "hello @bob check this", false, None)
+        .await
+        .unwrap();
+    let list = f.social.list_notifications(f.bob, 10, false).await.unwrap();
+    assert_eq!(list.len(), 1);
+    let n = &list[0];
+    assert_eq!(n.name, "channel_mention");
+    assert_eq!(n.object_type.as_deref(), Some("channel"));
+    assert_eq!(n.object_id, Some(channel.0 as i64));
+    assert_eq!(n.source_user_id, Some(f.alice));
+    let details: serde_json::Value = serde_json::from_str(&n.details).unwrap();
+    assert_eq!(details["type"].as_str(), Some("public"));
+    assert_eq!(details["name"].as_str(), Some("#mention"));
+    assert_eq!(details["username"].as_str(), Some("alice"));
+    assert!(details["message_id"].as_u64().is_some());
+    assert_eq!(details["title"].as_str(), Some("hello @bob check this"));
+    assert!(f
+        .social
+        .list_notifications(f.alice, 10, false)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Mentioning yourself, an unknown user, a command, or a private
+    // channel message does not create notifications.
+    f.social
+        .send_channel_message(f.alice, channel, "@alice self", false, None)
+        .await
+        .unwrap();
+    f.social
+        .send_channel_message(f.alice, channel, "@nobody here", false, None)
+        .await
+        .unwrap();
+    f.social
+        .send_channel_message(f.alice, channel, "!command @bob", false, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.social
+            .list_notifications(f.bob, 10, false)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }

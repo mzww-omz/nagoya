@@ -304,6 +304,48 @@ no scheduled job wires it up yet.
 Storage deviation (ADR-0016 §12): per-recipient rows with `is_read`
 on the same row instead of osu-web's shared row + `user_notifications`.
 
+**Notification generation and live delivery (v0.7.0 follow-up).**
+Verified upstream notification types generated from implemented features
+(ppy/osu-web @ `110e9d0` `app/Models/Chat/Message.php`
+`dispatchNotification`, `app/Jobs/Notifications/ChannelMessage.php` /
+`ChannelMention.php` / `ChannelMessageBase.php`,
+`BroadcastNotificationBase.php`):
+
+- `channel_message` — direct (PM) messages: recipient is the other PM
+  participant (never the sender); `object_type = "channel"`,
+  `object_id = channel id`, `source_user_id = sender`; details
+  `{title (truncated to 36 chars + "..."), type: "pm", cover_url:
+  "https://a.ppy.sh/<id>", username}`.
+- `channel_mention` — public-channel messages containing a
+  `@username` mention (allowed username chars `[A-Za-z0-9-\[\]_]`,
+  length 3..=15, preceded by start/whitespace/`'" ,./`): recipient is
+  the mentioned unrestricted user (not the sender, not a user who
+  blocked the sender); `object_type = "channel"`, `object_id = channel
+  id`, `source_user_id = sender`; details include the base fields plus
+  `message_id` and `name` (channel name), title truncated to 200 chars.
+  User commands (osu-web `/^![^ !]/`) generate no notifications.
+- Generation is best-effort after message persistence (mirrors the
+  upstream after-commit job; notification failures never fail the
+  message send), uses recipient-scoped idempotency key
+  `chat-message:<message id>` so retries/client-UUID replays never
+  duplicate rows, and is reconciled on the idempotent send path.
+- Live delivery (ppy/osu @ `88a1332` `NewPrivateNotificationEvent`,
+  `SocketMessage`): `notify_user` enqueues a `SocialEvent::Notification`
+  into the recipient's online session outboxes; the notifications
+  WebSocket sends `{event: "new", data: NotificationTransformer shape}`
+  with numeric `object_id`/`source_user_id` and object `details`. The
+  socket delivers `new` events regardless of `chat.start` (chat events
+  still wait for `chat.start`); repeated idempotent creation is
+  deduplicated per session outbox. Persisted rows remain the reconnect
+  catch-up source through `GET /api/v2/notifications`.
+- Unverified persistent notification types are deliberately **not**
+  invented: `room_invite` (the lazer client creates its own local
+  notification from the realtime `Invited` callback, no persistent row
+  contract evidenced) and `report_resolved` (admin report resolution
+  has no verified client notification type/payload). The generic
+  internal `notify_user` API and its tests remain available for future
+  verified types.
+
 ### 4.3 SignalR `/multiplayer` hub (v0.7.0, primary evidence)
 
 Implemented on the shared `MultiplayerService` (no separate lazer
@@ -384,8 +426,30 @@ Documented deviations (v0.7.0):
 
 ### 4.4 Not implemented (honest)
 
-- Room events (`GET /api/v2/rooms/{id}/events`) — not implemented
-  (honest 404; rooms are ephemeral and the event log is not modeled).
+- Room events endpoint is implemented (v0.7.0 follow-up):
+  `GET /api/v2/rooms/{id}/events` with `limit` (clamp 1..101, default
+  100), `after` (precedence) / `before` pagination and ascending event
+  order; playlist rooms answer 422 `"retrieving events is only
+  supported for realtime rooms"`; visibility matches room details
+  (private rooms hidden from non-participants/anonymous). Response keys:
+  `beatmaps`, `beatmapsets`, `current_playlist_item_id`, `events`
+  (`created_at`, `event_type`, `id`, `playlist_item_id`, `user_id`),
+  `first_event_id`, `last_event_id`, `playlist_items` (with `details`
+  and `scores` includes), `room` (base fields), `users`.
+  Typed events recorded on the shared service: `room_created`,
+  `player_joined`, `player_left`, `player_kicked`, `host_changed`,
+  `game_started` (detail `room_type`/`slots`/optional `teams`),
+  `game_aborted`, `game_completed`, `room_disbanded`; migration 0016
+  stores the durable log (memory + PostgreSQL adapters).
+  Documented deviation: Nagoya rooms are ephemeral, so once a room is
+  closed/removed by disband/cleanup/restart its event history persists
+  in storage but is not retrievable via REST (404, consistent with
+  `GET /rooms/{id}`); `details` exposes the latest `game_started`
+  detail with `started_at` from the event timestamp (fallback
+  `room_type: "head_to_head"` and playlist-item `created_at`);
+  `beatmaps`/`beatmapsets` are resolved through the configured beatmap
+  providers and omitted if unconfigured."""
+
 - Room leaderboard and playlist score routes are implemented
   (v0.7.0 follow-up): `GET /rooms/{id}/leaderboard`,
   `GET/POST /rooms/{id}/playlist/{item}/scores` (index + token),
@@ -415,18 +479,38 @@ Documented deviations (v0.7.0):
   mixed rooms are structurally possible, but wire-level
   interoperability is **not claimed** without actual-client
   verification.
-- Notification generation wiring (invite/report events →
-  `notify_user`) is not wired at the composition root yet; the
-  idempotent creation port exists (migration 0014). Research
-  (signalr-contracts.md `Invited`) shows the lazer client raises its
-  own local notification from the realtime `Invited` callback, which
-  is implemented — no persistent-row contract was evidenced.
+- Notification generation is wired for the verified message types
+  `channel_message` (PM) and `channel_mention` (public) and delivered
+  live over the notifications WebSocket as `new` events (see §4.2).
+  Unverified persistent types (`room_invite`, `report_resolved`) are
+  intentionally not generated; room invitations use the implemented
+  realtime `Invited` callback / client local notification.
 - `GET /api/v2/beatmaps/?ids[]=…` (batch beatmap lookup) is implemented
   (v0.7.0 follow-up; `GetBeatmapsRequest`, up to 50 IDs, response
   `{"beatmaps": [...]}` with nested beatmapset metadata), addressing
   the observed actual-client 404 that degraded room beatmap metadata.
 
 ## 5. Testing evidence
+
+- Room events (v0.7.0 follow-up): 2 HTTP integration scenarios in
+  `nagoya-lazer-gateway/tests/multiplayer_events.rs` (full lifecycle
+  ordering, `after`/`before`/limit precedence, visibility, 422 for
+  playlist rooms, concurrent joins with unique ordered ids) and
+  PostgreSQL repository pagination/detail/reconnect persistence test in
+  `nagoya-storage/tests/multiplayer_postgres.rs` (gated on
+  `NAGOYA_TEST_DATABASE_URL`).
+- Notifications (v0.7.0 follow-up): service tests for PM
+  `channel_message` (truncation, fields, client-UUID dedup) and public
+  `channel_mention` (fields, self/unknown/command/private exclusions)
+  in `nagoya-storage/tests/social_service.rs`; WebSocket `new` event
+  delivery before `chat.start`, bundle consistency, idempotent retry
+  dedup and mark-read in `nagoya-lazer-gateway/tests/notifications_ws.rs`.
+- PostgreSQL migration verification gap (v0.7.0 follow-up): migration
+  0015 (room scores) and 0016 (room events) have gated repository tests
+  in `nagoya-storage/tests/multiplayer_postgres.rs`, but
+  `NAGOYA_TEST_DATABASE_URL` was unset in this environment, so those
+  tests compiled and skipped; live PostgreSQL verification of migrations
+  0015/0016 remains to be run against a disposable database.
 
 - Codec: golden bytes independently derived from the documented
   layout + round-trips + truncation rejection
