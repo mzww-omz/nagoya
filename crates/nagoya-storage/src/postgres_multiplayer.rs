@@ -463,6 +463,20 @@ impl MultiplayerRepository for PostgresStorage {
         room_max_attempts: Option<u32>,
     ) -> Result<bool, StorageError> {
         let mut tx = self.pool().begin().await.map_err(err)?;
+        // Serialize attempt accounting per (room, user) across playlist
+        // items so concurrent token requests cannot both pass the
+        // room-wide or per-item limit check. The advisory lock is
+        // transaction-scoped and released on commit/rollback.
+        let lock_key = format!(
+            "multiplayer-score-attempt:{}:{}",
+            new.room_id.0,
+            new.user_id.get()
+        );
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(&lock_key)
+            .execute(&mut *tx)
+            .await
+            .map_err(err)?;
         let item_attempts: Option<i32> = sqlx::query_scalar(
             "SELECT attempts FROM multiplayer_scores_high
              WHERE room_id = $1 AND playlist_item_id = $2 AND user_id = $3

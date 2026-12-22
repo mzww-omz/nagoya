@@ -803,6 +803,18 @@ async fn room_json(state: &LazerGatewayState, room: &RoomSnapshot) -> RoomJson {
     }
 }
 
+async fn require_room_visible(
+    multiplayer: &Arc<nagoya_multiplayer::MultiplayerService>,
+    viewer: Option<UserId>,
+    room_id: u64,
+) -> Result<(), Response> {
+    let result = match viewer {
+        Some(user_id) => multiplayer.get_room(user_id, RoomId(room_id)).await,
+        None => multiplayer.get_room_anonymous(RoomId(room_id)).await,
+    };
+    result.map(|_| ()).map_err(|err| map_service_error(&err))
+}
+
 fn score_services(
     state: &LazerGatewayState,
 ) -> Result<&Arc<crate::scores::ScoreServices>, Response> {
@@ -1224,6 +1236,9 @@ pub async fn playlist_scores(
     } else {
         "score_desc"
     };
+    if let Err(response) = require_room_visible(multiplayer, viewer, room_id).await {
+        return response;
+    }
     let mut rows = match multiplayer
         .playlist_high_scores(RoomId(room_id), playlist_item_id)
         .await
@@ -1430,6 +1445,9 @@ pub async fn get_playlist_score(
         Ok(services) => services,
         Err(response) => return response,
     };
+    if let Err(response) = require_room_visible(multiplayer, Some(user_id), room_id).await {
+        return response;
+    }
     let score_id = ScoreId(score_id);
     let links = match multiplayer
         .room_playlist_score_links(RoomId(room_id), playlist_item_id)
@@ -1499,6 +1517,9 @@ pub async fn get_playlist_user_score(
         Ok(services) => services,
         Err(response) => return response,
     };
+    if let Err(response) = require_room_visible(multiplayer, Some(user_id), room_id).await {
+        return response;
+    }
     let Some(target_user) = UserId::new(target_user) else {
         return error_response(StatusCode::NOT_FOUND, "score not found");
     };
@@ -1572,6 +1593,9 @@ pub async fn room_leaderboard(
         .and_then(|v| v.parse::<u32>().ok())
         .map(|v| v.clamp(1, 50))
         .unwrap_or(50);
+    if let Err(response) = require_room_visible(multiplayer, viewer, room_id).await {
+        return response;
+    }
     let leaderboard = match multiplayer.room_leaderboard(RoomId(room_id), viewer).await {
         Ok(leaderboard) => leaderboard,
         Err(err) => return map_service_error(&err),
@@ -1732,6 +1756,8 @@ pub async fn room_events(
     }
     let mut playlist_items = Vec::new();
     let mut referenced_item_ids = Vec::new();
+    let mut score_links_by_item: std::collections::BTreeMap<u64, Vec<RoomScoreLink>> =
+        std::collections::BTreeMap::new();
     for item_id in &item_order {
         let Some(item) = page.room.playlist.iter().find(|item| item.id == *item_id) else {
             continue;
@@ -1744,6 +1770,7 @@ pub async fn room_events(
             Ok(links) => links,
             Err(err) => return map_service_error(&err),
         };
+        score_links_by_item.insert(item.id, scores.clone());
         let mut score_json = Vec::new();
         if let Some(services) = state.score_services.as_ref() {
             for link in &scores {
@@ -1801,15 +1828,10 @@ pub async fn room_events(
         .iter()
         .filter_map(|event| event.user_id)
         .collect();
-    for item_id in &referenced_item_ids {
-        if let Ok(links) = multiplayer
-            .room_playlist_score_links(page.room.id, *item_id)
-            .await
-        {
-            for link in links {
-                user_ids.insert(link.user_id);
-                beatmap_ids.insert(link.beatmap_id.get());
-            }
+    for links in score_links_by_item.values() {
+        for link in links {
+            user_ids.insert(link.user_id);
+            beatmap_ids.insert(link.beatmap_id.get());
         }
     }
     let mut beatmaps = Vec::new();

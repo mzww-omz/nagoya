@@ -47,6 +47,8 @@ fn md5_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+static NEXT_TEST_DIR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct TestServer {
     addr: std::net::SocketAddr,
     state: Arc<LazerGatewayState>,
@@ -58,12 +60,13 @@ struct TestServer {
 impl TestServer {
     async fn start() -> Self {
         let root = std::env::temp_dir().join(format!(
-            "nagoya-room-scores-{}-{}",
+            "nagoya-room-scores-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            NEXT_TEST_DIR.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let set_dir = root.join(SET_ID.to_string());
         std::fs::create_dir_all(&set_dir).unwrap();
@@ -621,4 +624,94 @@ async fn room_score_rejects_missing_required_mods_before_storage() {
     )
     .await;
     assert_eq!(listing.json()["total"].as_u64(), Some(0));
+}
+
+#[tokio::test]
+async fn private_room_score_surfaces_require_visibility() {
+    let server = TestServer::start().await;
+    let alice = server.register_and_login("alice").await;
+    let bob = server.register_and_login("bob").await;
+    let auth = format!("Bearer {alice}");
+    let bob_auth = format!("Bearer {bob}");
+    let body = format!(
+        r#"{{"name":"Private scores","type":"playlists","password":"secret","playlist":[{{"beatmap_id":{BEATMAP_ID},"ruleset_id":0,"beatmap_checksum":"{}"}}]}}"#,
+        server.map_md5
+    );
+    let created = request(
+        server.addr,
+        "POST",
+        "/api/v2/rooms",
+        &[("Authorization", &auth)],
+        body.as_bytes(),
+        Some("application/json"),
+    )
+    .await;
+    assert_eq!(created.status, 200, "{:?}", created.body);
+    let room_id = created.json()["id"].as_u64().unwrap();
+    let item_id = created.json()["playlist"][0]["id"].as_u64().unwrap();
+
+    // Anonymous and non-participant viewers cannot read private room
+    // score surfaces (consistent with GET /rooms/{id}).
+    let anon_leaderboard = request(
+        server.addr,
+        "GET",
+        &format!("/api/v2/rooms/{room_id}/leaderboard"),
+        &[],
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(anon_leaderboard.status, 404);
+    let bob_leaderboard = request(
+        server.addr,
+        "GET",
+        &format!("/api/v2/rooms/{room_id}/leaderboard"),
+        &[("Authorization", &bob_auth)],
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(bob_leaderboard.status, 404);
+    let anon_scores = request(
+        server.addr,
+        "GET",
+        &format!("/api/v2/rooms/{room_id}/playlist/{item_id}/scores"),
+        &[],
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(anon_scores.status, 404);
+    let bob_scores = request(
+        server.addr,
+        "GET",
+        &format!("/api/v2/rooms/{room_id}/playlist/{item_id}/scores"),
+        &[("Authorization", &bob_auth)],
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(bob_scores.status, 404);
+
+    // The participant/owner can read them.
+    let alice_leaderboard = request(
+        server.addr,
+        "GET",
+        &format!("/api/v2/rooms/{room_id}/leaderboard"),
+        &[("Authorization", &auth)],
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(alice_leaderboard.status, 200);
+    let alice_scores = request(
+        server.addr,
+        "GET",
+        &format!("/api/v2/rooms/{room_id}/playlist/{item_id}/scores"),
+        &[("Authorization", &auth)],
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(alice_scores.status, 200);
 }
