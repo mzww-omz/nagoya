@@ -127,6 +127,22 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/rooms/{room_id}/users/{user_id}",
             axum::routing::put(rooms::join_room).delete(rooms::part_room),
         )
+        .route(
+            "/api/v2/rooms/{room_id}/leaderboard",
+            get(rooms::room_leaderboard),
+        )
+        .route(
+            "/api/v2/rooms/{room_id}/playlist/{playlist_item_id}/scores",
+            get(rooms::playlist_scores).post(rooms::create_playlist_score_token),
+        )
+        .route(
+            "/api/v2/rooms/{room_id}/playlist/{playlist_item_id}/scores/users/{user_id}",
+            get(rooms::get_playlist_user_score),
+        )
+        .route(
+            "/api/v2/rooms/{room_id}/playlist/{playlist_item_id}/scores/{score_id}",
+            get(rooms::get_playlist_score).put(rooms::submit_playlist_score),
+        )
         // Requested by the actual lazer client before login; contract per
         // ppy/osu @ 88a1332 GetSeasonalBackgroundsRequest/APISeasonalBackgrounds.
         .route(

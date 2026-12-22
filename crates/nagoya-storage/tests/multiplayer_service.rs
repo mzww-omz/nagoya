@@ -1887,6 +1887,59 @@ impl MultiplayerRepository for FailOnceRepository {
     async fn delete_room_chat(&self, room_id: RoomId) -> Result<u64, nagoya_core::StorageError> {
         self.inner.delete_room_chat(room_id).await
     }
+
+    async fn create_room_score_attempt(
+        &self,
+        new: &nagoya_multiplayer::NewRoomScoreAttempt,
+        item_max_attempts: Option<u32>,
+        room_max_attempts: Option<u32>,
+    ) -> Result<bool, nagoya_core::StorageError> {
+        self.inner
+            .create_room_score_attempt(new, item_max_attempts, room_max_attempts)
+            .await
+    }
+
+    async fn find_room_score_link(
+        &self,
+        token_id: u64,
+    ) -> Result<Option<nagoya_multiplayer::RoomScoreLink>, nagoya_core::StorageError> {
+        self.inner.find_room_score_link(token_id).await
+    }
+
+    async fn complete_room_score_link(
+        &self,
+        token_id: u64,
+        score_id: nagoya_domain::ScoreId,
+        passed: bool,
+        accuracy: f64,
+        total_score: i64,
+        submitted_at: Timestamp,
+    ) -> Result<nagoya_multiplayer::RoomScoreLink, nagoya_core::StorageError> {
+        self.inner
+            .complete_room_score_link(
+                token_id,
+                score_id,
+                passed,
+                accuracy,
+                total_score,
+                submitted_at,
+            )
+            .await
+    }
+
+    async fn room_score_links(
+        &self,
+        room_id: RoomId,
+    ) -> Result<Vec<nagoya_multiplayer::RoomScoreLink>, nagoya_core::StorageError> {
+        self.inner.room_score_links(room_id).await
+    }
+
+    async fn room_high_scores(
+        &self,
+        room_id: RoomId,
+    ) -> Result<Vec<nagoya_multiplayer::PlaylistHighScore>, nagoya_core::StorageError> {
+        self.inner.room_high_scores(room_id).await
+    }
 }
 
 #[tokio::test]

@@ -384,12 +384,30 @@ Documented deviations (v0.7.0):
 
 ### 4.4 Not implemented (honest)
 
-- Room leaderboard / events / playlist score routes
-  (`GET /rooms/{id}/leaderboard`, `GET /rooms/{id}/events`,
-  `.../playlist/{id}/scores...`) and room score token/submission
-  (`POST`/`PUT .../playlist/{id}/scores...`) — not implemented; the
-  solo score pipeline exists and room-score integration is future
-  work.
+- Room events (`GET /api/v2/rooms/{id}/events`) — not implemented
+  (honest 404; rooms are ephemeral and the event log is not modeled).
+- Room leaderboard and playlist score routes are implemented
+  (v0.7.0 follow-up): `GET /rooms/{id}/leaderboard`,
+  `GET/POST /rooms/{id}/playlist/{item}/scores` (index + token),
+  `PUT .../scores/{token}` (submission, idempotent), `GET
+  .../scores/{score}` and `GET .../scores/users/{user}`
+  (`MultiplayerScore` shape). Semantics follow the researched osu-web
+  contracts: attempt limits (room-wide and per-item) enforced
+  atomically on token creation; exact beatmap/ruleset match for
+  non-freestyle items, same-beatmapset for freestyle (resolved via the
+  beatmap provider); required/allowed mods validated before storage;
+  playlist rooms ignore failed scores for high scores while realtime
+  rooms accept them; high score replaces only on strictly higher
+  `total_score`; listing ordering `score_desc`/`score_asc`; room
+  aggregate ranks by `total_score DESC, last_score_id ASC`. Score
+  tokens reuse the shared persistent `score_tokens` repository and the
+  solo score pipeline (migration 0015 stores room links and
+  per-item/user attempt + high-score rows). Nagoya deviations: token
+  creation leaves an unconsumed pending token if attempt-limit
+  validation fails after token creation; `maximum_statistics` is
+  emitted from stored judgement evidence (empty when absent);
+  `scores_around` cursors are empty objects; room score `preserve` is
+  true while `processed` reflects stored-score processing.
 - Matchmaking, ranked play and the referee hub — explicit unsupported
   errors / honest 404.
 - Cross-client multiplayer (stable + lazer players in one room) —

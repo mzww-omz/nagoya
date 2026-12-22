@@ -23,6 +23,19 @@ amendments and ADR-0018.
 
 ### Added
 
+- **Room playlist scoring and leaderboard** (v0.7.0 follow-up):
+  `POST/PUT/GET /api/v2/rooms/{room}/playlist/{item}/scores…`
+  (token creation, idempotent submission, high-score listing,
+  score detail with `scores_around`, user best) and
+  `GET /api/v2/rooms/{room}/leaderboard` (`UserScoreAggregate`),
+  backed by shared service validation in `nagoya-multiplayer` and
+  migration 0015 (memory + PostgreSQL adapters). Attempt limits are
+  enforced atomically, required/allowed mods are validated before
+  score storage, freestyle set membership is resolved through the
+  beatmap provider, playlist rooms ignore failed high scores and
+  realtime rooms accept them, and high scores replace only on strictly
+  higher `total_score`. 3 HTTP integration scenarios.
+
 - **Batch beatmap lookup** (v0.7.0 follow-up):
   `GET /api/v2/beatmaps?ids[]=…` (trailing slash included) per
   `GetBeatmapsRequest`/`GetBeatmapsResponse` and osu-web

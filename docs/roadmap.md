@@ -540,8 +540,11 @@ flows **NOT TESTED** (v0.7.0 section in
 - [ ] P1 notification generation wiring (invite/report →
       `notify_user` at the composition root) — port exists, wiring
       deferred.
-- [ ] Room score token/submission, leaderboard and events REST routes
-      — deferred (solo score pipeline exists).
+- [x] Room score token/submission, high-score listing/detail/user and
+      leaderboard REST routes (v0.7.0 follow-up): atomic attempt limits,
+      mod validation before storage, durable high scores/links
+      (migration 0015), idempotent completion; 3 HTTP integration
+      scenarios. Room events REST route remains deferred (honest 404).
 - [ ] Actual-client verification of multiplayer flows (stable match
       UI, lazer lounge/hub) — NOT TESTED; requires a laboratory run.
 
