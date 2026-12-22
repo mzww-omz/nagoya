@@ -663,6 +663,18 @@ impl SocialRepository for MemoryStorage {
         new: &nagoya_social::NewNotification,
     ) -> Result<nagoya_social::Notification, StorageError> {
         let mut inner = lock(self);
+        // Idempotent creation: a retry with the same (recipient, key)
+        // returns the originally stored notification.
+        if let Some(key) = &new.idempotency_key {
+            if let Some(existing) = inner
+                .social
+                .notification_id_by_idempotency_key
+                .get(&(new.user_id.get(), key.clone()))
+                .and_then(|id| inner.social.notifications_by_id.get(id))
+            {
+                return Ok(existing.clone());
+            }
+        }
         let id = inner.social.next_notification_id;
         inner.social.next_notification_id = inner
             .social
@@ -690,6 +702,12 @@ impl SocialRepository for MemoryStorage {
             .entry(new.user_id.get())
             .or_default()
             .push(id);
+        if let Some(key) = &new.idempotency_key {
+            inner
+                .social
+                .notification_id_by_idempotency_key
+                .insert((new.user_id.get(), key.clone()), id);
+        }
         Ok(notification)
     }
 
@@ -771,5 +789,37 @@ impl SocialRepository for MemoryStorage {
             }
         }
         Ok(count)
+    }
+
+    async fn prune_notifications(&self, user_id: UserId, keep: u64) -> Result<u64, StorageError> {
+        let mut inner = lock(self);
+        let ids = inner
+            .social
+            .notification_ids_by_user
+            .get(&user_id.get())
+            .cloned()
+            .unwrap_or_default();
+        if ids.len() as u64 <= keep {
+            return Ok(0);
+        }
+        let remove_count = ids.len() - keep as usize;
+        let removed: Vec<u64> = ids.iter().take(remove_count).copied().collect();
+        for id in &removed {
+            inner.social.notifications_by_id.remove(id);
+        }
+        // Drop idempotency index entries pointing at removed rows so a
+        // later retry with the same key can create a fresh notification.
+        inner
+            .social
+            .notification_id_by_idempotency_key
+            .retain(|_, id| !removed.contains(id));
+        if let Some(user_ids) = inner
+            .social
+            .notification_ids_by_user
+            .get_mut(&user_id.get())
+        {
+            user_ids.drain(..remove_count);
+        }
+        Ok(removed.len() as u64)
     }
 }

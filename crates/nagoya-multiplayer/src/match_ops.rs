@@ -26,7 +26,7 @@ impl MultiplayerService {
         now: Timestamp,
     ) -> Result<Timestamp, MultiplayerError> {
         self.load_user(actor).await?;
-        let (participants, starts_at) = {
+        let (participants, starts_at, countdown_id) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room) = inner.rooms.get_mut(&room_id) else {
                 return Err(MultiplayerError::NotFound);
@@ -52,24 +52,32 @@ impl MultiplayerService {
             }
             let starts_at = now.add_seconds(self.config.countdown_seconds);
             room.phase = MatchPhase::Countdown;
+            let countdown_id = room.next_countdown_id;
+            room.next_countdown_id = room.next_countdown_id.wrapping_add(1).max(1);
             room.countdown = Some(nagoya_domain::MatchCountdown {
+                id: countdown_id,
                 requested_at: now,
                 starts_at,
             });
             room.last_activity = now;
             let participants = room.participant_ids();
-            (participants, starts_at)
+            (participants, starts_at, countdown_id)
         };
         self.router.deliver(
             &participants,
-            MultiplayerEvent::MatchCountdownStarted { room_id, starts_at },
+            MultiplayerEvent::MatchCountdownStarted {
+                room_id,
+                starts_at,
+                countdown_id,
+            },
         );
         Ok(starts_at)
     }
 
     /// Advance all countdowns whose start time has elapsed (system
     /// operation, called by the maintenance task). Returns the number
-    /// of matches that began play.
+    /// of matches that began play. This is the path that enforces the
+    /// scheduled countdown deadline (`countdown.starts_at`).
     pub async fn tick_countdowns(&self, now: Timestamp) -> Result<u32, MultiplayerError> {
         let due: Vec<RoomId> = {
             let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -94,11 +102,21 @@ impl MultiplayerService {
         Ok(begun)
     }
 
-    /// Begin play: `Countdown → Playing`. Called by gateways or the
-    /// maintenance task once the countdown has elapsed (system
-    /// operation — not driven by client input). Occupied slots with the
-    /// beatmap start playing; slots without it become `NoMap`
-    /// (terminal). Returns whether the transition happened.
+    /// Begin play: `Countdown → Playing`. System operation — called by
+    /// gateways (the stable gateway begins play immediately on
+    /// MATCH_START, per the documented wire behavior) or by the
+    /// maintenance task via [`MultiplayerService::tick_countdowns`],
+    /// which enforces the scheduled countdown deadline.
+    ///
+    /// `now` is the **actual** transition time and is recorded as the
+    /// match's `started_at`; the scheduled deadline stays in the
+    /// separate `countdown.starts_at` field. (Previously the stable
+    /// gateway passed the future deadline as `now`, so a fast finish
+    /// could record `ended_at < started_at`.)
+    ///
+    /// Occupied slots with the beatmap start playing; slots without it
+    /// become `NoMap` (terminal). Returns whether the transition
+    /// happened.
     pub async fn begin_play(
         &self,
         room_id: RoomId,
@@ -112,15 +130,14 @@ impl MultiplayerService {
             if room.phase != MatchPhase::Countdown {
                 return Ok(false);
             }
-            let Some(countdown) = room.countdown else {
-                return Ok(false);
-            };
-            if now < countdown.starts_at {
+            if room.countdown.is_none() {
                 return Ok(false);
             }
             room.phase = MatchPhase::Playing;
             room.started_at = Some(now);
             room.countdown = None;
+            // A new round: the loading barrier has not been released.
+            room.loading_released = false;
             // Non-freemod rooms enforce the required mods on every slot.
             let required = room.settings.required_mods.clone();
             let freemod = room.settings.freemod;
@@ -201,18 +218,22 @@ impl MultiplayerService {
 
     /// Submit a live score. Own slot only, playing phase, playing
     /// readiness. Exact duplicate reports are idempotent (no event).
+    /// Returns `Ok(true)` when the score was recorded and a
+    /// `ScoreUpdated` event was emitted, `Ok(false)` for an exact
+    /// duplicate (idempotent, no event) — gateways use this to keep
+    /// their raw-frame relay queues aligned with the events.
     pub async fn submit_score(
         &self,
         actor: UserId,
         room_id: RoomId,
         score: SlotScore,
         now: Timestamp,
-    ) -> Result<(), MultiplayerError> {
+    ) -> Result<bool, MultiplayerError> {
         self.load_user(actor).await?;
         if !score.validate() {
             return Err(MultiplayerError::InvalidScore);
         }
-        let (participants, duplicate) = {
+        let (participants, recorded) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(room) = inner.rooms.get_mut(&room_id) else {
                 return Err(MultiplayerError::NotFound);
@@ -236,14 +257,14 @@ impl MultiplayerService {
                 ));
             }
             if player.live_score == Some(score) {
-                (room.participant_ids(), true)
+                (room.participant_ids(), false)
             } else {
                 player.live_score = Some(score);
                 room.last_activity = now;
-                (room.participant_ids(), false)
+                (room.participant_ids(), true)
             }
         };
-        if !duplicate {
+        if recorded {
             self.router.deliver(
                 &participants,
                 MultiplayerEvent::ScoreUpdated {
@@ -253,7 +274,7 @@ impl MultiplayerService {
                 },
             );
         }
-        Ok(())
+        Ok(recorded)
     }
 
     /// Mark the actor's play as finished. Playing phase only. When no
@@ -293,7 +314,12 @@ impl MultiplayerService {
     }
 
     /// Report having no beatmap. While idle this clears beatmap
-    /// availability; during play the slot becomes `NoMap` (terminal).
+    /// availability and marks the slot `NoMap` so gateways serialize
+    /// the no-map status byte (community-verified bancho.py
+    /// `MatchNoBeatmap` sets the slot status to no-map); during play
+    /// the slot becomes `NoMap` (terminal). Any other phase rejects
+    /// the report, and a rejected report never mutates state
+    /// (validation happens before mutation).
     pub async fn player_no_map(
         &self,
         actor: UserId,
@@ -309,24 +335,42 @@ impl MultiplayerService {
             let Some(slot) = room.slot_of(actor) else {
                 return Err(MultiplayerError::NotInRoom);
             };
-            let in_play = room.phase == MatchPhase::Playing;
-            let Some(player) = room.player_mut(actor) else {
-                return Err(MultiplayerError::NotInRoom);
-            };
-            player.has_beatmap = false;
-            if in_play {
-                if player.readiness != Readiness::Playing {
+            match room.phase {
+                MatchPhase::Idle => {
+                    let Some(player) = room.player_mut(actor) else {
+                        return Err(MultiplayerError::NotInRoom);
+                    };
+                    player.has_beatmap = false;
+                    // No-map readiness while idle: gateways serialize
+                    // the no-map status byte (16), matching the
+                    // community-verified reference where the no-beatmap
+                    // packet sets the slot status to no-map.
+                    player.readiness = Readiness::NoMap;
+                    room.last_activity = now;
+                    (room.participant_ids(), slot, false)
+                }
+                MatchPhase::Playing => {
+                    let Some(player) = room.player_mut(actor) else {
+                        return Err(MultiplayerError::NotInRoom);
+                    };
+                    // Validate before mutating: a rejected report must
+                    // leave the slot untouched.
+                    if player.readiness != Readiness::Playing {
+                        return Err(MultiplayerError::InvalidTransition(
+                            "only playing slots can report no beatmap during play",
+                        ));
+                    }
+                    player.has_beatmap = false;
+                    player.readiness = Readiness::NoMap;
+                    room.last_activity = now;
+                    (room.participant_ids(), slot, true)
+                }
+                _ => {
                     return Err(MultiplayerError::InvalidTransition(
-                        "only playing slots can report no beatmap during play",
+                        "no-beatmap reports are only accepted while idle or during play",
                     ));
                 }
-                player.readiness = Readiness::NoMap;
-            } else {
-                player.readiness = Readiness::NotReady;
             }
-            room.last_activity = now;
-            let participants = room.participant_ids();
-            (participants, slot, in_play)
         };
         self.router.deliver(
             &participants,
@@ -445,8 +489,10 @@ impl MultiplayerService {
     /// Finalize a match when every occupied slot is terminal:
     /// `Playing → Results`, persist the result transactionally, and
     /// deliver `MatchCompleted`. Forfeit entries of players removed
-    /// mid-play (retained on the room) are included. Returns the
-    /// persisted result when the match finalized in this call.
+    /// mid-play (retained on the room) are included; a room emptied
+    /// by a final mid-play departure finalizes from those retained
+    /// entries alone. Returns the persisted result when the match
+    /// finalized in this call.
     pub(crate) async fn try_finalize(
         &self,
         room_id: RoomId,
@@ -457,7 +503,11 @@ impl MultiplayerService {
             let Some(room) = inner.rooms.get_mut(&room_id) else {
                 return Ok(None);
             };
-            if room.phase != MatchPhase::Playing || !room.all_terminal() {
+            // A room emptied by a final mid-play departure has no
+            // occupied slots left; its retained forfeit entries still
+            // constitute a complete result.
+            let all_done = room.all_terminal() || (room.is_empty() && !room.forfeited.is_empty());
+            if room.phase != MatchPhase::Playing || !all_done {
                 return Ok(None);
             }
             let entries = Self::build_entries(room);
@@ -629,10 +679,9 @@ impl MultiplayerService {
             let participants = room.participant_ids();
             (room_id, participants, new_host, slot)
         };
-        self.router.deliver(
-            &participants,
-            MultiplayerEvent::SlotUpdated { room_id, slot },
-        );
+        // Host transfer notification before the slot update, so the new
+        // host receives the transfer packet (S50) before the updated
+        // match snapshot (S26) — same ordering rule as leave_room.
         if let Some(new_host) = new_host {
             self.router.deliver(
                 &participants,
@@ -643,11 +692,19 @@ impl MultiplayerService {
                 },
             );
         }
+        self.router.deliver(
+            &participants,
+            MultiplayerEvent::SlotUpdated { room_id, slot },
+        );
         Ok(())
     }
 
     /// Mark a user reconnected in their room (system operation). The
-    /// slot kept during the grace period becomes active again.
+    /// slot kept during the grace period becomes active again. A
+    /// reconnect after `reconnect_grace_seconds` has elapsed since the
+    /// disconnect is rejected (the slot is due for cleanup removal);
+    /// previously a late reconnect succeeded whenever cleanup had not
+    /// run yet.
     pub async fn player_reconnected(
         &self,
         user_id: UserId,
@@ -669,6 +726,14 @@ impl MultiplayerService {
             };
             if player.connected {
                 return Ok(());
+            }
+            if player
+                .disconnected_at
+                .is_some_and(|at| now.unix() - at.unix() >= self.config.reconnect_grace_seconds)
+            {
+                return Err(MultiplayerError::InvalidTransition(
+                    "the reconnect grace period has elapsed",
+                ));
             }
             player.connected = true;
             player.disconnected_at = None;

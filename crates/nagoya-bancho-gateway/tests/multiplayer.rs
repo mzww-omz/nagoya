@@ -464,6 +464,72 @@ async fn full_match_flow_over_the_wire() {
 }
 
 #[tokio::test]
+async fn score_frame_burst_relays_each_frame_distinctly() {
+    let server = TestServer::start().await;
+    server.register("alice").await;
+    server.register("bob").await;
+
+    let mut alice = StableClient::new(server.addr);
+    let mut bob = StableClient::new(server.addr);
+    alice.login("alice").await;
+    bob.login("bob").await;
+
+    let packets = alice
+        .poll(&[ClientPacket::CreateMatch(create_match_payload(
+            "burst room",
+        ))])
+        .await;
+    let m = packets
+        .iter()
+        .find_map(|p| match p {
+            ServerPacket::MatchJoinSuccess(m) => Some(m),
+            _ => None,
+        })
+        .unwrap();
+    let match_id = i32::from(m.match_id);
+    bob.poll(&[ClientPacket::JoinMatch {
+        match_id,
+        password: String::new(),
+    }])
+    .await;
+
+    alice
+        .poll(&[ClientPacket::MatchHasBeatmap, ClientPacket::MatchReady])
+        .await;
+    bob.poll(&[ClientPacket::MatchHasBeatmap, ClientPacket::MatchReady])
+        .await;
+    alice.poll(&[ClientPacket::MatchStart]).await;
+    bob.poll(&[]).await;
+
+    // Two DIFFERENT score frames in ONE poll: each must be relayed
+    // distinctly (previously the relay looked up the latest cached
+    // frame, so both events forwarded duplicates of the last frame).
+    alice
+        .poll(&[
+            ClientPacket::MatchScoreUpdate(score_frame(500_000, 100)),
+            ClientPacket::MatchScoreUpdate(score_frame(900_000, 200)),
+        ])
+        .await;
+    let packets = bob.poll(&[]).await;
+    let frames: Vec<&ScoreFrame> = packets
+        .iter()
+        .filter_map(|p| match p {
+            ServerPacket::MatchScoreUpdate(f) => Some(f),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(frames.len(), 2, "both frames relayed, got {packets:?}");
+    assert_eq!(frames[0].total_score, 500_000);
+    assert_eq!(frames[0].max_combo, 100);
+    assert_eq!(frames[1].total_score, 900_000);
+    assert_eq!(frames[1].max_combo, 200);
+    assert!(
+        frames.iter().all(|f| f.slot_id == 0),
+        "slot byte set server-side"
+    );
+}
+
+#[tokio::test]
 async fn host_migration_and_dispose_over_the_wire() {
     let server = TestServer::start().await;
     let alice_id = server.register("alice").await;
@@ -502,6 +568,21 @@ async fn host_migration_and_dispose_over_the_wire() {
             .any(|p| matches!(p, ServerPacket::MatchTransferHost)),
         "bob receives MATCH_TRANSFER_HOST, got {packets:?}"
     );
+    // Ordering contract (docs/research/multiplayer/stable/host-migration.md):
+    // the new host receives the transfer packet (S50) BEFORE the next
+    // updated match snapshot (S26).
+    let transfer_pos = packets
+        .iter()
+        .position(|p| matches!(p, ServerPacket::MatchTransferHost))
+        .expect("transfer packet present");
+    let first_update_pos = packets
+        .iter()
+        .position(|p| matches!(p, ServerPacket::UpdateMatch(_)))
+        .expect("state update present");
+    assert!(
+        transfer_pos < first_update_pos,
+        "MATCH_TRANSFER_HOST (S50) must precede the next UPDATE_MATCH (S26), got {packets:?}"
+    );
     let room_id = nagoya_domain::RoomId(match_id as u64);
     let room = server
         .multiplayer
@@ -514,6 +595,68 @@ async fn host_migration_and_dispose_over_the_wire() {
     // Bob (now host) leaves: the empty room is disposed.
     bob.poll(&[ClientPacket::PartMatch]).await;
     assert_eq!(server.multiplayer.room_count(), 0);
+}
+
+#[tokio::test]
+async fn no_map_status_byte_over_the_wire() {
+    let server = TestServer::start().await;
+    server.register("alice").await;
+    let bob_id = server.register("bob").await;
+
+    let mut alice = StableClient::new(server.addr);
+    let mut bob = StableClient::new(server.addr);
+    alice.login("alice").await;
+    bob.login("bob").await;
+
+    let packets = alice
+        .poll(&[ClientPacket::CreateMatch(create_match_payload(
+            "nomap room",
+        ))])
+        .await;
+    let m = packets
+        .iter()
+        .find_map(|p| match p {
+            ServerPacket::MatchJoinSuccess(m) => Some(m),
+            _ => None,
+        })
+        .unwrap();
+    let match_id = i32::from(m.match_id);
+    bob.poll(&[ClientPacket::JoinMatch {
+        match_id,
+        password: String::new(),
+    }])
+    .await;
+
+    // Bob reports having no beatmap (C54) while idle: research
+    // (docs/research/multiplayer/stable/player-slots.md) expects the
+    // no-map status byte 16, not not-ready 4.
+    bob.poll(&[ClientPacket::MatchNoBeatmap]).await;
+    let packets = alice.poll(&[]).await;
+    let update = packets
+        .iter()
+        .find_map(|p| match p {
+            ServerPacket::UpdateMatch(m) => Some(m),
+            _ => None,
+        })
+        .expect("alice receives the state update");
+    assert_eq!(
+        update.slots[1].status,
+        slot_status::NO_MAP,
+        "C54 while idle must serialize the no-map status byte 16"
+    );
+    assert_eq!(update.slots[1].player_id, bob_id.get());
+
+    // Bob reports having the beatmap (C59): back to not-ready 4.
+    bob.poll(&[ClientPacket::MatchHasBeatmap]).await;
+    let packets = alice.poll(&[]).await;
+    let update = packets
+        .iter()
+        .find_map(|p| match p {
+            ServerPacket::UpdateMatch(m) => Some(m),
+            _ => None,
+        })
+        .expect("alice receives the state update");
+    assert_eq!(update.slots[1].status, slot_status::NOT_READY);
 }
 
 #[tokio::test]
@@ -561,6 +704,52 @@ async fn wrong_password_and_join_fail_over_the_wire() {
     assert!(packets
         .iter()
         .any(|p| matches!(p, ServerPacket::MatchJoinSuccess(_))));
+}
+
+#[tokio::test]
+async fn private_room_invite_carries_the_password_over_the_wire() {
+    let server = TestServer::start().await;
+    let alice_id = server.register("alice").await;
+    let bob_id = server.register("bob").await;
+
+    let mut alice = StableClient::new(server.addr);
+    let mut bob = StableClient::new(server.addr);
+    alice.login("alice").await;
+    bob.login("bob").await;
+
+    // Alice creates a password-protected room through the service.
+    let mut settings = RoomSettings::new("private invite".to_owned());
+    settings.password = Some("secret".to_owned());
+    let room = server
+        .multiplayer
+        .create_room(alice_id, settings, nagoya_domain::Timestamp::now())
+        .await
+        .unwrap();
+
+    // Alice invites bob (online): the invite link must carry the
+    // password so bob can join directly (previously it was built from
+    // the invitee's view, which is rejected for private rooms, and
+    // the password was dropped).
+    server
+        .multiplayer
+        .invite_player(alice_id, room.id, bob_id, nagoya_domain::Timestamp::now())
+        .await
+        .unwrap();
+    let packets = bob.poll(&[]).await;
+    let invite = packets
+        .iter()
+        .find_map(|p| match p {
+            ServerPacket::MatchInvite(m) => Some(m),
+            _ => None,
+        })
+        .expect("bob receives the invite");
+    assert!(
+        invite
+            .text
+            .contains(&format!("osump://{}/secret", room.id.0)),
+        "invite link carries the password, got {:?}",
+        invite.text
+    );
 }
 
 #[tokio::test]

@@ -33,8 +33,9 @@ pub use judgement::{JudgementResult, JudgementStatistics, LazerJudgementStats};
 pub use mods::{legacy_bits, ModConfiguration};
 pub use multiplayer::{
     MatchCountdown, MatchPhase, MatchResult, MatchScoreEntry, MultiplayerRoom, PlayerSlot,
-    Readiness, RoomChatMessage, RoomSettings, RoomSettingsError, RoomSnapshot, RoomState,
-    SlotIndex, SlotScore, SlotState, Team, TeamMode, WinCondition, MAX_SLOTS,
+    PlaylistError, PlaylistItem, QueueMode, Readiness, RoomChatMessage, RoomKind, RoomSettings,
+    RoomSettingsError, RoomSnapshot, RoomState, SlotIndex, SlotScore, SlotState, Team, TeamMode,
+    WinCondition, MAX_SLOTS,
 };
 pub use ranking::{PlayerStatistics, RankingCategory, RankingPartition};
 pub use ruleset::{GameMode, Ruleset};
