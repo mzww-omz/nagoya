@@ -552,12 +552,20 @@ flows **NOT TESTED** (v0.7.0 section in
 - [x] Room events REST route (`GET /api/v2/rooms/{room}/events`)
       (v0.7.0 follow-up): typed durable events (migration 0016, memory +
       PostgreSQL), lifecycle hooks, ordering/pagination, visibility and
-      422 for playlist rooms; 2 HTTP integration scenarios + gated
-      PostgreSQL persistence test. Closed ephemeral rooms keep durable
+      422 for playlist rooms; 2 HTTP integration scenarios + real
+      PostgreSQL persistence/pagination/restart test. Closed ephemeral rooms keep durable
       rows but answer 404 via REST (documented deviation).
-- [ ] Live PostgreSQL verification of migrations 0015/0016 — gated tests
-      added but skipped in this environment (NAGOYA_TEST_DATABASE_URL
-      unset).
+- [x] Real PostgreSQL verification (v0.7.0 follow-up): disposable
+      PostgreSQL 18 instance, clean migrations 0001–0016, automated
+      0014→0016 upgrade with legacy data preserved, all storage
+      integration tests green (11 `multiplayer_postgres` DB-backed
+      tests incl. concurrent attempt/completion idempotency). Evidence:
+      `docs/verification/v0.7.0-backend-verification.md`.
+- [x] Backend correctness audit fixes (v0.7.0 follow-up): PostgreSQL
+      attempt-limit advisory lock, private-room score/leaderboard
+      visibility, mention parser parity, duplicate event query removed.
+- [ ] Actual-client verification of room events/notifications/full match
+      journey — NOT TESTED in the follow-up session (no lab run).
 - [ ] Actual-client verification of multiplayer flows (stable match
       UI, lazer lounge/hub) — NOT TESTED; requires a laboratory run.
 

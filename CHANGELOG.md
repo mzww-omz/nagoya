@@ -35,7 +35,7 @@ amendments and ADR-0018.
   visibility matching room details and 422 for playlist rooms.
   Response includes referenced `beatmaps`/`beatmapsets`, `playlist_items`
   with `details` and `scores`, base `room`, and referenced `users`.
-  2 HTTP integration scenarios + gated PostgreSQL persistence test.
+  2 HTTP integration scenarios + real PostgreSQL persistence test.
   Closed ephemeral rooms retain durable event rows but answer 404 via
   REST (documented deviation).
 - **Verified notification generation and live push** (v0.7.0
@@ -133,13 +133,29 @@ amendments and ADR-0018.
   at creation; hub and REST create both use it), regression-tested,
   and re-verified with the actual client (room creates and renders).
 
-### Verification gap (v0.7.0 follow-up)
+- **v0.7.0 follow-up correctness fixes**: PostgreSQL room-score
+  attempt limits serialized per (room, user) to close a concurrent
+  over-limit race; private-room playlist scores/leaderboard visibility
+  aligned with room details; channel-mention parser aligned with
+  osu-web first-match semantics; duplicate score-link query removed
+  from the room-events response builder; gateway test temporary
+  directories made collision-free under parallel test execution.
 
-PostgreSQL-gated repository tests were added for migrations 0015 (room
-scores) and 0016 (room events); `NAGOYA_TEST_DATABASE_URL` was unset in
-the implementation environment, so those tests compiled and skipped.
-Live PostgreSQL verification against an isolated disposable database
-remains to be run.
+### Verification (v0.7.0 follow-up, release readiness)
+
+- **Real PostgreSQL verification (PASS)**: disposable
+  `postgres:18-alpine` instance; clean migrations 0001–0016 and
+  automated upgrade 0014→0016 with legacy data preserved; full
+  `cargo test -p nagoya-storage --all-features` green (11
+  `multiplayer_postgres` database-backed tests including concurrent
+  attempt limits/completions and notification idempotency). Details:
+  `docs/verification/v0.7.0-backend-verification.md`.
+- **Audit fixes**: PostgreSQL attempt-limit race fixed with a
+  transaction advisory lock; private-room score/leaderboard visibility
+  aligned with room details; mention parsing matched to upstream
+  first-match semantics; duplicate event score-link query removed.
+- **Actual-client verification**: NOT TESTED in this follow-up session;
+  no production-readiness claim.
 
 ### Notification defect fixes (detail, merged from `fix/v07-notifications`)
 

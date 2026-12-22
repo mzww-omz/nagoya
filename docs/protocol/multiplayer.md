@@ -505,12 +505,15 @@ Documented deviations (v0.7.0):
   in `nagoya-storage/tests/social_service.rs`; WebSocket `new` event
   delivery before `chat.start`, bundle consistency, idempotent retry
   dedup and mark-read in `nagoya-lazer-gateway/tests/notifications_ws.rs`.
-- PostgreSQL migration verification gap (v0.7.0 follow-up): migration
-  0015 (room scores) and 0016 (room events) have gated repository tests
-  in `nagoya-storage/tests/multiplayer_postgres.rs`, but
-  `NAGOYA_TEST_DATABASE_URL` was unset in this environment, so those
-  tests compiled and skipped; live PostgreSQL verification of migrations
-  0015/0016 remains to be run against a disposable database.
+- PostgreSQL verification (v0.7.0 follow-up, real PostgreSQL evidence):
+  against a disposable `postgres:18-alpine` database, clean migrations
+  0001–0016 and the automated 0014→0015→0016 upgrade passed, and all
+  `nagoya-storage` integration tests passed including 11
+  `multiplayer_postgres` database-backed tests (room events
+  persistence/pagination/restart, playlist scoring/high scores/attempt
+  limits, concurrent attempt/completion idempotency, notification
+  persistence/idempotency, migration upgrade). See
+  `docs/verification/v0.7.0-backend-verification.md`.
 
 - Codec: golden bytes independently derived from the documented
   layout + round-trips + truncation rejection

@@ -1720,9 +1720,12 @@ fn parse_channel_mention(content: &str) -> Option<&str> {
                 break;
             }
         }
-        if (3..=15).contains(&length) {
-            return Some(&content[start..end]);
+        if length == 0 {
+            continue;
         }
+        // osu-web applies the length check to the first regex match
+        // only (it does not fall through to a later mention).
+        return (3..=15).contains(&length).then(|| &content[start..end]);
     }
     None
 }
@@ -1759,5 +1762,33 @@ mod tests {
         let _ = bucket_for(&mut buckets, bob, 5, 2);
         assert_eq!(buckets.len(), 2);
         assert!(buckets.contains_key(&bob));
+    }
+}
+
+#[cfg(test)]
+mod notification_helper_tests {
+    use super::{parse_channel_mention, truncate_chars};
+
+    #[test]
+    fn mention_parser_matches_upstream_first_match_semantics() {
+        assert_eq!(parse_channel_mention("hello @bob check"), Some("bob"));
+        assert_eq!(parse_channel_mention("@alice"), Some("alice"));
+        assert_eq!(parse_channel_mention("(@bob)"), None);
+        assert_eq!(parse_channel_mention("x@bob"), None);
+        assert_eq!(parse_channel_mention("'@bob_1'"), Some("bob_1"));
+        // The first regex match is too short: no fallthrough to a later
+        // valid mention (osu-web applies the length check after preg_match).
+        assert_eq!(parse_channel_mention("@ab then @bob"), None);
+        assert_eq!(parse_channel_mention("@abcdefghijklmnop @bob"), None);
+        assert_eq!(parse_channel_mention("@ @bob"), Some("bob"));
+    }
+
+    #[test]
+    fn truncation_matches_osu_web_truncate_helper() {
+        assert_eq!(truncate_chars("short", 36), "short");
+        let long = "a".repeat(40);
+        let truncated = truncate_chars(&long, 36);
+        assert_eq!(truncated.chars().count(), 36);
+        assert!(truncated.ends_with("..."));
     }
 }

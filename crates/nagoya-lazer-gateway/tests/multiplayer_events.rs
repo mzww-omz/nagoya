@@ -43,6 +43,8 @@ fn md5_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+static NEXT_TEST_DIR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct TestServer {
     addr: std::net::SocketAddr,
     state: Arc<LazerGatewayState>,
@@ -54,12 +56,13 @@ struct TestServer {
 impl TestServer {
     async fn start() -> Self {
         let root = std::env::temp_dir().join(format!(
-            "nagoya-events-test-{}-{}",
+            "nagoya-events-test-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            NEXT_TEST_DIR.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let set_dir = root.join(SET_ID.to_string());
         std::fs::create_dir_all(&set_dir).unwrap();
