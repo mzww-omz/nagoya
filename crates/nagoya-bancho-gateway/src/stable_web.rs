@@ -38,7 +38,7 @@ use axum::response::{IntoResponse, Response};
 use nagoya_beatmaps::BeatmapLookupError;
 use nagoya_core::AuthError;
 use nagoya_domain::{
-    BeatmapId, BeatmapMetadata, BeatmapStatus, ClientPrivileges, CredentialKind, GameMode,
+    BeatmapId, BeatmapMetadata, BeatmapStatus, CredentialKind, GameMode,
     ModConfiguration, RankingCategory, RankingPartition, Ruleset, ScoreId, User, UserId,
 };
 use serde::Deserialize;
@@ -719,7 +719,7 @@ pub async fn osu_getreplay(
                 if let Ok(Some(owner)) = state.accounts.find_user(score.user_id).await {
                     if owner.restricted
                         && owner.id != user.id
-                        && !user.privileges.contains(ClientPrivileges::MODERATOR)
+                        && !user.privileges.is_moderator()
                     {
                         return StatusCode::NOT_FOUND.into_response();
                     }

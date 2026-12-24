@@ -281,11 +281,7 @@ impl SocialService {
 
     /// Whether the user holds the moderator privilege.
     pub async fn is_moderator(&self, user_id: UserId) -> Result<bool, SocialError> {
-        Ok(self
-            .load_user(user_id)
-            .await?
-            .privileges
-            .contains(ClientPrivileges::MODERATOR))
+        Ok(self.load_user(user_id).await?.privileges.is_moderator())
     }
 
     fn check_message_rate(&self, user_id: UserId) -> Result<(), SocialError> {
@@ -1202,6 +1198,41 @@ impl SocialService {
         }
     }
 
+    /// Administrative actions (granting/revoking the moderator
+    /// privilege) require the administrator tier — OWNER or
+    /// DEVELOPER — not merely moderator (v0.9.1 hardening: a
+    /// moderator must not be able to escalate privileges by minting
+    /// new moderators).
+    async fn require_admin(&self, user_id: UserId) -> Result<(), SocialError> {
+        let user = self.load_user(user_id).await?;
+        if user.privileges.is_admin() {
+            Ok(())
+        } else {
+            Err(SocialError::Forbidden(
+                "administrator privilege required".to_owned(),
+            ))
+        }
+    }
+
+    /// Target protection for moderation actions (v0.9.1 hardening):
+    /// the actor's staff rank must be at least the target's, so
+    /// insufficiently privileged actors cannot restrict, silence,
+    /// kick, or revoke the sessions of protected (higher-tier)
+    /// accounts.
+    async fn ensure_can_moderate(
+        &self,
+        actor_id: UserId,
+        target: &nagoya_domain::User,
+    ) -> Result<(), SocialError> {
+        let actor = self.load_user(actor_id).await?;
+        if actor.privileges.staff_rank() < target.privileges.staff_rank() {
+            return Err(SocialError::Forbidden(
+                "insufficient privilege to moderate this account".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Record a moderation action in the audit log.
     pub async fn log_action(
         &self,
@@ -1241,7 +1272,8 @@ impl SocialService {
                 "silence duration must be positive".to_owned(),
             ));
         }
-        self.load_user(target_id).await?;
+        let target = self.load_user(target_id).await?;
+        self.ensure_can_moderate(moderator_id, &target).await?;
         let now = Timestamp::now();
         let expires_at = now.add_seconds(duration_secs);
         self.repo
@@ -1272,6 +1304,8 @@ impl SocialService {
         reason: &str,
     ) -> Result<ModerationAction, SocialError> {
         self.require_moderator(moderator_id).await?;
+        let target = self.load_user(target_id).await?;
+        self.ensure_can_moderate(moderator_id, &target).await?;
         self.repo.clear_silence(target_id).await?;
         self.log_action(
             moderator_id,
@@ -1300,6 +1334,8 @@ impl SocialService {
                 "cannot kick from a PM conversation".to_owned(),
             ));
         }
+        let target = self.load_user(target_id).await?;
+        self.ensure_can_moderate(moderator_id, &target).await?;
         self.repo.remove_member(channel_id, target_id).await?;
         self.router
             .deliver_kick(target_id, channel_id, &channel.name);
@@ -1325,6 +1361,8 @@ impl SocialService {
         reason: &str,
     ) -> Result<ModerationAction, SocialError> {
         self.require_moderator(moderator_id).await?;
+        let target = self.load_user(target_id).await?;
+        self.ensure_can_moderate(moderator_id, &target).await?;
         let updated = self.repo.set_user_restricted(target_id, restricted).await?;
         if !updated {
             return Err(SocialError::NotFound);
@@ -1338,8 +1376,9 @@ impl SocialService {
             .await
     }
 
-    /// Grant or revoke the moderator privilege (moderator only).
-    /// Auditable.
+    /// Grant or revoke the moderator privilege (administrator only:
+    /// OWNER or DEVELOPER — v0.9.1 hardening; moderators cannot
+    /// escalate privileges by minting new moderators). Auditable.
     pub async fn set_moderator(
         &self,
         moderator_id: UserId,
@@ -1347,8 +1386,9 @@ impl SocialService {
         grant: bool,
         reason: &str,
     ) -> Result<ModerationAction, SocialError> {
-        self.require_moderator(moderator_id).await?;
+        self.require_admin(moderator_id).await?;
         let user = self.load_user(target_id).await?;
+        self.ensure_can_moderate(moderator_id, &user).await?;
         let mut privileges = user.privileges;
         if grant {
             privileges.0 |= ClientPrivileges::MODERATOR;
@@ -1377,6 +1417,8 @@ impl SocialService {
         reason: &str,
     ) -> Result<u64, SocialError> {
         self.require_moderator(moderator_id).await?;
+        let target = self.load_user(target_id).await?;
+        self.ensure_can_moderate(moderator_id, &target).await?;
         let count = self.repo.revoke_user_sessions(target_id).await?;
         self.log_action(
             moderator_id,

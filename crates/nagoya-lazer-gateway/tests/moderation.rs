@@ -149,6 +149,24 @@ impl TestServer {
             .unwrap();
     }
 
+    /// Grant the administrator privilege (OWNER) directly in storage
+    /// (test fixture — the bootstrap path is `nagoya create-user --admin`,
+    /// v0.9.1).
+    async fn make_admin(&self, user_id: i64) {
+        let uid = nagoya_domain::UserId::new(user_id as i32).unwrap();
+        let stored = self
+            .storage
+            .find_user_by_id(uid)
+            .await
+            .unwrap()
+            .expect("user exists");
+        let privileges = ClientPrivileges(stored.user.privileges.0 | ClientPrivileges::OWNER);
+        self.storage
+            .set_user_privileges(uid, privileges)
+            .await
+            .unwrap();
+    }
+
     /// Get a bearer token via OAuth for a user.
     async fn oauth_token(&self, username: &str, password: &str) -> String {
         let response = self
@@ -418,7 +436,11 @@ async fn silence_rejects_non_positive_duration() {
 }
 
 #[tokio::test]
-async fn moderator_can_grant_and_revoke_moderator() {
+async fn moderator_cannot_grant_or_revoke_moderator() {
+    // v0.9.1 regression test: granting/revoking the moderator privilege
+    // is an administrator action. A moderator must not be able to
+    // escalate privileges by minting new moderators (e.g. an alt
+    // account) or revoke other staff.
     let server = TestServer::start().await;
     let (_, _, mod_id) = server
         .register_and_login("moduser", "correct-horse-9")
@@ -428,6 +450,51 @@ async fn moderator_can_grant_and_revoke_moderator() {
         .register_and_login("targetuser", "correct-horse-9")
         .await;
     let token = server.oauth_token("moduser", "correct-horse-9").await;
+    let auth = TestServer::bearer(&token);
+    let ct = ("Content-Type".to_owned(), "application/json".to_owned());
+    let pairs_headers = [auth, ct];
+    let headers = owned_headers(&pairs_headers);
+
+    let response = server
+        .request(
+            "POST",
+            &format!("/api/v2/mod/users/{target_id}/moderator"),
+            &headers,
+            r#"{"grant": true, "reason": "escalation attempt"}"#,
+        )
+        .await;
+    assert_eq!(
+        response.status, 403,
+        "moderators must not grant moderator: {:?}",
+        response.json()
+    );
+
+    let response = server
+        .request(
+            "POST",
+            &format!("/api/v2/mod/users/{target_id}/moderator"),
+            &headers,
+            r#"{"grant": false, "reason": "escalation attempt"}"#,
+        )
+        .await;
+    assert_eq!(
+        response.status, 403,
+        "moderators must not revoke moderator: {:?}",
+        response.json()
+    );
+}
+
+#[tokio::test]
+async fn admin_can_grant_and_revoke_moderator() {
+    let server = TestServer::start().await;
+    let (_, _, admin_id) = server
+        .register_and_login("adminuser", "correct-horse-9")
+        .await;
+    server.make_admin(admin_id).await;
+    let (_, _, target_id) = server
+        .register_and_login("targetuser", "correct-horse-9")
+        .await;
+    let token = server.oauth_token("adminuser", "correct-horse-9").await;
     let auth = TestServer::bearer(&token);
     let ct = ("Content-Type".to_owned(), "application/json".to_owned());
     let pairs_headers = [auth, ct];
@@ -456,6 +523,66 @@ async fn moderator_can_grant_and_revoke_moderator() {
         .await;
     assert_eq!(response.status, 200);
     assert_eq!(response.json()["kind"].as_str(), Some("revoke_moderator"));
+}
+
+#[tokio::test]
+async fn moderator_cannot_moderate_protected_accounts() {
+    // v0.9.1 regression test: protected (administrator-tier) accounts
+    // cannot be modified by insufficiently privileged actors.
+    let server = TestServer::start().await;
+    let (_, _, mod_id) = server
+        .register_and_login("moduser", "correct-horse-9")
+        .await;
+    server.make_moderator(mod_id).await;
+    let (_, _, admin_id) = server
+        .register_and_login("adminuser", "correct-horse-9")
+        .await;
+    server.make_admin(admin_id).await;
+    let token = server.oauth_token("moduser", "correct-horse-9").await;
+    let auth = TestServer::bearer(&token);
+    let ct = ("Content-Type".to_owned(), "application/json".to_owned());
+    let pairs_headers = [auth, ct.clone()];
+    let headers = owned_headers(&pairs_headers);
+
+    for (path, body) in [
+        ("restrict", r#"{"reason": "attack"}"#),
+        ("silence", r#"{"duration_secs": 60, "reason": "attack"}"#),
+        ("sessions/revoke", r#"{"reason": "attack"}"#),
+    ] {
+        let response = server
+            .request(
+                "POST",
+                &format!("/api/v2/mod/users/{admin_id}/{path}"),
+                &headers,
+                body,
+            )
+            .await;
+        assert_eq!(
+            response.status, 403,
+            "moderator must not {path} an administrator: {:?}",
+            response.json()
+        );
+    }
+
+    // The administrator can still moderate a moderator (equal-or-higher
+    // rank is sufficient privilege).
+    let admin_token = server.oauth_token("adminuser", "correct-horse-9").await;
+    let admin_auth = TestServer::bearer(&admin_token);
+    let pairs_headers = [admin_auth, ct.clone()];
+    let admin_headers = owned_headers(&pairs_headers);
+    let response = server
+        .request(
+            "POST",
+            &format!("/api/v2/mod/users/{mod_id}/restrict"),
+            &admin_headers,
+            r#"{"reason": "admin oversight"}"#,
+        )
+        .await;
+    assert_eq!(
+        response.status, 200,
+        "administrator must be able to moderate a moderator: {:?}",
+        response.json()
+    );
 }
 
 #[tokio::test]

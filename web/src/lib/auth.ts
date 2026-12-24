@@ -22,6 +22,7 @@ export interface WebUser {
   credential_kind: string;
   restricted: boolean;
   is_moderator: boolean;
+  is_admin: boolean;
   is_online: boolean;
   country_code: string | null;
   created_at: number;

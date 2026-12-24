@@ -46,6 +46,40 @@ impl ClientPrivileges {
         self.0 & flag != 0
     }
 
+    /// Administrative privilege tier: OWNER or DEVELOPER (v0.9.1
+    /// hardening). Administrative actions — granting/revoking the
+    /// moderator privilege and moderating protected accounts —
+    /// require this tier; the moderator tier alone is not sufficient.
+    pub fn is_admin(self) -> bool {
+        self.contains(Self::OWNER) || self.contains(Self::DEVELOPER)
+    }
+
+    /// Whether the account holds staff (moderation) privileges for
+    /// authorization purposes: the moderator bit or the administrator
+    /// tier (v0.9.1 — administrators pass every moderator
+    /// authorization check; previously only the MODERATOR bit was
+    /// consulted, locking administrator-only accounts out of staff
+    /// functions). Wire visibility still uses [`Self::wire_byte`].
+    pub fn is_moderator(self) -> bool {
+        self.contains(Self::MODERATOR) || self.is_admin()
+    }
+
+    /// Staff seniority for moderation authorization (v0.9.1
+    /// hardening): 0 = no staff privileges, 1 = moderator,
+    /// 2 = administrator (OWNER/DEVELOPER). A moderation action
+    /// requires the actor's rank to be at least the target's rank,
+    /// so insufficiently privileged actors cannot modify protected
+    /// accounts.
+    pub fn staff_rank(self) -> u8 {
+        if self.is_admin() {
+            2
+        } else if self.contains(Self::MODERATOR) {
+            1
+        } else {
+            0
+        }
+    }
+
     /// The wire byte. Presence packets pack this into the low 5 bits, so
     /// values are masked to 5 bits at the protocol boundary.
     pub fn wire_byte(self) -> u8 {

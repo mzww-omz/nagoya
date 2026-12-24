@@ -227,6 +227,7 @@ export interface WebMeResponse {
   credential_kind: string;
   restricted: boolean;
   is_moderator: boolean;
+  is_admin: boolean;
   is_online: boolean;
   country_code: string | null;
   created_at: number;
@@ -423,7 +424,7 @@ export const api = {
       body: JSON.stringify({ reason })
     }),
 
-  /** Grant or revoke moderator (moderator only). */
+  /** Grant or revoke moderator (administrator only, v0.9.1). */
   modSetModerator: (userId: number, grant: boolean, reason: string) =>
     request<ModAction>(`/api/v2/mod/users/${userId}/moderator`, {
       method: 'POST',
