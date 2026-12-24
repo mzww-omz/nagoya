@@ -75,10 +75,11 @@ enum Command {
     /// moderator account).
     CreateChannel(AdminChannelArgs),
     /// Grant the moderator privilege to an account (requires an acting
-    /// moderator; the first moderator is provisioned with
-    /// `create-user --moderator`).
+    /// administrator; the first administrator is provisioned with
+    /// `create-user --admin`).
     AddModerator(AdminUserArgs),
-    /// Revoke the moderator privilege from an account.
+    /// Revoke the moderator privilege from an account (acting
+    /// administrator).
     RemoveModerator(AdminUserArgs),
     /// Restrict an account (restricted users are treated as nonexistent
     /// by social features).
@@ -331,9 +332,17 @@ struct CreateUserArgs {
     /// Provision the account with the moderator privilege. This is the
     /// bootstrap path for the first moderator (account provisioning is
     /// an operator-trust operation on the server host); later grants
-    /// use `nagoya add-moderator` with an acting moderator.
+    /// use `nagoya add-moderator` with an acting administrator.
     #[arg(long)]
     moderator: bool,
+
+    /// Provision the account with the administrator privilege (OWNER).
+    /// This is the bootstrap path for the first administrator
+    /// (operator-trust provisioning on the server host); administrator
+    /// actions such as `add-moderator` require an acting administrator
+    /// (v0.9.1 hardening).
+    #[arg(long)]
+    admin: bool,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -504,7 +513,9 @@ async fn main() -> anyhow::Result<()> {
 
 /// Build the social service for administrative commands and resolve
 /// the acting moderator (authorization: the account must hold the
-/// moderator privilege, enforced again by every service method).
+/// moderator privilege, enforced again by every service method;
+/// administrator-tier actions are additionally checked by the
+/// service and by the command itself).
 async fn admin_context(
     admin: &AdminArgs,
 ) -> anyhow::Result<(Storage, Arc<SocialService>, nagoya_domain::User)> {
@@ -597,6 +608,17 @@ async fn admin_create_channel(args: AdminChannelArgs) -> anyhow::Result<()> {
 
 async fn admin_set_moderator(args: AdminUserArgs, grant: bool) -> anyhow::Result<()> {
     let (_storage, social, moderator) = admin_context(&args.admin).await?;
+    // v0.9.1 hardening: granting/revoking the moderator privilege is an
+    // administrator action; fail with a clear error before the service
+    // rejects it.
+    if !moderator.privileges.is_admin() {
+        anyhow::bail!(
+            "acting account '{}' is not an administrator (OWNER/DEVELOPER); \
+             grant/revoke moderator requires the administrator tier \
+             (bootstrap one with `create-user --admin`)",
+            moderator.username
+        );
+    }
     let target = admin_target(&_storage, &args.username).await?;
     let action = social
         .set_moderator(moderator.id, target.id, grant, &args.reason)
@@ -814,24 +836,30 @@ async fn create_user(args: CreateUserArgs) -> anyhow::Result<()> {
     let accounts = AccountService::new(storage.user_repository(), AuthRateLimit::default());
     match accounts.register(&args.username, &credential, kind).await {
         Ok(user) => {
-            if args.moderator {
-                // Bootstrap path for the first moderator (operator-trust
-                // provisioning on the server host; documented in
-                // docs/development.md).
+            if args.moderator || args.admin {
+                // Bootstrap path for the first moderator/administrator
+                // (operator-trust provisioning on the server host;
+                // documented in docs/development.md).
                 let mut privileges = user.privileges;
-                privileges.0 |= nagoya_domain::ClientPrivileges::MODERATOR;
+                if args.moderator {
+                    privileges.0 |= nagoya_domain::ClientPrivileges::MODERATOR;
+                }
+                if args.admin {
+                    privileges.0 |= nagoya_domain::ClientPrivileges::OWNER;
+                }
                 storage
                     .social_repository()
                     .set_user_privileges(user.id, privileges)
                     .await
-                    .map_err(|e| anyhow::anyhow!("moderator grant failed: {e}"))?;
+                    .map_err(|e| anyhow::anyhow!("privilege grant failed: {e}"))?;
             }
             println!(
-                "created user {} (id {}) with credential kind {}{}",
+                "created user {} (id {}) with credential kind {}{}{}",
                 user.username,
                 user.id,
                 user.credential_kind.as_str(),
-                if args.moderator { " (moderator)" } else { "" }
+                if args.moderator { " (moderator)" } else { "" },
+                if args.admin { " (administrator)" } else { "" }
             );
             Ok(())
         }
@@ -1298,6 +1326,21 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // beatmap/ranking services needed by the actual-client stable web
     // endpoints (osu-getbeatmapinfo, osu-osz2-getscores, and since v0.4.3
     // score submission).
+    // v0.9.0: trusted reverse-proxy ranges for client IP extraction.
+    let trusted_proxies = match std::env::var("NAGOYA_TRUSTED_PROXIES") {
+        Ok(list) => nagoya_auth::TrustedProxies::parse(&list)
+            .map_err(|e| anyhow::anyhow!("invalid NAGOYA_TRUSTED_PROXIES: {e}"))?,
+        Err(_) => {
+            info!("NAGOYA_TRUSTED_PROXIES unset: forwarding headers ignored (direct peer IP authoritative)");
+            nagoya_auth::TrustedProxies::default()
+        }
+    };
+    // v0.9.0: cookie Secure attribute (disable for local HTTP dev).
+    let cookie_secure = match std::env::var("NAGOYA_COOKIE_SECURE") {
+        Ok(value) => value != "false" && value != "0",
+        Err(_) => true,
+    };
+
     let mut bancho_state = BanchoGatewayState::new(
         accounts.clone(),
         sessions.clone(),
@@ -1308,7 +1351,8 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     .with_multiplayer(multiplayer.clone())
     .with_beatmaps(beatmap_provider.clone())
     .with_ranking(ranking_service.clone())
-    .with_scores(score_service.clone());
+    .with_scores(score_service.clone())
+    .with_trusted_proxies(trusted_proxies.clone());
     if let Some(replays) = &replay_service {
         bancho_state = bancho_state.with_replays(replays.clone());
     }
@@ -1505,10 +1549,14 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             Storage::Memory(_) => "memory",
             Storage::Postgres(_) => "postgresql",
         });
-        match std::env::var("NAGOYA_REGISTRATION_ENABLED") {
+        let state = match std::env::var("NAGOYA_REGISTRATION_ENABLED") {
             Ok(value) => state.with_registration_enabled(value != "false" && value != "0"),
             Err(_) => state,
-        }
+        };
+        // v0.9.0: trusted proxies + cookie Secure attribute.
+        state
+            .with_trusted_proxies(trusted_proxies.clone())
+            .with_cookie_secure(cookie_secure)
     };
 
     let app = axum::Router::new()

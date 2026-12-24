@@ -172,11 +172,26 @@ def main():
     log("enter", t_enter)
     key(d, "Return")
 
+    # v0.9.1 lab note (2026-12-24): wait for the SoloPlayer screen before
+    # ring-sync. Circle 1 spawns during the PlayerLoader (preempt ~5s at
+    # AR6), and the loader's brightness transition previously fooled the
+    # ring fit into locking ~3s early — every click missed and the play
+    # failed with "No hits registered".
+    if not wait_screen("SoloPlayer", 30):
+        print(f"ERROR: no player screen (at {last_screen()})")
+        sys.exit(1)
+    t_enter = time.monotonic()
+    log("player-entered", t_enter)
+
     # --- sync phase: track circle 1's approach ring ---
     samples = []
     spawned = False
     t_hit1 = None
-    sync_deadline = t_enter + 9.0
+# v0.9.1 lab note: raised from 9.0 to 25.0 — on a loaded host the
+    # PlayerLoader alone can take ~6s, and circle 1 only spawns after
+    # audio start + (hit_time - preempt), which could fall outside the
+    # old window and fail the ring sync.
+    sync_deadline = t_enter + 25.0
     while time.monotonic() < sync_deadline:
         gs = time.monotonic()
         arr, x0, y0 = grab_region(root, C1X, C1Y, HALF)

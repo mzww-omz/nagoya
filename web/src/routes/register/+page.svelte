@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { api, ApiError } from '$lib/api';
-  import { setToken } from '$lib/auth';
+  import { refreshSession } from '$lib/auth';
 
   let username = $state('');
   let password = $state('');
@@ -22,9 +22,9 @@
     busy = true;
     try {
       await api.register(username, password);
-      // Registration succeeds → log straight in (password grant).
-      const tokens = await api.login(username, password);
-      setToken(tokens.access_token);
+      // Registration succeeds → log straight in (cookie session).
+      await api.webLogin(username, password);
+      await refreshSession();
       await goto('/');
     } catch (err) {
       error =

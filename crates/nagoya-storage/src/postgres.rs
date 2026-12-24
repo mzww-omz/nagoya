@@ -78,18 +78,26 @@ fn map_user_row(row: &sqlx::postgres::PgRow) -> Result<StoredUser, PostgresStora
     let credential_kind: String = row.try_get("credential_kind")?;
     let privileges: i32 = row.try_get("privileges")?;
     let restricted: bool = row.try_get("restricted")?;
+    let country_code: Option<String> = row.try_get("country_code")?;
     let created_at: i64 = row.try_get("created_at")?;
     let credential_hash: String = row.try_get("credential_hash")?;
 
     let kind = CredentialKind::parse(&credential_kind).ok_or_else(|| {
         PostgresStorageError::InvalidRow(format!("unknown credential_kind {credential_kind}"))
     })?;
+    let country = match country_code {
+        Some(code) => Some(nagoya_domain::CountryCode::parse(&code).ok_or_else(|| {
+            PostgresStorageError::InvalidRow(format!("invalid country_code {code}"))
+        })?),
+        None => None,
+    };
     let user = User {
         id: UserId::new_trusted(id),
         username: Username::new_trusted(username),
         credential_kind: kind,
         privileges: ClientPrivileges(privileges as u8),
         restricted,
+        country_code: country,
         created_at: Timestamp::from_unix(created_at),
     };
     Ok(StoredUser {
@@ -163,7 +171,7 @@ impl UserRepository for PostgresStorage {
         let row = sqlx::query(
             "INSERT INTO users (username, username_lower, credential_kind, credential_hash, created_at)
              VALUES ($1, $2, $3, $4, $5)
-             RETURNING id, username, credential_kind, credential_hash, privileges, restricted, created_at",
+             RETURNING id, username, credential_kind, credential_hash, privileges, restricted, country_code, created_at",
         )
         .bind(&new.username)
         .bind(new.username.to_lowercase())
@@ -183,7 +191,7 @@ impl UserRepository for PostgresStorage {
 
     async fn find_user_by_name(&self, username: &str) -> Result<Option<StoredUser>, StorageError> {
         let row = sqlx::query(
-            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, created_at
+            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, country_code, created_at
              FROM users WHERE username_lower = $1",
         )
         .bind(username.to_lowercase())
@@ -198,7 +206,7 @@ impl UserRepository for PostgresStorage {
 
     async fn find_user_by_id(&self, id: UserId) -> Result<Option<StoredUser>, StorageError> {
         let row = sqlx::query(
-            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, created_at
+            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, country_code, created_at
              FROM users WHERE id = $1",
         )
         .bind(id.get())
@@ -221,7 +229,7 @@ impl UserRepository for PostgresStorage {
         // POSITION/STARTS_WITH avoid LIKE-escaping concerns entirely.
         // Restricted accounts are treated as nonexistent (project policy).
         let rows = sqlx::query(
-            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, created_at
+            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, country_code, created_at
              FROM users
              WHERE restricted = FALSE AND POSITION($1 IN username_lower) > 0
              ORDER BY CASE
@@ -254,6 +262,34 @@ impl UserRepository for PostgresStorage {
             .collect::<Result<Vec<_>, _>>()
             .map_err(StorageError::from)?;
         Ok((users, total as u64))
+    }
+
+    async fn update_credential(
+        &self,
+        user_id: UserId,
+        credential_hash: &str,
+    ) -> Result<bool, StorageError> {
+        let result = sqlx::query("UPDATE users SET credential_hash = $2 WHERE id = $1")
+            .bind(user_id.get())
+            .bind(credential_hash)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn set_country(
+        &self,
+        user_id: UserId,
+        country: Option<nagoya_domain::CountryCode>,
+    ) -> Result<bool, StorageError> {
+        let result = sqlx::query("UPDATE users SET country_code = $2 WHERE id = $1")
+            .bind(user_id.get())
+            .bind(country.map(|c| c.as_str().to_owned()))
+            .execute(&self.pool)
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(result.rows_affected() == 1)
     }
 }
 
@@ -374,6 +410,73 @@ impl SessionRepository for PostgresStorage {
             .execute(&self.pool)
             .await
             .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(result.rows_affected())
+    }
+
+    async fn list_sessions_by_user(
+        &self,
+        user_id: UserId,
+        limit: u32,
+    ) -> Result<Vec<PlayerSession>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT id, user_id, client_kind, client_version, state, created_at, last_seen_at, expires_at \
+             FROM sessions WHERE user_id = $1 \
+             ORDER BY created_at DESC, id DESC LIMIT $2",
+        )
+        .bind(user_id.get() as i64)
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        rows.iter()
+            .map(map_session_row)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
+    }
+
+    async fn revoke_all_user_sessions(&self, user_id: UserId) -> Result<u64, StorageError> {
+        let result = sqlx::query(
+            "UPDATE sessions SET state = 'revoked' WHERE user_id = $1 AND state = 'active'",
+        )
+        .bind(user_id.get() as i64)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(result.rows_affected())
+    }
+
+    async fn find_session_by_id(
+        &self,
+        id: SessionId,
+    ) -> Result<Option<PlayerSession>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id, user_id, client_kind, client_version, state, created_at, last_seen_at, expires_at \
+             FROM sessions WHERE id = $1",
+        )
+        .bind(id.0 as i64)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        row.as_ref()
+            .map(map_session_row)
+            .transpose()
+            .map_err(StorageError::from)
+    }
+
+    async fn revoke_all_user_sessions_except(
+        &self,
+        user_id: UserId,
+        keep: SessionId,
+    ) -> Result<u64, StorageError> {
+        let result = sqlx::query(
+            "UPDATE sessions SET state = 'revoked' \
+             WHERE user_id = $1 AND state = 'active' AND id <> $2",
+        )
+        .bind(user_id.get() as i64)
+        .bind(keep.0 as i64)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
         Ok(result.rows_affected())
     }
 }

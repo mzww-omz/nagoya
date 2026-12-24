@@ -352,11 +352,7 @@ impl MultiplayerService {
     }
 
     pub(crate) async fn is_moderator(&self, user_id: UserId) -> Result<bool, MultiplayerError> {
-        Ok(self
-            .load_user(user_id)
-            .await?
-            .privileges
-            .contains(nagoya_domain::ClientPrivileges::MODERATOR))
+        Ok(self.load_user(user_id).await?.privileges.is_moderator())
     }
 
     pub(crate) fn check_rate(
@@ -542,9 +538,7 @@ impl MultiplayerService {
         if user.restricted {
             return Ok(Vec::new());
         }
-        let is_moderator = user
-            .privileges
-            .contains(nagoya_domain::ClientPrivileges::MODERATOR);
+        let is_moderator = user.privileges.is_moderator();
         Ok(self.list_rooms_inner(Some(actor), is_moderator, filter))
     }
 
@@ -687,9 +681,7 @@ impl MultiplayerService {
         now: Timestamp,
     ) -> Result<JoinOutcome, MultiplayerError> {
         let user = self.load_user(actor).await?;
-        let is_moderator = user
-            .privileges
-            .contains(nagoya_domain::ClientPrivileges::MODERATOR);
+        let is_moderator = user.privileges.is_moderator();
         self.check_rate(actor, BucketKind::Join)?;
 
         let (room, slot, participants, snapshot, room_kind) = {

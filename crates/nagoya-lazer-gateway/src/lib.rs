@@ -30,6 +30,7 @@ mod clients;
 mod me;
 mod misc;
 mod models;
+mod moderation;
 mod notifications_ws;
 mod oauth;
 mod openapi;
@@ -40,6 +41,7 @@ pub mod scores;
 pub mod signalr;
 mod users;
 mod web;
+mod web_auth;
 
 pub use clients::{ClientAuthError, ClientConfigError, ClientRegistry, OAuthClient, OAuthGrant};
 pub use oauth::LazerGatewayState;
@@ -55,29 +57,25 @@ use axum::routing::{get, post};
 use axum::Router;
 use tracing::warn;
 
-/// Resolve the client IP for rate-limiting keys.
+/// Resolve the client IP for rate-limiting keys (v0.9.0 hardening).
 ///
-/// Mirrors `nagoya_bancho_gateway::handler::client_ip`: the direct peer
-/// address (installed as a request extension by
-/// `into_make_service_with_connect_info`) is authoritative when
-/// available; `X-Forwarded-For` is the fallback for deployments where
-/// connection info is absent. Returns `"unknown"` when neither exists
-/// (in-process tests), which still leaves per-username limiting intact.
-pub(crate) fn client_ip(headers: &HeaderMap, connect_info: Option<SocketAddr>) -> String {
-    if let Some(addr) = connect_info {
-        return addr.ip().to_string();
-    }
-    if let Some(value) = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-    {
-        let trimmed = value.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
-    }
-    "unknown".to_owned()
+/// The direct peer address (installed as a request extension by
+/// `into_make_service_with_connect_info`) is authoritative. Forwarding
+/// headers (`X-Forwarded-For`) are honored **only** when the peer is a
+/// configured trusted proxy ([`nagoya_auth::TrustedProxies`]); otherwise
+/// they are ignored so clients cannot spoof their IP to evade rate
+/// limits. Returns `"unknown"` when no peer address exists (in-process
+/// tests), which still leaves per-username limiting intact.
+pub(crate) fn client_ip(
+    headers: &HeaderMap,
+    connect_info: Option<SocketAddr>,
+    trusted: &nagoya_auth::TrustedProxies,
+) -> String {
+    let Some(addr) = connect_info else {
+        return "unknown".to_owned();
+    };
+    let xff = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+    trusted.resolve_client_ip(addr.ip(), xff).to_string()
 }
 
 /// Extract the peer address installed by
@@ -323,6 +321,65 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // status (Nagoya-defined contract; docs/protocol/lazer.md +
         // /api/v2/openapi.json).
         .route("/api/v2/status", get(web::status))
+        // Web session authentication (v0.9.0): HttpOnly cookie sessions
+        // with CSRF protection, replacing localStorage bearer tokens.
+        // Nagoya-defined contracts (docs/protocol/lazer.md).
+        .route("/api/v2/auth/login", post(web_auth::web_login))
+        .route("/api/v2/auth/logout", post(web_auth::web_logout))
+        .route("/api/v2/auth/logout-all", post(web_auth::web_logout_all))
+        .route("/api/v2/auth/sessions", get(web_auth::list_sessions))
+        .route(
+            "/api/v2/auth/sessions/{session_id}",
+            axum::routing::delete(web_auth::revoke_session),
+        )
+        .route("/api/v2/auth/password", post(web_auth::change_password))
+        .route("/api/v2/auth/me", get(web_auth::web_me))
+        .route(
+            "/api/v2/auth/country",
+            axum::routing::put(web_auth::set_country),
+        )
+        // Moderation & administration API (v0.9.0): first-party
+        // moderation dashboard endpoints backed by the shared social
+        // service. All authorization enforced server-side
+        // (require_moderator). Nagoya-defined contracts.
+        .route("/api/v2/mod/reports", get(moderation::list_reports))
+        .route(
+            "/api/v2/mod/reports/{report_id}",
+            get(moderation::get_report),
+        )
+        .route(
+            "/api/v2/mod/reports/{report_id}/resolve",
+            post(moderation::resolve_report),
+        )
+        .route(
+            "/api/v2/mod/users/{user_id}/restrict",
+            post(moderation::restrict_user),
+        )
+        .route(
+            "/api/v2/mod/users/{user_id}/unrestrict",
+            post(moderation::unrestrict_user),
+        )
+        .route(
+            "/api/v2/mod/users/{user_id}/silence",
+            post(moderation::silence_user),
+        )
+        .route(
+            "/api/v2/mod/users/{user_id}/unsilence",
+            post(moderation::unsilence_user),
+        )
+        .route(
+            "/api/v2/mod/users/{user_id}/sessions/revoke",
+            post(moderation::revoke_user_sessions),
+        )
+        .route(
+            "/api/v2/mod/users/{user_id}/moderator",
+            post(moderation::set_moderator),
+        )
+        .route(
+            "/api/v2/mod/actions",
+            get(moderation::list_moderation_actions),
+        )
+        .route("/api/v2/mod/overview", get(moderation::moderation_overview))
         // Curated OpenAPI document for the web platform surface
         // (v0.8.0).
         .route("/api/v2/openapi.json", get(openapi::openapi))

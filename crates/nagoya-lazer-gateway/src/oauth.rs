@@ -105,6 +105,14 @@ pub struct LazerGatewayState {
     /// News service (v0.8.0); `None` keeps `GET /api/v2/news` answering
     /// the honest empty listing.
     pub news: Option<Arc<nagoya_core::NewsService>>,
+    /// Trusted reverse-proxy ranges for client IP extraction (v0.9.0).
+    /// When the direct peer is a trusted proxy, `X-Forwarded-For` is
+    /// honored; otherwise forwarding headers are ignored (anti-spoofing).
+    pub trusted_proxies: nagoya_auth::TrustedProxies,
+    /// Whether the `Secure` attribute is set on web session cookies
+    /// (v0.9.0). Enabled in production (TLS termination required);
+    /// disable for local HTTP development (`NAGOYA_COOKIE_SECURE=false`).
+    pub cookie_secure: bool,
 }
 
 impl LazerGatewayState {
@@ -145,7 +153,24 @@ impl LazerGatewayState {
             ),
             registration_enabled: true,
             news: None,
+            trusted_proxies: nagoya_auth::TrustedProxies::default(),
+            cookie_secure: true,
         }
+    }
+
+    /// Set the trusted reverse-proxy ranges for client IP extraction
+    /// (v0.9.0). See [`nagoya_auth::TrustedProxies`].
+    pub fn with_trusted_proxies(mut self, proxies: nagoya_auth::TrustedProxies) -> Self {
+        self.trusted_proxies = proxies;
+        self
+    }
+
+    /// Set whether web session cookies carry the `Secure` attribute
+    /// (v0.9.0). Defaults to `true` (production); disable for local
+    /// HTTP development.
+    pub fn with_cookie_secure(mut self, secure: bool) -> Self {
+        self.cookie_secure = secure;
+        self
     }
 
     /// Attach the SignalR hub state (enables the `/signalr/*`
@@ -328,6 +353,7 @@ pub async fn token_endpoint(
     let client_ip = crate::client_ip(
         request.headers(),
         crate::connect_info_addr(request.extensions()),
+        &state.trusted_proxies,
     );
     let content_type = request
         .headers()

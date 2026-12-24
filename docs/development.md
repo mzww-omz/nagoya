@@ -54,6 +54,10 @@ Configuration (environment variables):
 | `NAGOYA_RIJNDAEL_PROVIDER` | unset | path to the isolated `nagoya-legacy-crypto-provider` binary (v0.4.3); unset = stable score submission disabled (honest 404), other features unaffected |
 | `NAGOYA_MAINTENANCE_INTERVAL_SECS` | `300` | periodic purge of expired sessions + score-token expiry transitions (v0.4.1); correctness never depends on it |
 | `NAGOYA_NOTIFICATIONS_WS_URL` | unset | public WebSocket URL advertised to lazer clients as `notification_endpoint` (realtime chat socket) |
+| `NAGOYA_REGISTRATION_ENABLED` | `true` | self-service registration (`POST /api/v2/users`); `false`/`0` disables |
+| `NAGOYA_SHUTDOWN_GRACE_SECS` | `10` | bounded graceful-shutdown connection drain |
+| `NAGOYA_TRUSTED_PROXIES` | unset | comma-separated trusted reverse-proxy IPs/CIDRs (e.g. `127.0.0.1,10.0.0.0/8`); `X-Forwarded-For` honored only from these peers (v0.9.0); malformed entries abort startup |
+| `NAGOYA_COOKIE_SECURE` | `true` | `Secure` attribute on web session cookies (v0.9.0); set `false` for local HTTP development |
 
 The server mounts both gateways on one port:
 
@@ -201,7 +205,7 @@ Rebuilds every player's ranking row from the stored scores; safe to
 re-run. Local operator command (direct storage access, same trust
 boundary as the moderation CLI below).
 
-## Administrative CLI (v0.3.0)
+## Administrative CLI (v0.3.0, tier model v0.9.1)
 
 Moderation and channel administration run on the server host with
 direct storage access (local operator trust boundary; no web
@@ -211,16 +215,29 @@ same `nagoya-social` service checks that gate gateway operations —
 a non-moderator acting account is rejected. Every action is recorded
 in the append-only moderation audit log.
 
+Since v0.9.1 the staff model has two tiers: **moderators** and
+**administrators** (OWNER/DEVELOPER). Administrators pass every
+moderator check; granting/revoking the moderator privilege
+(`add-moderator`/`remove-moderator`, and the HTTP
+`POST /api/v2/mod/users/{id}/moderator`) requires an acting
+**administrator**, and moderation actions cannot target
+accounts of a higher tier than the actor (protected accounts).
+
 ```sh
 export NAGOYA_DATABASE_URL=postgres://…   # admin commands need persistent storage
 
-# Bootstrap the first moderator (operator-trust provisioning):
-nagoya create-user --username admin --moderator
+# Bootstrap the first administrator (operator-trust provisioning):
+nagoya create-user --username admin --admin
+
+# Bootstrap a moderator (operator-trust provisioning):
+nagoya create-user --username mod --moderator
 
 # Day-to-day moderation (acting moderator required):
 nagoya create-channel --moderator admin --name '#staff' --private
-nagoya add-moderator   --moderator admin --username bob --reason 'trusted'
 nagoya silence-user    --moderator admin --username bob --duration-secs 300 --reason 'spam'
+
+# Moderator grants (acting administrator required, v0.9.1):
+nagoya add-moderator   --moderator admin --username bob --reason 'trusted'
 
 nagoya unsilence-user  --moderator admin --username bob --reason 'appeal'
 nagoya kick-user       --moderator admin --username bob --channel '#osu' --reason 'rules'

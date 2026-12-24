@@ -213,4 +213,42 @@ impl SessionService {
             .delete_expired_sessions(Timestamp::now())
             .await?)
     }
+
+    /// List all sessions belonging to a user, newest first (v0.9.0: web
+    /// session management). Bounded by `limit`.
+    pub async fn list_by_user(
+        &self,
+        user_id: UserId,
+        limit: u32,
+    ) -> Result<Vec<PlayerSession>, SessionError> {
+        Ok(self
+            .sessions
+            .list_sessions_by_user(user_id, limit.clamp(1, 100))
+            .await?)
+    }
+
+    /// Revoke all active sessions of a user (v0.9.0: logout-all).
+    /// Returns the number of sessions revoked.
+    pub async fn revoke_all_for_user(&self, user_id: UserId) -> Result<u64, SessionError> {
+        Ok(self.sessions.revoke_all_user_sessions(user_id).await?)
+    }
+
+    /// Find a session by ID (v0.9.1: ownership-checked revocation).
+    pub async fn find_by_id(&self, id: SessionId) -> Result<Option<PlayerSession>, SessionError> {
+        Ok(self.sessions.find_session_by_id(id).await?)
+    }
+
+    /// Revoke every active session of a user except `keep` (v0.9.1:
+    /// password change invalidates all other sessions, not just the
+    /// newest page of the session list). Returns the number revoked.
+    pub async fn revoke_all_for_user_except(
+        &self,
+        user_id: UserId,
+        keep: SessionId,
+    ) -> Result<u64, SessionError> {
+        Ok(self
+            .sessions
+            .revoke_all_user_sessions_except(user_id, keep)
+            .await?)
+    }
 }

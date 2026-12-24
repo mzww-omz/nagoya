@@ -82,8 +82,9 @@ Evidence sources: **primary** (ppy repositories), **community-verified**
 > (`web/`, ADR-0020) was added and verified in a real headless
 > Chromium against the live backend. **No game-client-facing contract
 > changed**; all previous actual-client evidence levels below remain
-> valid. Country rankings remain unsupported (no country data model;
-> fail closed).
+> valid. Country rankings are supported since v0.9.0 (optional
+> user-controlled country codes; storage-level filter pushdown in
+> v0.9.1); IP geolocation remains unimplemented.
 
 ## osu!stable (Bancho)
 
@@ -172,8 +173,8 @@ ppy/osu-server-spectator @ `69129dd`).
 | User profiles (`GET /api/v2/users/{user}/{mode?}`) | primary | **Actual-client verified** (v0.5.0) | after fix `443cabe`: trailing-slash `users/{id}/?key=id`, real `statistics` + `statistics_rulesets`, `profile_order` with implemented sections, real `scores_best/first/recent/pinned_count`; own/empty/taiko-switch profiles render; restricted → 404; unstored fields omitted, never fabricated |
 | User search (`GET /api/v2/search?mode=user`) | primary | **Actual-client verified** (v0.5.0) | exact/prefix/partial/unknown/empty rendered in dashboard user search; selecting result opens profile; deterministic ordering; restricted excluded; empty query no request; other modes honest empty |
 | Per-user score listings (`GET /api/v2/users/{user}/scores/{best,recent,firsts,pinned}`) | primary | **Actual-client verified** (v0.5.0; include_fails actual NOT TESTED) | real stored scores in (ruleset, Vanilla, Lazer) bucket; Best/Firsts/Recent/Pinned rendered with beatmap metadata + counts; Recent Show More `offset=5&limit=51` works; `include_fails` integration-tested only (no failed genuine score); Vanilla-only (no `variant`) |
-| Global rankings (`GET /api/v2/rankings/{mode}/{performance,score}`) | primary | **Actual-client verified** (v0.5.0; pagination API-level) | performance + ranked-score tabs 200 and render matching DB; player link opens profile; page + cursor integration-tested (client has no page control); `country` → honest 404, filters → 400 |
-| Country rankings | primary | Not supported (honest 404/400) | Nagoya stores no country data; fails closed rather than fabricating; not exercised in v0.5 UI |
+| Global rankings (`GET /api/v2/rankings/{mode}/{performance,score}`) | primary | **Actual-client verified** (v0.5.0; pagination API-level; country filter v0.9.1 integration + web-E2E verified) | performance + ranked-score tabs 200 and render matching DB; player link opens profile; page + cursor integration-tested (client has no page control); `?country=XX` filter supported since v0.9.0, pushed into storage queries in v0.9.1 (correct pagination/positions, `country_rank` per entry); filters → 400 |
+| Country rankings (`?country=XX` on global rankings) | primary | Integration-tested + web-E2E verified (v0.9.1); actual-client NOT TESTED | optional user-controlled ISO 3166-1 alpha-2 `country_code` (migration 0018, validated, never IP-inferred); storage-level filter (`ScoreRepository::global_ranking_sorted_in_country`, memory + PostgreSQL adapters, restricted users excluded); correct pagination after filtering, accurate positions, `country_rank` field, total = filtered count; global path unchanged; memory/PostgreSQL parity test; no mandatory IP geolocation |
 | Score details (`GET /api/v2/scores/{id}`) | primary | Integration-tested + direct HTTP (v0.5.0); client uses inline details (actual verified) | bearer; user/beatmap/beatmapset includes; real `rank_global`; restricted owner → 404; pinned client renders tooltip/SoloResultsScreen details from embedded score objects and never calls this endpoint |
 | Score pins (`PUT/DELETE /api/v2/score-pins/{id}`) | primary | Integration-tested + owner-API/profile actual verified (v0.5.0); UI pin/unpin **BLOCKED** | migration 0011 `score_pins`; owner-enforced (204 idempotent / 422 unknown / 403 foreign); `current_user_attributes.pin` honored; actual client lacks any pin UI/request in ppy/osu `88a1332`; profile Pinned section/count reflected HTTP pin state and cleared on unpin |
 | Beatmapset favourites (`POST /api/v2/beatmapsets/{id}/favourites`, `GET /api/v2/me/beatmapset-favourites`, `s=favourites` search) | primary | **Actual-client verified** (v0.5.0) | heart favourite/unfavourite toggles DB + list + search filter; count refreshes on reload/search (client ignores POST count); restart persistence verified; migration 0011; unknown set 404; filter fails closed without viewer |
@@ -257,7 +258,9 @@ ppy/osu-server-spectator @ `69129dd`).
    actual Stable score 239 was downloaded via `osu-getreplay.php` and
    played. Live spectating remains unimplemented.
 9. Geolocation is not implemented (presence sends country 0 / 0,0
-   coordinates; `/me` omits `country_code`).
+   coordinates). `country_code` is an optional user-controlled profile
+   field (v0.9.0+, migration 0018), never IP-inferred; `/me` and user
+   JSON include it when set.
 10. ~~Global ranks refresh only on the submitting player's own record~~
     **Resolved in v0.4.1** (`19dd85d`): `nagoya recalculate-rankings`
     performs a reproducible full-ranking recalculation (optionally

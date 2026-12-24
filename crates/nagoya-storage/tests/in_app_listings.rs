@@ -470,6 +470,196 @@ async fn score_position_reflects_the_leaderboard() {
     );
 }
 
+/// v0.9.1: the country-filtered ranking is computed at the storage
+/// layer (pushdown), so pagination, totals and ordering are correct
+/// within the filtered set, restricted users are excluded, and both
+/// adapters agree. Runs against any adapter implementing the ports.
+async fn country_ranking_pushdown<S>(storage: Arc<S>)
+where
+    S: ScoreRepository
+        + UserRepository
+        + nagoya_core::SessionRepository
+        + nagoya_social::SocialRepository
+        + Send
+        + Sync
+        + 'static,
+{
+    let fixture = Fixture::over(storage);
+    let alice = fixture.register("cb-alice").await;
+    let bob = fixture.register("cb-bob").await;
+    let carol = fixture.register("cb-carol").await;
+    let dave = fixture.register("cb-dave").await;
+    let erin = fixture.register("cb-erin").await;
+
+    let us = nagoya_domain::CountryCode::parse("US").unwrap();
+    let nl = nagoya_domain::CountryCode::parse("NL").unwrap();
+    fixture.accounts.set_country(alice, Some(us)).await.unwrap();
+    fixture.accounts.set_country(bob, Some(us)).await.unwrap();
+    fixture.accounts.set_country(carol, Some(nl)).await.unwrap();
+    fixture.accounts.set_country(erin, Some(us)).await.unwrap();
+    // dave keeps no country; erin is restricted (ADR-0008: treated as
+    // nonexistent, so excluded from the country ranking even though
+    // her pp would top it).
+    fixture
+        .storage
+        .set_user_restricted(erin, true)
+        .await
+        .unwrap();
+
+    // Distinct pp via miss counts; distinct ranked scores via totals.
+    fixture
+        .seed(alice, "cb1", BEATMAP_ID, 100_000, true, 10)
+        .await;
+    fixture.seed(bob, "cb2", BEATMAP_ID, 900_000, true, 0).await;
+    fixture
+        .seed(carol, "cb3", BEATMAP_ID, 500_000, true, 5)
+        .await;
+    fixture
+        .seed(dave, "cb4", BEATMAP_ID, 700_000, true, 2)
+        .await;
+    fixture
+        .seed(erin, "cb5", BEATMAP_ID, 990_000, true, 0)
+        .await;
+
+    let bucket = (
+        Ruleset::Osu,
+        RankingCategory::Vanilla,
+        RankingPartition::Lazer,
+    );
+    let page = |offset: u32, limit: u32| PageRequest { offset, limit };
+
+    // Unfiltered global ranking (no regression): all five users.
+    let global = fixture
+        .ranking
+        .global_ranking_sorted(
+            bucket.0,
+            bucket.1,
+            bucket.2,
+            GlobalRankingSort::Performance,
+            page(0, 50),
+        )
+        .await
+        .unwrap();
+    assert_eq!(global.total, 5, "unfiltered ranking is unchanged");
+
+    // The expected country ordering: the global ordering restricted to
+    // non-restricted users with the matching country.
+    let expected_us: Vec<UserId> = global
+        .items
+        .iter()
+        .map(|s| s.user_id)
+        .filter(|id| *id == alice || *id == bob)
+        .collect();
+    assert_eq!(expected_us.len(), 2);
+
+    // Country filter, full page: only alice + bob (erin restricted,
+    // dave no country, carol NL), same relative order as global.
+    let us_page = fixture
+        .ranking
+        .global_ranking_sorted_in_country(
+            bucket.0,
+            bucket.1,
+            bucket.2,
+            GlobalRankingSort::Performance,
+            us,
+            page(0, 50),
+        )
+        .await
+        .unwrap();
+    assert_eq!(us_page.total, 2, "total counts only matching users");
+    let got_us: Vec<UserId> = us_page.items.iter().map(|s| s.user_id).collect();
+    assert_eq!(
+        got_us, expected_us,
+        "country ordering matches the global ordering restricted to the country"
+    );
+
+    // Pagination within the filtered set: page size 1 walks the two
+    // matching users; offset 2 is empty but keeps the filtered total.
+    let p1 = fixture
+        .ranking
+        .global_ranking_sorted_in_country(
+            bucket.0,
+            bucket.1,
+            bucket.2,
+            GlobalRankingSort::Performance,
+            us,
+            page(0, 1),
+        )
+        .await
+        .unwrap();
+    let p2 = fixture
+        .ranking
+        .global_ranking_sorted_in_country(
+            bucket.0,
+            bucket.1,
+            bucket.2,
+            GlobalRankingSort::Performance,
+            us,
+            page(1, 1),
+        )
+        .await
+        .unwrap();
+    let p3 = fixture
+        .ranking
+        .global_ranking_sorted_in_country(
+            bucket.0,
+            bucket.1,
+            bucket.2,
+            GlobalRankingSort::Performance,
+            us,
+            page(2, 1),
+        )
+        .await
+        .unwrap();
+    assert_eq!(p1.items.len(), 1);
+    assert_eq!(p2.items.len(), 1);
+    assert_eq!(p3.items.len(), 0, "pagination is within the filtered set");
+    assert_eq!(p1.total, 2);
+    assert_eq!(p2.total, 2);
+    assert_eq!(p3.total, 2);
+    assert_eq!(p1.items[0].user_id, expected_us[0]);
+    assert_eq!(p2.items[0].user_id, expected_us[1]);
+    assert_ne!(p1.items[0].user_id, p2.items[0].user_id);
+
+    // Score sort within the country: bob's 900k > alice's 100k.
+    let us_score = fixture
+        .ranking
+        .global_ranking_sorted_in_country(
+            bucket.0,
+            bucket.1,
+            bucket.2,
+            GlobalRankingSort::Score,
+            us,
+            page(0, 50),
+        )
+        .await
+        .unwrap();
+    assert_eq!(us_score.total, 2);
+    assert_eq!(us_score.items[0].user_id, bob);
+    assert_eq!(us_score.items[1].user_id, alice);
+
+    // NL: carol only.
+    let nl_page = fixture
+        .ranking
+        .global_ranking_sorted_in_country(
+            bucket.0,
+            bucket.1,
+            bucket.2,
+            GlobalRankingSort::Performance,
+            nl,
+            page(0, 50),
+        )
+        .await
+        .unwrap();
+    assert_eq!(nl_page.total, 1);
+    assert_eq!(nl_page.items[0].user_id, carol);
+}
+
+#[tokio::test]
+async fn country_ranking_pushdown_memory() {
+    country_ranking_pushdown(Arc::new(MemoryStorage::new())).await;
+}
+
 #[tokio::test]
 async fn global_ranking_sorts_by_performance_and_score() {
     let fixture = Fixture::memory();
@@ -635,6 +825,13 @@ mod postgres {
                 }
             }
         };
+    }
+
+    #[tokio::test]
+    async fn pg_country_ranking_pushdown() {
+        let _guard = DB_LOCK.lock().await;
+        let storage = require_db!();
+        country_ranking_pushdown(storage).await;
     }
 
     #[tokio::test]

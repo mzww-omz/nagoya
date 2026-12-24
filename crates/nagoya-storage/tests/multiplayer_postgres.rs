@@ -987,7 +987,7 @@ fn database_url_with_name(url: &str, database: &str) -> String {
 }
 
 #[tokio::test]
-async fn migrations_upgrade_from_0014_through_0016_preserve_data() {
+async fn migrations_upgrade_from_0014_through_latest_preserve_data() {
     let _guard = DB_LOCK.lock().await;
     let Some(base_url) = std::env::var("NAGOYA_TEST_DATABASE_URL").ok() else {
         eprintln!("skipping: NAGOYA_TEST_DATABASE_URL is not set (see docs/development.md)");
@@ -1019,6 +1019,11 @@ async fn migrations_upgrade_from_0014_through_0016_preserve_data() {
         std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
         let migrations_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../migrations");
+        // The expected post-upgrade version set is derived from the
+        // migrations directory itself so this test cannot go stale when
+        // a new migration is added (v0.9.1: it hardcoded 1..=17 and
+        // broke when 0018 landed).
+        let mut expected_versions: Vec<i64> = Vec::new();
         for entry in std::fs::read_dir(&migrations_dir).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             let name = entry.file_name();
@@ -1028,11 +1033,15 @@ async fn migrations_upgrade_from_0014_through_0016_preserve_data() {
                 .next()
                 .and_then(|v| v.parse().ok())
                 .ok_or_else(|| format!("unexpected migration name {name}"))?;
-            if version <= 14 && name.ends_with(".sql") {
-                std::fs::copy(entry.path(), temp_dir.join(name.as_ref()))
-                    .map_err(|e| e.to_string())?;
+            if name.ends_with(".sql") {
+                expected_versions.push(version as i64);
+                if version <= 14 {
+                    std::fs::copy(entry.path(), temp_dir.join(name.as_ref()))
+                        .map_err(|e| e.to_string())?;
+                }
             }
         }
+        expected_versions.sort_unstable();
         let pool = sqlx::PgPool::connect(&upgrade_url)
             .await
             .map_err(|e| e.to_string())?;
@@ -1066,8 +1075,8 @@ async fn migrations_upgrade_from_0014_through_0016_preserve_data() {
         .map_err(|e| e.to_string())?;
         pool.close().await;
 
-        // Upgrading through the current adapter applies 0015 through
-        // 0017 without re-running or invalidating the earlier
+        // Upgrading through the current adapter applies every migration
+        // after 0014 without re-running or invalidating the earlier
         // migrations.
         let storage = PostgresStorage::connect(&upgrade_url)
             .await
@@ -1077,7 +1086,7 @@ async fn migrations_upgrade_from_0014_through_0016_preserve_data() {
                 .fetch_all(storage.pool())
                 .await
                 .map_err(|e| e.to_string())?;
-        if versions != (1..=17).collect::<Vec<i64>>() {
+        if versions != expected_versions {
             return Err(format!("unexpected migration versions {versions:?}"));
         }
         let legacy_user: String =
@@ -1096,6 +1105,28 @@ async fn migrations_upgrade_from_0014_through_0016_preserve_data() {
         .map_err(|e| e.to_string())?;
         if legacy_note != "legacy-key" {
             return Err(format!("legacy notification changed: {legacy_note}"));
+        }
+        // v0.9.0 migration 0018: the country column exists after the
+        // upgrade and legacy rows keep NULL (no country information).
+        let country_column: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM information_schema.columns
+             WHERE table_name = 'users' AND column_name = 'country_code'",
+        )
+        .fetch_one(storage.pool())
+        .await
+        .map_err(|e| e.to_string())?;
+        if country_column != 1 {
+            return Err("migration 0018 did not add users.country_code".to_owned());
+        }
+        let legacy_country: Option<String> =
+            sqlx::query_scalar("SELECT country_code FROM users WHERE id = 3")
+                .fetch_one(storage.pool())
+                .await
+                .map_err(|e| e.to_string())?;
+        if legacy_country.is_some() {
+            return Err(format!(
+                "legacy user gained a country code: {legacy_country:?}"
+            ));
         }
         // New tables from 0015/0016 are usable immediately.
         let event = storage

@@ -205,6 +205,7 @@ impl UserRepository for MemoryStorage {
             credential_kind: new.credential_kind,
             privileges: ClientPrivileges::player(),
             restricted: false,
+            country_code: None,
             created_at: new.created_at,
         };
         let row = UserRow {
@@ -267,6 +268,32 @@ impl UserRepository for MemoryStorage {
             .map(|(_, _, _, user)| user)
             .collect();
         Ok((users, total))
+    }
+
+    async fn update_credential(
+        &self,
+        user_id: UserId,
+        credential_hash: &str,
+    ) -> Result<bool, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(row) = inner.users_by_id.get_mut(&user_id.get()) else {
+            return Ok(false);
+        };
+        row.credential_hash = credential_hash.to_owned();
+        Ok(true)
+    }
+
+    async fn set_country(
+        &self,
+        user_id: UserId,
+        country: Option<nagoya_domain::CountryCode>,
+    ) -> Result<bool, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(row) = inner.users_by_id.get_mut(&user_id.get()) else {
+            return Ok(false);
+        };
+        row.user.country_code = country;
+        Ok(true)
     }
 }
 
@@ -401,6 +428,84 @@ impl SessionRepository for MemoryStorage {
                 if let Some(refresh) = row.refresh_token_digest {
                     inner.session_id_by_refresh_digest.remove(&refresh);
                 }
+            }
+        }
+        Ok(count)
+    }
+
+    async fn list_sessions_by_user(
+        &self,
+        user_id: UserId,
+        limit: u32,
+    ) -> Result<Vec<PlayerSession>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sessions: Vec<PlayerSession> = inner
+            .sessions_by_id
+            .values()
+            .filter(|row| row.session.user_id == user_id)
+            .map(|row| row.session.clone())
+            .collect();
+        // Newest first (by created_at, then id descending for stability).
+        sessions.sort_by(|a, b| {
+            b.created_at
+                .unix()
+                .cmp(&a.created_at.unix())
+                .then(b.id.0.cmp(&a.id.0))
+        });
+        sessions.truncate(limit as usize);
+        Ok(sessions)
+    }
+
+    async fn revoke_all_user_sessions(&self, user_id: UserId) -> Result<u64, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let ids: Vec<u64> = inner
+            .sessions_by_id
+            .values()
+            .filter(|row| {
+                row.session.user_id == user_id && row.session.state == SessionState::Active
+            })
+            .map(|row| row.session.id.0)
+            .collect();
+        let count = ids.len() as u64;
+        for id in ids {
+            if let Some(row) = inner.sessions_by_id.get_mut(&id) {
+                row.session.state = SessionState::Revoked;
+            }
+        }
+        Ok(count)
+    }
+
+    async fn find_session_by_id(
+        &self,
+        id: SessionId,
+    ) -> Result<Option<PlayerSession>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner
+            .sessions_by_id
+            .get(&id.0)
+            .map(|row| row.session.clone()))
+    }
+
+    async fn revoke_all_user_sessions_except(
+        &self,
+        user_id: UserId,
+        keep: SessionId,
+    ) -> Result<u64, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let ids: Vec<u64> = inner
+            .sessions_by_id
+            .values()
+            .filter(|row| {
+                row.session.user_id == user_id
+                    && row.session.state == SessionState::Active
+                    && row.session.id != keep
+            })
+            .map(|row| row.session.id.0)
+            .collect();
+        let count = ids.len() as u64;
+        for id in ids {
+            if let Some(row) = inner.sessions_by_id.get_mut(&id) {
+                row.session.state = SessionState::Revoked;
             }
         }
         Ok(count)
@@ -669,6 +774,59 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
                     && stats.category == category
                     && stats.partition == partition
                     && stats.weighted_pp > 0.0
+            })
+            .cloned()
+            .collect();
+        match sort {
+            nagoya_core::GlobalRankingSort::Performance => matches.sort_by(|a, b| {
+                b.weighted_pp
+                    .partial_cmp(&a.weighted_pp)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.user_id.cmp(&b.user_id))
+            }),
+            nagoya_core::GlobalRankingSort::Score => matches.sort_by(|a, b| {
+                b.ranked_score
+                    .cmp(&a.ranked_score)
+                    .then_with(|| a.user_id.cmp(&b.user_id))
+            }),
+        }
+        let total = matches.len() as u64;
+        let items = matches
+            .into_iter()
+            .skip(page.offset as usize)
+            .take(page.limit as usize)
+            .collect();
+        Ok(nagoya_ranking::Page::of(items, total, page))
+    }
+
+    async fn global_ranking_sorted_in_country(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        sort: nagoya_core::GlobalRankingSort,
+        country: nagoya_domain::CountryCode,
+        page: nagoya_ranking::PageRequest,
+    ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, nagoya_core::StorageError>
+    {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matches: Vec<nagoya_domain::PlayerStatistics> = inner
+            .statistics
+            .values()
+            .filter(|stats| {
+                if stats.ruleset != ruleset
+                    || stats.category != category
+                    || stats.partition != partition
+                    || stats.weighted_pp <= 0.0
+                {
+                    return false;
+                }
+                // Country filter + restricted exclusion (ADR-0008),
+                // resolved against the stored user record.
+                match inner.users_by_id.get(&stats.user_id.get()) {
+                    Some(row) => !row.user.restricted && row.user.country_code == Some(country),
+                    None => false,
+                }
             })
             .cloned()
             .collect();

@@ -83,6 +83,23 @@ pub trait UserRepository: Send + Sync {
         limit: u32,
         offset: u32,
     ) -> Result<(Vec<User>, u64), StorageError>;
+
+    /// Update a user's credential hash (v0.9.0: password change).
+    /// Returns `Ok(false)` when the user does not exist.
+    async fn update_credential(
+        &self,
+        user_id: UserId,
+        credential_hash: &str,
+    ) -> Result<bool, StorageError>;
+
+    /// Set a user's country code (v0.9.0: optional user-controlled
+    /// ISO 3166-1 alpha-2). `None` clears the country. Returns `Ok(false)`
+    /// when the user does not exist.
+    async fn set_country(
+        &self,
+        user_id: UserId,
+        country: Option<nagoya_domain::CountryCode>,
+    ) -> Result<bool, StorageError>;
 }
 
 /// Persistence port for player sessions.
@@ -133,6 +150,34 @@ pub trait SessionRepository: Send + Sync {
 
     /// Delete sessions expired before `now`. Returns the number removed.
     async fn delete_expired_sessions(&self, now: Timestamp) -> Result<u64, StorageError>;
+
+    /// List all sessions belonging to a user (any state), newest first
+    /// (v0.9.0: web session management UI). Bounded by `limit`.
+    async fn list_sessions_by_user(
+        &self,
+        user_id: UserId,
+        limit: u32,
+    ) -> Result<Vec<PlayerSession>, StorageError>;
+
+    /// Revoke all active sessions of a user. Returns the number revoked
+    /// (v0.9.0: logout-all / admin session revocation).
+    async fn revoke_all_user_sessions(&self, user_id: UserId) -> Result<u64, StorageError>;
+
+    /// Find a session by its ID (v0.9.1: ownership-checked session
+    /// revocation without scanning the user's session list).
+    async fn find_session_by_id(
+        &self,
+        id: SessionId,
+    ) -> Result<Option<PlayerSession>, StorageError>;
+
+    /// Revoke all active sessions of a user except `keep`. Returns the
+    /// number revoked (v0.9.1: password change must invalidate every
+    /// other session, not just the newest page of the session list).
+    async fn revoke_all_user_sessions_except(
+        &self,
+        user_id: UserId,
+        keep: SessionId,
+    ) -> Result<u64, StorageError>;
 }
 
 /// The statistics effects of a recorded score, applied in the same
@@ -405,6 +450,24 @@ pub trait ScoreRepository: Send + Sync {
             )),
         }
     }
+
+    /// The global ranking within a bucket filtered to users who selected
+    /// the given country code (v0.9.1: storage-level pushdown of the
+    /// country filter, so pagination, totals and positions are computed
+    /// within the filtered set rather than post-filtering a global
+    /// page). Restricted users are excluded, mirroring the social
+    /// semantics (ADR-0008). Semantics: entries keep their stored
+    /// `global_rank`; the position within the country ranking is the
+    /// 1-based index in this ordering (`page.offset + index + 1`).
+    async fn global_ranking_sorted_in_country(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        sort: GlobalRankingSort,
+        country: nagoya_domain::CountryCode,
+        page: nagoya_ranking::PageRequest,
+    ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, StorageError>;
 
     /// All user IDs with at least one accepted score in a bucket
     /// (input to full-ranking recalculation), sorted ascending.

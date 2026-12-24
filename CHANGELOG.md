@@ -4,6 +4,167 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — `fix/v0.9.1` — "Verification & Reliability"
+
+v0.9.1 is a verification and defect-correction milestone on top of
+v0.9.0 (`feat/v0.9.0`, not yet merged). No client-facing game protocol
+contract was modified. Full evidence:
+[docs/verification/v0.9.1-verification.md](docs/verification/v0.9.1-verification.md).
+
+### Fixed
+
+- **Migration test regression (PR #20 CI failure)** — the migration
+  upgrade test hardcoded expected versions `1..=17` and broke when
+  migration 0018 landed; it now derives expectations from the
+  migrations directory and asserts the 0018 column/constraint
+  (`6629278`).
+- **Trusted-proxy fail-closed** — `TrustedProxies::resolve_client_ip`
+  previously dropped malformed `X-Forwarded-For` entries and continued
+  (contradicting its documentation); it now fails closed to the peer
+  address on ANY malformed entry, preventing spoofed client identity
+  via mixed valid/garbage chains (`0fb6868`).
+- **Session revocation completeness** — password change previously
+  revoked only the newest 100 other sessions; it now revokes ALL other
+  sessions. Per-session revocation (`DELETE /auth/sessions/{id}`) now
+  resolves ownership by direct ID lookup instead of a bounded listing
+  (`c8554d9`).
+- **Moderation privilege escalation** — moderator management was
+  available to any moderator (self-escalation path); a new
+  administrator tier (`ClientPrivileges::is_admin`, CLI
+  `create-user --admin`) now gates `set_moderator`, and all
+  moderation actions enforce actor-rank ≥ target-rank so moderators
+  cannot act on protected/administrator accounts (`55711ff`).
+
+### Changed
+
+- **Country rankings filter pushdown** — `?country=XX` filtering moved
+  from the gateway layer into storage queries
+  (`ScoreRepository::global_ranking_sorted_in_country`, memory +
+  PostgreSQL adapters): correct pagination after filtering, accurate
+  positions, per-entry `country_rank`, total = filtered count,
+  restricted users excluded. Global (unfiltered) rankings unchanged
+  (`9e52fa9`).
+
+### Verification
+
+- Migration 0018 verified against real PostgreSQL 16 (fresh init,
+  0017→0018 upgrade, NULL preservation, CHECK constraint, index).
+- Actual osu!lazer client lab run: login, session persistence,
+  notifications WebSocket, presence, public chat, news, rankings,
+  beatmap metadata, full score-submission chain, disconnect/reconnect
+  — PASS. DMs, multiplayer match lifecycle, and the stable client
+  remain NOT TESTED.
+- Web E2E: 19/19 scenarios PASS in headless Chromium against the live
+  backend with PostgreSQL.
+- Release readiness is **not established**: actual-client gaps remain
+  (see the verification report).
+
+## [Unreleased] — `feat/v0.9.0` — "Online Services & Web Hardening"
+
+v0.9.0 hardens the web platform's authentication architecture (HttpOnly
+cookie sessions replacing localStorage bearer tokens, CSRF protection,
+trusted-proxy configuration), exposes the existing moderation service
+over a first-party HTTP API, and introduces optional user-controlled
+country codes with country-filtered rankings. All new behavior is
+integration-tested (synthetic clients over real HTTP); no client-facing
+game protocol contract was modified.
+
+### Added
+
+- **Web session architecture (Phase 1)** — HttpOnly cookie sessions
+  replacing localStorage bearer tokens:
+  - `POST /api/v2/auth/login` — web login; sets `nagoya_session`
+    (HttpOnly, SameSite=Lax, Secure in production) + `nagoya_csrf`
+    (JS-readable double-submit) cookies. Fresh token per login
+    (session-fixation prevention). Account-enumeration-resistant
+    errors (no user/credential distinction).
+  - `POST /api/v2/auth/logout` — revoke current session, clear cookies.
+  - `POST /api/v2/auth/logout-all` — revoke all user sessions.
+  - `GET /api/v2/auth/sessions` — list own sessions (with `current`
+    marker).
+  - `DELETE /api/v2/auth/sessions/{id}` — revoke own session
+    (ownership-checked; no cross-user enumeration).
+  - `POST /api/v2/auth/password` — safe password change (verifies
+    current; revokes other sessions on success; RawPassword accounts
+    only per ADR-0005).
+  - `GET /api/v2/auth/me` — current web identity (cookie or bearer).
+  - CSRF double-submit protection: state-changing cookie-authenticated
+    requests must echo `nagoya_csrf` in `X-CSRF-Token`; bearer auth
+    exempt (not ambient authority).
+- **Trusted proxy configuration (Phase 1)** — `NAGOYA_TRUSTED_PROXIES`
+  (comma-separated IPs/CIDRs, fail-fast on malformed entries).
+  `X-Forwarded-For` is honored only when the direct peer is a trusted
+  proxy (walked right-to-left, skipping trusted hops); otherwise
+  forwarding headers are ignored (anti-spoofing). Both gateways
+  updated. `nagoya_auth::TrustedProxies` with 9 unit tests.
+- **Moderation & administration HTTP API (Phase 3)** — first-party
+  moderation dashboard endpoints backed by the shared `nagoya-social`
+  service; all authorization enforced server-side
+  (`require_moderator`), CSRF-protected for cookie auth:
+  - `GET /api/v2/mod/reports` (status/limit filters), `GET
+    /api/v2/mod/reports/{id}`, `POST /api/v2/mod/reports/{id}/resolve`
+  - `POST /api/v2/mod/users/{id}/restrict` / `unrestrict` / `silence` /
+    `unsilence` / `sessions/revoke` / `moderator` (grant/revoke)
+  - `GET /api/v2/mod/actions` (audit log), `GET /api/v2/mod/overview`
+    (real counts, no fabricated metrics)
+- **Country codes & country-filtered rankings (Phase 4)** —
+  `nagoya_domain::CountryCode` (validated ISO 3166-1 alpha-2, incl.
+  XK); `User.country_code: Option<CountryCode>` (optional,
+  user-controlled, never inferred from IP); migration 0018
+  (`users.country_code` + format CHECK + partial index);
+  `PUT /api/v2/auth/country`; `GET /api/v2/rankings/{mode}/{type}?country=XX`
+  filter; `country_code` emitted in `GET /api/v2/me`,
+  `GET /api/v2/auth/me` and `user_compact_json`.
+- **Web frontend (Phase 1f + 5)** — migrated from localStorage tokens
+  to cookie sessions (`credentials: 'include'`, automatic CSRF header);
+  new `/settings` page (profile, country selection, password change,
+  session management with per-session revoke, logout-all); new `/mod`
+  moderation dashboard (overview stats, report queue with
+  resolve/dismiss, audit log, quick restrict/silence).
+- **Storage ports** — `SessionRepository::list_sessions_by_user` +
+  `revoke_all_user_sessions`; `UserRepository::update_credential` +
+  `set_country` (memory + PostgreSQL adapters).
+- **Services** — `AccountService::change_password` + `set_country`;
+  `SessionService::list_by_user` + `revoke_all_for_user`;
+  `SocialService::find_report` (moderator-gated).
+
+### Changed
+
+- `client_ip` (both gateways) now takes `&TrustedProxies`; forwarding
+  headers ignored from untrusted peers (previously XFF was used as a
+  fallback when connect info was absent).
+- `User` domain struct gains `country_code: Option<CountryCode>`
+  (existing accounts default to `None`; backward compatible).
+- Rankings `country` query parameter is now honored (was 400); the
+  `country` ranking *type* remains an honest 404 (no country-vs-country
+  aggregation stored).
+- Web frontend `api.ts` request helper: `credentials: 'include'` +
+  automatic `X-CSRF-Token` on mutating methods; `auth.ts` session
+  store tracks the user object instead of a raw token.
+
+### Security
+
+- Session tokens no longer accessible to JavaScript (HttpOnly cookies).
+- CSRF protection on all cookie-authenticated state-changing endpoints.
+- Forwarding-header spoofing prevented via trusted-proxy allowlist.
+- Password change requires current password and revokes other sessions.
+- Session revocation is ownership-checked (no cross-user enumeration).
+- Moderation authorization enforced server-side; UI hiding is not a
+  security boundary.
+
+### Verification
+
+- 13 web auth integration tests (cookie attributes, CSRF accept/reject,
+  bearer exemption, enumeration resistance, session lifecycle, password
+  change flow, fixation prevention).
+- 11 moderation integration tests (401/403 boundaries, privilege
+  escalation prevention, CSRF, audit trail, full moderation lifecycle).
+- 9 trusted-proxy unit tests (IPv4/IPv6, CIDR, chain walking,
+  spoofing prevention).
+- 3 country-code unit tests (valid/invalid/all-list).
+- `cargo fmt --check`, `cargo clippy -D warnings` clean;
+  `svelte-check` 0 errors / 0 warnings; web production build succeeds.
+
 ## [Unreleased] — `feat/v0.8.0` — "Backend & Web Foundation" (2026-12-24)
 
 v0.8.0 completes the backend gaps found by the phase-0 audit and

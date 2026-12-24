@@ -1,7 +1,7 @@
 <script lang="ts">
   import '../app.css';
   import { page } from '$app/state';
-  import { session, setToken } from '$lib/auth';
+  import { session, refreshSession, clearSession } from '$lib/auth';
   import { api } from '$lib/api';
   import { onMount } from 'svelte';
 
@@ -16,16 +16,24 @@
     } catch {
       onlineUsers = null;
     }
+    // Restore the session from the HttpOnly cookie.
+    await refreshSession();
   });
 
-  function logout() {
-    setToken(null);
+  async function logout() {
+    try {
+      await api.webLogout();
+    } catch {
+      // Even if the request fails, clear local state.
+    }
+    clearSession();
   }
 
   const nav = [
     { href: '/', label: 'Home' },
     { href: '/rankings', label: 'Rankings' },
     { href: '/beatmaps', label: 'Beatmaps' },
+    { href: '/news', label: 'News' },
     { href: '/status', label: 'Status' }
   ];
 
@@ -54,9 +62,13 @@
       {#if onlineUsers !== null}
         <span class="online-count num" title="Players online">{onlineUsers} online</span>
       {/if}
-      {#if $session.token}
+      {#if $session.loaded && $session.user}
+        {#if $session.user.is_moderator}
+          <a href="/mod">Mod</a>
+        {/if}
+        <a href="/settings">{$session.user.username}</a>
         <button class="link-button" onclick={logout}>Log out</button>
-      {:else}
+      {:else if $session.loaded}
         <a href="/login">Log in</a>
         <a href="/register" class="register-link">Register</a>
       {/if}

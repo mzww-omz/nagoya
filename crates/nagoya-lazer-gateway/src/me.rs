@@ -108,7 +108,7 @@ pub async fn me_endpoint(
         id: user.id.get(),
         username: user.username.as_str().to_owned(),
         join_date: format!("{}+00:00", unix_to_iso(user.created_at.unix())),
-        country_code: None,
+        country_code: user.country_code.map(|c| c.as_str().to_owned()),
         avatar_url: format!("https://a.ppy.sh/{}", user.id.get()),
         is_active: true,
         is_bot: false,

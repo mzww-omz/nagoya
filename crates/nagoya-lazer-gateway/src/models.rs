@@ -29,14 +29,22 @@ pub(crate) fn ruleset_from_short_name(name: &str) -> Option<Ruleset> {
 }
 
 /// The compact `APIUser` subset (`UserCompactTransformer` honors plus
-/// the identity fields the pinned client reads). `country`, `cover`,
-/// `team` and `last_visit` are emitted as explicit nulls exactly like
+/// the identity fields the pinned client reads). `cover`, `team` and
+/// `last_visit` are emitted as explicit nulls exactly like
 /// the v0.4.0 leaderboard user include (actual-client verified); fields
-/// with no honest value are omitted.
+/// with no honest value are omitted. `country` is emitted when the user
+/// has set one (v0.9.0), otherwise null.
 pub(crate) fn user_compact_json(state: &LazerGatewayState, user: &User) -> Value {
     let is_supporter = user
         .privileges
         .contains(nagoya_domain::ClientPrivileges::SUPPORTER);
+    let country = match user.country_code {
+        Some(code) => json!({
+            "code": code.as_str(),
+            "name": code.as_str(),
+        }),
+        None => Value::Null,
+    };
     json!({
         "id": user.id.get(),
         "username": user.username.as_str(),
@@ -51,7 +59,7 @@ pub(crate) fn user_compact_json(state: &LazerGatewayState, user: &User) -> Value
         "pm_friends_only": false,
         "profile_colour": Value::Null,
         "last_visit": Value::Null,
-        "country": Value::Null,
+        "country": country,
         "cover": { "custom_url": Value::Null, "url": Value::Null, "id": Value::Null },
         "team": Value::Null,
     })

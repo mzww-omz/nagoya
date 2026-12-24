@@ -1,5 +1,5 @@
 /**
- * Typed client for the Nagoya server API.
+ * Typed client for the Nagoya server API (v0.9.0).
  *
  * The web platform talks to the Rust backend exclusively through this
  * module — no mock data, no duplicated business logic. In production
@@ -7,12 +7,17 @@
  * the Vite server proxies /api and /oauth to the backend
  * (NAGOYA_API_TARGET). VITE_NAGOYA_API_BASE overrides the base URL.
  *
+ * Authentication (v0.9.0): HttpOnly session cookies
+ * (`credentials: 'include'`). State-changing requests echo the CSRF
+ * double-submit token from the `nagoya_csrf` cookie in the
+ * `X-CSRF-Token` header. No tokens in localStorage.
+ *
  * Response types mirror the field subsets the server actually emits
  * (unset fields are omitted server-side, never fabricated); optional
  * fields are marked optional here.
  */
 
-import { getToken } from './auth';
+import { getCsrfToken } from './auth';
 
 const BASE: string = (import.meta.env.VITE_NAGOYA_API_BASE as string | undefined) ?? '';
 
@@ -27,16 +32,24 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit & { auth?: boolean } = {}): Promise<T> {
+/** HTTP methods that mutate state and therefore need the CSRF header. */
+const CSRF_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.auth) {
-    const token = getToken();
-    if (token) headers.set('Authorization', `Bearer ${token}`);
+  const method = (init.method ?? 'GET').toUpperCase();
+  if (CSRF_METHODS.has(method)) {
+    const csrf = getCsrfToken();
+    if (csrf) headers.set('X-CSRF-Token', csrf);
   }
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const response = await fetch(`${BASE}${path}`, { ...init, headers });
+  const response = await fetch(`${BASE}${path}`, {
+    ...init,
+    headers,
+    credentials: 'include'
+  });
   if (!response.ok) {
     let message = `request failed with status ${response.status}`;
     try {
@@ -92,12 +105,18 @@ export interface NewsListing {
   search?: { limit: number; sort: string };
 }
 
+export interface CountryInfo {
+  code: string;
+  name: string;
+}
+
 export interface UserCompact {
   id: number;
   username: string;
   join_date?: string;
   is_online?: boolean;
   is_supporter?: boolean;
+  country?: CountryInfo | null;
 }
 
 export interface UserStatistics {
@@ -188,16 +207,77 @@ export interface BeatmapsetSearchResponse {
   cursor: { offset?: number } | null;
 }
 
-export interface TokenResponse {
-  access_token: string;
-  token_type: string;
-  expires_in: number;
-  refresh_token?: string;
-}
-
 export interface RegisterResponse {
   id: number;
   username: string;
+}
+
+// --- Web session types (v0.9.0) ---------------------------------------
+
+export interface WebLoginResponse {
+  id: number;
+  username: string;
+  csrf_token: string;
+  expires_at: number;
+}
+
+export interface WebMeResponse {
+  id: number;
+  username: string;
+  credential_kind: string;
+  restricted: boolean;
+  is_moderator: boolean;
+  is_admin: boolean;
+  is_online: boolean;
+  country_code: string | null;
+  created_at: number;
+}
+
+export interface SessionEntry {
+  id: number;
+  client: string;
+  state: string;
+  created_at: number;
+  last_seen_at: number;
+  expires_at: number;
+  current: boolean;
+}
+
+export interface SessionListResponse {
+  sessions: SessionEntry[];
+}
+
+// --- Moderation types (v0.9.0) ------------------------------------------
+
+export interface ModReport {
+  id: number;
+  reporter_id: number;
+  target_id: number;
+  reason: string;
+  message_id: number | null;
+  status: 'open' | 'resolved' | 'dismissed';
+  created_at: number;
+  resolved_at: number | null;
+  resolved_by: number | null;
+  resolution: string | null;
+}
+
+export interface ModAction {
+  id: number;
+  moderator_id: number;
+  target_id: number;
+  kind: string;
+  reason: string;
+  channel_id: number | null;
+  created_at: number;
+  expires_at: number | null;
+}
+
+export interface ModOverview {
+  open_reports: number;
+  total_reports: number;
+  recent_moderation_actions: number;
+  online_users: number;
 }
 
 export type RulesetMode = 'osu' | 'taiko' | 'fruits' | 'mania';
@@ -218,8 +298,10 @@ export const api = {
   newsPost: (id: number) => request<NewsPost>(`/api/v2/news/${id}`),
 
   /** Global rankings (performance or score) for a ruleset. */
-  rankings: (mode: RulesetMode, type: RankingType, page = 1) =>
-    request<RankingsResponse>(`/api/v2/rankings/${mode}/${type}${query({ page })}`),
+  rankings: (mode: RulesetMode, type: RankingType, page = 1, country?: string) =>
+    request<RankingsResponse>(
+      `/api/v2/rankings/${mode}/${type}${query({ page, country })}`
+    ),
 
   /** Public user profile by ID or username. */
   user: (lookup: string, mode?: RulesetMode) =>
@@ -228,8 +310,7 @@ export const api = {
   /** Per-user score listing (best/recent/firsts/pinned). */
   userScores: (lookup: string, type: ScoreListingType, offset = 0, limit = 20, mode?: RulesetMode) =>
     request<Score[]>(
-      `/api/v2/users/${encodeURIComponent(lookup)}/scores/${type}${query({ offset, limit, mode })}`,
-      { auth: true }
+      `/api/v2/users/${encodeURIComponent(lookup)}/scores/${type}${query({ offset, limit, mode })}`
     ),
 
   /** Beatmapset search (provider-backed; 404 when unconfigured). */
@@ -241,31 +322,6 @@ export const api = {
   /** Beatmapset details. */
   beatmapset: (id: number) => request<Beatmapset>(`/api/v2/beatmapsets/${id}`),
 
-  /** OAuth2 password grant (form-encoded per the client contract). */
-  async login(username: string, password: string): Promise<TokenResponse> {
-    const clientId = (import.meta.env.VITE_NAGOYA_OAUTH_CLIENT_ID as string | undefined) ?? '5';
-    const clientSecret =
-      (import.meta.env.VITE_NAGOYA_OAUTH_CLIENT_SECRET as string | undefined) ?? '';
-    const body = new URLSearchParams({
-      grant_type: 'password',
-      client_id: clientId,
-      client_secret: clientSecret,
-      username,
-      password,
-      scope: '*'
-    });
-    const response = await fetch(`${BASE}/oauth/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString()
-    });
-    const json = (await response.json()) as TokenResponse & { error?: string; message?: string };
-    if (!response.ok) {
-      throw new ApiError(response.status, json.message ?? json.error ?? 'login failed');
-    }
-    return json;
-  },
-
   /** Self-service registration (v0.8.0, Nagoya-defined contract). */
   register: (username: string, password: string) =>
     request<RegisterResponse>('/api/v2/users', {
@@ -273,6 +329,112 @@ export const api = {
       body: JSON.stringify({ username, password })
     }),
 
-  /** Current identity (bearer). */
-  me: () => request<UserProfile>('/api/v2/me', { auth: true })
+  // --- Web session (v0.9.0: HttpOnly cookie auth) -----------------------
+
+  /** Web login — sets HttpOnly session + CSRF cookies. */
+  webLogin: (username: string, password: string) =>
+    request<WebLoginResponse>('/api/v2/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password })
+    }),
+
+  /** Web logout — revokes the current session, clears cookies. */
+  webLogout: () =>
+    request<{ logged_out: boolean }>('/api/v2/auth/logout', { method: 'POST' }),
+
+  /** Logout all — revokes every session of the current user. */
+  webLogoutAll: () =>
+    request<{ revoked: number }>('/api/v2/auth/logout-all', { method: 'POST' }),
+
+  /** Current web identity (cookie or bearer). */
+  webMe: () => request<WebMeResponse>('/api/v2/auth/me'),
+
+  /** List the current user's sessions. */
+  webSessions: () => request<SessionListResponse>('/api/v2/auth/sessions'),
+
+  /** Revoke one of the current user's sessions. */
+  webRevokeSession: (id: number) =>
+    request<{ revoked: boolean }>(`/api/v2/auth/sessions/${id}`, { method: 'DELETE' }),
+
+  /** Change the current user's password (revokes other sessions). */
+  webChangePassword: (currentPassword: string, newPassword: string) =>
+    request<{ changed: boolean }>('/api/v2/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword
+      })
+    }),
+
+  /** Set or clear the current user's country code (ISO 3166-1 alpha-2). */
+  webSetCountry: (countryCode: string | null) =>
+    request<{ country_code: string | null }>('/api/v2/auth/country', {
+      method: 'PUT',
+      body: JSON.stringify({ country_code: countryCode })
+    }),
+
+  // --- Moderation (v0.9.0, moderator-gated) ------------------------------
+
+  /** List reports (moderator only). */
+  modReports: (status?: string, limit = 50) =>
+    request<{ reports: ModReport[] }>(`/api/v2/mod/reports${query({ status, limit })}`),
+
+  /** Report details (moderator only). */
+  modReport: (id: number) => request<ModReport>(`/api/v2/mod/reports/${id}`),
+
+  /** Resolve or dismiss a report (moderator only). */
+  modResolveReport: (id: number, status: 'resolved' | 'dismissed', note: string) =>
+    request<ModReport>(`/api/v2/mod/reports/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ status, note })
+    }),
+
+  /** Restrict a user (moderator only). */
+  modRestrict: (userId: number, reason: string) =>
+    request<ModAction>(`/api/v2/mod/users/${userId}/restrict`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
+    }),
+
+  /** Unrestrict a user (moderator only). */
+  modUnrestrict: (userId: number, reason: string) =>
+    request<ModAction>(`/api/v2/mod/users/${userId}/unrestrict`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
+    }),
+
+  /** Silence a user (moderator only). */
+  modSilence: (userId: number, durationSecs: number, reason: string) =>
+    request<ModAction>(`/api/v2/mod/users/${userId}/silence`, {
+      method: 'POST',
+      body: JSON.stringify({ duration_secs: durationSecs, reason })
+    }),
+
+  /** Unsilence a user (moderator only). */
+  modUnsilence: (userId: number, reason: string) =>
+    request<ModAction>(`/api/v2/mod/users/${userId}/unsilence`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
+    }),
+
+  /** Revoke all sessions of a user (moderator only). */
+  modRevokeSessions: (userId: number, reason: string) =>
+    request<{ revoked_sessions: number }>(`/api/v2/mod/users/${userId}/sessions/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
+    }),
+
+  /** Grant or revoke moderator (administrator only, v0.9.1). */
+  modSetModerator: (userId: number, grant: boolean, reason: string) =>
+    request<ModAction>(`/api/v2/mod/users/${userId}/moderator`, {
+      method: 'POST',
+      body: JSON.stringify({ grant, reason })
+    }),
+
+  /** Moderation audit log (moderator only). */
+  modActions: (target?: number, limit = 50) =>
+    request<{ actions: ModAction[] }>(`/api/v2/mod/actions${query({ target, limit })}`),
+
+  /** Moderation overview statistics (moderator only). */
+  modOverview: () => request<ModOverview>('/api/v2/mod/overview')
 };

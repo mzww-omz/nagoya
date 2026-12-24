@@ -137,6 +137,8 @@ pub struct BanchoGatewayState {
     /// updates (v0.6.0, bancho.py behavior).
     pub multiplayer_score_frames: crate::multiplayer::ScoreFrameCache,
     pub config: BanchoGatewayConfig,
+    /// Trusted reverse-proxy ranges for client IP extraction (v0.9.0).
+    pub trusted_proxies: nagoya_auth::TrustedProxies,
     activity: Mutex<ActivityTracker>,
 }
 
@@ -163,6 +165,7 @@ impl BanchoGatewayState {
             multiplayer: None,
             multiplayer_score_frames: crate::multiplayer::ScoreFrameCache::new(),
             config,
+            trusted_proxies: nagoya_auth::TrustedProxies::default(),
             activity: Mutex::new(ActivityTracker::default()),
         }
     }
@@ -230,6 +233,13 @@ impl BanchoGatewayState {
         provider: Arc<nagoya_legacy_crypto::Rijndael256Provider>,
     ) -> Self {
         self.legacy_crypto = Some(provider);
+        self
+    }
+
+    /// Set the trusted reverse-proxy ranges for client IP extraction
+    /// (v0.9.0). See [`nagoya_auth::TrustedProxies`].
+    pub fn with_trusted_proxies(mut self, proxies: nagoya_auth::TrustedProxies) -> Self {
+        self.trusted_proxies = proxies;
         self
     }
 
@@ -322,7 +332,7 @@ pub async fn handle_bancho_request(
         .extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(addr)| *addr);
-    let client_ip = client_ip(&headers, connect_info);
+    let client_ip = client_ip(&headers, connect_info, &state.trusted_proxies);
 
     let body = match axum::body::to_bytes(body, state.config.max_body_size).await {
         Ok(body) => body,
@@ -338,24 +348,19 @@ pub async fn handle_bancho_request(
     }
 }
 
-pub(crate) fn client_ip(headers: &HeaderMap, connect_info: Option<SocketAddr>) -> String {
-    // Direct peer address is authoritative when available; behind a
-    // reverse proxy, operators should terminate TLS there and set
-    // X-Forwarded-For (documented in docs/development.md).
-    if let Some(addr) = connect_info {
-        return addr.ip().to_string();
-    }
-    if let Some(value) = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-    {
-        let trimmed = value.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
-    }
-    "unknown".to_owned()
+pub(crate) fn client_ip(
+    headers: &HeaderMap,
+    connect_info: Option<SocketAddr>,
+    trusted: &nagoya_auth::TrustedProxies,
+) -> String {
+    // Direct peer address is authoritative. Forwarding headers are
+    // honored only when the peer is a configured trusted proxy
+    // (v0.9.0 anti-spoofing hardening); otherwise they are ignored.
+    let Some(addr) = connect_info else {
+        return "unknown".to_owned();
+    };
+    let xff = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+    trusted.resolve_client_ip(addr.ip(), xff).to_string()
 }
 
 fn login_failure_response(

@@ -38,8 +38,8 @@ use axum::response::{IntoResponse, Response};
 use nagoya_beatmaps::BeatmapLookupError;
 use nagoya_core::AuthError;
 use nagoya_domain::{
-    BeatmapId, BeatmapMetadata, BeatmapStatus, ClientPrivileges, CredentialKind, GameMode,
-    ModConfiguration, RankingCategory, RankingPartition, Ruleset, ScoreId, User, UserId,
+    BeatmapId, BeatmapMetadata, BeatmapStatus, CredentialKind, GameMode, ModConfiguration,
+    RankingCategory, RankingPartition, Ruleset, ScoreId, User, UserId,
 };
 use serde::Deserialize;
 use tracing::{debug, warn};
@@ -103,7 +103,11 @@ async fn authenticate_online_stable(
     {
         return Err(unauthorized());
     }
-    let ip = client_ip(headers, connect_info.map(|ConnectInfo(addr)| addr));
+    let ip = client_ip(
+        headers,
+        connect_info.map(|ConnectInfo(addr)| addr),
+        &state.trusted_proxies,
+    );
     let user = match state
         .accounts
         .authenticate(username, password_md5, CredentialKind::StableMd5Hex, &ip)
@@ -713,10 +717,7 @@ pub async fn osu_getreplay(
         match scores.find_score(score_id).await {
             Ok(Some(score)) => {
                 if let Ok(Some(owner)) = state.accounts.find_user(score.user_id).await {
-                    if owner.restricted
-                        && owner.id != user.id
-                        && !user.privileges.contains(ClientPrivileges::MODERATOR)
-                    {
+                    if owner.restricted && owner.id != user.id && !user.privileges.is_moderator() {
                         return StatusCode::NOT_FOUND.into_response();
                     }
                 }
