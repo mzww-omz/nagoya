@@ -163,12 +163,18 @@ impl TrustedProxies {
         let Some(header) = x_forwarded_for else {
             return peer;
         };
-        // Parse the chain; malformed entries stop the walk (fail closed:
-        // fall back to the peer rather than trusting garbage).
-        let chain: Vec<IpAddr> = header
-            .split(',')
-            .filter_map(|part| part.trim().parse().ok())
-            .collect();
+        // Parse the chain; any malformed entry invalidates the whole
+        // header (fail closed: fall back to the peer rather than
+        // trusting a partially-parsed chain — v0.9.1 hardening; the
+        // previous filter_map silently dropped malformed entries and
+        // kept walking, contradicting this contract).
+        let mut chain: Vec<IpAddr> = Vec::new();
+        for part in header.split(',') {
+            match part.trim().parse() {
+                Ok(addr) => chain.push(addr),
+                Err(_) => return peer,
+            }
+        }
         if chain.is_empty() {
             return peer;
         }
@@ -294,6 +300,28 @@ mod tests {
         assert_eq!(
             tp.resolve_client_ip(ip("10.0.0.1"), Some("")),
             ip("10.0.0.1")
+        );
+    }
+
+    #[test]
+    fn mixed_valid_and_malformed_chain_falls_back_to_peer() {
+        // v0.9.1 regression test: a chain containing both parseable and
+        // malformed entries must be rejected wholesale (fail closed),
+        // not partially walked — otherwise a spoofed leftmost entry
+        // could be attributed as the client.
+        let tp = TrustedProxies::parse("10.0.0.0/8").unwrap();
+        assert_eq!(
+            tp.resolve_client_ip(ip("10.0.0.1"), Some("203.0.113.5, garbage, 10.0.0.2")),
+            ip("10.0.0.1")
+        );
+        assert_eq!(
+            tp.resolve_client_ip(ip("10.0.0.1"), Some("203.0.113.5, 10.0.0.2, not-an-ip")),
+            ip("10.0.0.1")
+        );
+        // A fully valid chain still resolves normally.
+        assert_eq!(
+            tp.resolve_client_ip(ip("10.0.0.1"), Some("203.0.113.5, 10.0.0.2")),
+            ip("203.0.113.5")
         );
     }
 
