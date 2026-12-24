@@ -92,6 +92,7 @@ pub async fn register(
     let client_ip = crate::client_ip(
         request.headers(),
         crate::connect_info_addr(request.extensions()),
+        &state.trusted_proxies,
     );
     let decision = state.registration_limiter.check(&client_ip);
     if !decision.allowed {

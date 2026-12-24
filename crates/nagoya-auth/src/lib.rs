@@ -16,7 +16,9 @@
 mod password;
 mod rate_limit;
 mod token;
+mod trusted_proxy;
 
 pub use password::{PasswordHasher, PasswordHasherError};
 pub use rate_limit::RateLimiter;
 pub use token::{SessionToken, TokenDigest};
+pub use trusted_proxy::{TrustedProxies, TrustedProxyConfigError};

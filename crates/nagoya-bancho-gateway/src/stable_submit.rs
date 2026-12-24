@@ -657,7 +657,7 @@ pub async fn osu_submit_modular_selector(
     // Authenticate the online stable player (username from the decrypted
     // payload, credential digest from the form). Failures answer the
     // reference empty 200 body; rate limiting stays explicit.
-    let ip = client_ip(&headers, Some(connect_info));
+    let ip = client_ip(&headers, Some(connect_info), &state.trusted_proxies);
     let user = match state
         .accounts
         .authenticate(&parsed.username, pass, CredentialKind::StableMd5Hex, &ip)

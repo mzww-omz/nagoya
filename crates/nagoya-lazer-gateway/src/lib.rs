@@ -55,29 +55,29 @@ use axum::routing::{get, post};
 use axum::Router;
 use tracing::warn;
 
-/// Resolve the client IP for rate-limiting keys.
+/// Resolve the client IP for rate-limiting keys (v0.9.0 hardening).
 ///
-/// Mirrors `nagoya_bancho_gateway::handler::client_ip`: the direct peer
-/// address (installed as a request extension by
-/// `into_make_service_with_connect_info`) is authoritative when
-/// available; `X-Forwarded-For` is the fallback for deployments where
-/// connection info is absent. Returns `"unknown"` when neither exists
-/// (in-process tests), which still leaves per-username limiting intact.
-pub(crate) fn client_ip(headers: &HeaderMap, connect_info: Option<SocketAddr>) -> String {
-    if let Some(addr) = connect_info {
-        return addr.ip().to_string();
-    }
-    if let Some(value) = headers
+/// The direct peer address (installed as a request extension by
+/// `into_make_service_with_connect_info`) is authoritative. Forwarding
+/// headers (`X-Forwarded-For`) are honored **only** when the peer is a
+/// configured trusted proxy ([`nagoya_auth::TrustedProxies`]); otherwise
+/// they are ignored so clients cannot spoof their IP to evade rate
+/// limits. Returns `"unknown"` when no peer address exists (in-process
+/// tests), which still leaves per-username limiting intact.
+pub(crate) fn client_ip(
+    headers: &HeaderMap,
+    connect_info: Option<SocketAddr>,
+    trusted: &nagoya_auth::TrustedProxies,
+) -> String {
+    let Some(addr) = connect_info else {
+        return "unknown".to_owned();
+    };
+    let xff = headers
         .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-    {
-        let trimmed = value.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
-    }
-    "unknown".to_owned()
+        .and_then(|v| v.to_str().ok());
+    trusted
+        .resolve_client_ip(addr.ip(), xff)
+        .to_string()
 }
 
 /// Extract the peer address installed by

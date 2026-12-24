@@ -103,7 +103,11 @@ async fn authenticate_online_stable(
     {
         return Err(unauthorized());
     }
-    let ip = client_ip(headers, connect_info.map(|ConnectInfo(addr)| addr));
+    let ip = client_ip(
+        headers,
+        connect_info.map(|ConnectInfo(addr)| addr),
+        &state.trusted_proxies,
+    );
     let user = match state
         .accounts
         .authenticate(username, password_md5, CredentialKind::StableMd5Hex, &ip)
