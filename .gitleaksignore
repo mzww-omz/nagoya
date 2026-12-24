@@ -11,4 +11,4 @@ a780bc2504b64d31923efabad0f084afc0097e30:crates/nagoya-bancho-gateway/src/login.
 # ppy/osu @ 88a1332373e7a2896d0495dd98c402cdc48ddbe5
 # osu.Game/Online/DevelopmentEndpointConfiguration.cs (APIClientSecret).
 # Not a user password, token, production credential or operator secret.
-73f2280b8e82db38f2b24581599fc41abca4b7c9:tools/client-lab/macos/lazer_lab.py:generic-api-key:382
+d180aea339a01781f46a9f67fa71c39e24fab01d:tools/client-lab/macos/lazer_lab.py:generic-api-key:382
