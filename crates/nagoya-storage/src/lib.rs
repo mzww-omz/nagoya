@@ -21,6 +21,8 @@ mod postgres;
 #[cfg(feature = "postgres")]
 mod postgres_multiplayer;
 #[cfg(feature = "postgres")]
+mod postgres_news;
+#[cfg(feature = "postgres")]
 mod postgres_social;
 mod replay_blobs;
 #[cfg(feature = "postgres")]

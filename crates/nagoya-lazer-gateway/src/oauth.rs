@@ -102,6 +102,9 @@ pub struct LazerGatewayState {
     /// Whether public self-service registration is enabled (v0.8.0);
     /// operators can disable it with `NAGOYA_REGISTRATION_ENABLED=false`.
     pub registration_enabled: bool,
+    /// News service (v0.8.0); `None` keeps `GET /api/v2/news` answering
+    /// the honest empty listing.
+    pub news: Option<Arc<nagoya_core::NewsService>>,
 }
 
 impl LazerGatewayState {
@@ -141,6 +144,7 @@ impl LazerGatewayState {
                 REGISTRATION_LIMIT_MAX_KEYS,
             ),
             registration_enabled: true,
+            news: None,
         }
     }
 
@@ -220,6 +224,13 @@ impl LazerGatewayState {
     /// (`POST /api/v2/users`, v0.8.0). Enabled by default.
     pub fn with_registration_enabled(mut self, enabled: bool) -> Self {
         self.registration_enabled = enabled;
+        self
+    }
+
+    /// Attach the news service (enables real `GET /api/v2/news`
+    /// listings, v0.8.0).
+    pub fn with_news(mut self, news: Arc<nagoya_core::NewsService>) -> Self {
+        self.news = Some(news);
         self
     }
 

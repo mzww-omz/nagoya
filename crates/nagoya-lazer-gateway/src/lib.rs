@@ -195,9 +195,12 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         )
         // Requested by the actual lazer client when the News overlay
         // opens (observed 2026-12-20; 404 surfaced as an unobserved
-        // error). Honest empty listing — Nagoya has no news system.
-        // Contract per ppy/osu @ 88a1332 GetNewsRequest/GetNewsResponse.
+        // error). v0.8.0: real operator-published posts when a news
+        // service is attached, honest empty listing otherwise.
+        // Contract per ppy/osu @ 88a1332 GetNewsRequest/GetNewsResponse
+        // and ppy/osu-web @ 110e9d0 NewsController.
         .route("/api/v2/news", get(misc::news))
+        .route("/api/v2/news/{post_id}", get(misc::news_post))
         // Requested by the actual lazer client after login (observed
         // 2026-12-19): the notifications bundle advertising the
         // realtime socket URL, and the chat/presence heartbeat.

@@ -16,6 +16,7 @@
 
 mod accounts;
 mod favourites;
+mod news;
 mod presence;
 mod ranking;
 mod replays;
@@ -26,11 +27,12 @@ pub mod ports;
 
 pub use accounts::{AccountService, AuthError, AuthRateLimit, RegisterError};
 pub use favourites::{FavouriteError, FavouriteService};
+pub use news::{slugify, year_start_unix, NewNewsPost, NewsError, NewsPost, NewsService};
 pub use ports::{
-    FavouriteRepository, GlobalRankingSort, NewScoreToken, NewSession, NewUser, ReplayBlobStore,
-    ScoreRecord, ScoreRepository, ScoreToken, ScoreTokenRepository, ScoreTokenState, ScoreTotals,
-    SessionRepository, StatsUpdate, StorageError, StoredReplay, StoredUser, TokenConsumeResult,
-    UserRepository, UserScoreKind, UserScoresQuery,
+    FavouriteRepository, GlobalRankingSort, NewScoreToken, NewSession, NewUser, NewsRepository,
+    ReplayBlobStore, ScoreRecord, ScoreRepository, ScoreToken, ScoreTokenRepository,
+    ScoreTokenState, ScoreTotals, SessionRepository, StatsUpdate, StorageError, StoredReplay,
+    StoredUser, TokenConsumeResult, UserRepository, UserScoreKind, UserScoresQuery,
 };
 pub use presence::{PresenceEvent, PresenceService, StatusCommand, MAXQUEUED_EVENTS};
 pub use ranking::{LeaderboardEntry, RankingError, RankingService, RecalculateReport};

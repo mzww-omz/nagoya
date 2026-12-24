@@ -536,6 +536,38 @@ pub trait FavouriteRepository: Send + Sync {
     async fn favourite_count(&self, set_id: BeatmapsetId) -> Result<u64, StorageError>;
 }
 
+/// Persistence port for news posts (v0.8.0).
+///
+/// News posts are operator-published announcements served by
+/// `GET /api/v2/news` and the web platform. Adapters: in-memory and
+/// PostgreSQL (migration 0017).
+#[async_trait]
+pub trait NewsRepository: Send + Sync {
+    /// Insert a post; the adapter assigns the ID. Duplicate slugs are
+    /// rejected by the adapter (unique constraint).
+    async fn create_news_post(
+        &self,
+        new: &crate::news::NewNewsPost,
+    ) -> Result<crate::news::NewsPost, StorageError>;
+
+    /// Find a post by ID (visible or hidden; callers filter).
+    async fn find_news_post(&self, id: u64) -> Result<Option<crate::news::NewsPost>, StorageError>;
+
+    /// Visible posts, newest first ((published_at, id) descending).
+    /// `published_range` is an optional half-open unix-seconds range
+    /// (year filter); `before` is an exclusive (published_at, id)
+    /// cursor; `limit` caps the result count.
+    async fn list_visible_news(
+        &self,
+        published_range: Option<(i64, i64)>,
+        limit: u32,
+        before: Option<(i64, u64)>,
+    ) -> Result<Vec<crate::news::NewsPost>, StorageError>;
+
+    /// Distinct publish years of visible posts, descending.
+    async fn news_years(&self) -> Result<Vec<i64>, StorageError>;
+}
+
 /// The lifecycle state of a pending score submission token.
 ///
 /// Explicit states (v0.4.1): a token is created `Pending`, transitions

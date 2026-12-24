@@ -101,6 +101,12 @@ enum Command {
     /// the same state and repairs drift from interrupted updates. Each
     /// bucket is replaced transactionally.
     RecalculateRankings(RecalculateRankingsArgs),
+    /// Publish a news post (operator action; requires an acting
+    /// moderator account). Served by `GET /api/v2/news` (v0.8.0).
+    PublishNews(PublishNewsArgs),
+    /// List published news posts (newest first; public data, no
+    /// moderator required).
+    ListNews(ListNewsArgs),
 }
 
 /// Common arguments for administrative commands. Authorization: the
@@ -237,6 +243,36 @@ struct AdminActionsArgs {
 }
 
 #[derive(Debug, clap::Args)]
+struct PublishNewsArgs {
+    #[command(flatten)]
+    admin: AdminArgs,
+
+    /// Post title.
+    #[arg(long)]
+    title: String,
+
+    /// Markdown body.
+    #[arg(long)]
+    body: String,
+
+    /// URL slug (lowercase alphanumerics and hyphens); derived from
+    /// the title when omitted.
+    #[arg(long)]
+    slug: Option<String>,
+
+    /// Author username; the acting moderator when omitted.
+    #[arg(long)]
+    author: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+struct ListNewsArgs {
+    /// PostgreSQL URL; unset = in-memory storage (ephemeral, dev only).
+    #[arg(long, env = "NAGOYA_DATABASE_URL")]
+    database_url: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
 struct RecalculateRankingsArgs {
     /// PostgreSQL URL; unset = in-memory storage (ephemeral, dev only).
     #[arg(long, env = "NAGOYA_DATABASE_URL")]
@@ -365,6 +401,13 @@ impl Storage {
         }
     }
 
+    fn news_repository(&self) -> Arc<dyn nagoya_core::NewsRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
     fn beatmap_cache(&self) -> Arc<dyn nagoya_beatmaps::BeatmapCache> {
         match self {
             Self::Memory(_) => Arc::new(MemoryBeatmapCache::new()),
@@ -425,6 +468,8 @@ async fn main() -> anyhow::Result<()> {
         Command::ResolveReport(args) => admin_resolve_report(args).await,
         Command::ListModerationActions(args) => admin_list_actions(args).await,
         Command::RecalculateRankings(args) => admin_recalculate_rankings(args).await,
+        Command::PublishNews(args) => admin_publish_news(args).await,
+        Command::ListNews(args) => admin_list_news(args).await,
     }
 }
 
@@ -1204,6 +1249,14 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         }
     };
 
+    // News service (v0.8.0): operator-published announcements served by
+    // GET /api/v2/news and the web platform. Both storage adapters
+    // implement the port, so the service is always attached.
+    let news_service = Arc::new(nagoya_core::NewsService::new(
+        storage.news_repository(),
+        storage.user_repository(),
+    ));
+
     // Isolated legacy cipher provider (v0.4.3, ADR-0005): stable score
     // submission is enabled only when the Bouncy Castle helper binary is
     // configured and present; otherwise the endpoint answers honest 404.
@@ -1427,6 +1480,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             .with_multiplayer(multiplayer);
         let state = state.with_signalr(Arc::new(signalr_state));
         let state = state.with_ranking(ranking_service);
+        let state = state.with_news(news_service);
         let state = match &replay_service {
             Some(replays) => state.with_replays(replays.clone()),
             None => state,
@@ -1478,6 +1532,59 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     maintenance.abort();
     multiplayer_tick.abort();
     info!("nagoya server stopped");
+    Ok(())
+}
+
+/// Publish a news post (v0.8.0). Authorization: the acting moderator
+/// must hold the moderator privilege (enforced by `admin_context`, the
+/// same check as the other administrative commands). The post is
+/// served by `GET /api/v2/news` and the web platform.
+async fn admin_publish_news(args: PublishNewsArgs) -> anyhow::Result<()> {
+    let (storage, _social, moderator) = admin_context(&args.admin).await?;
+    let author = match &args.author {
+        Some(name) => admin_target(&storage, name).await?,
+        None => moderator,
+    };
+    let slug = args
+        .slug
+        .unwrap_or_else(|| nagoya_core::slugify(&args.title));
+    let news = nagoya_core::NewsService::new(storage.news_repository(), storage.user_repository());
+    let post = news
+        .publish(nagoya_core::NewNewsPost {
+            slug,
+            title: args.title,
+            body: args.body,
+            author_id: author.id,
+            published_at: nagoya_domain::Timestamp::now(),
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("news publishing failed: {e}"))?;
+    println!(
+        "published news post #{} (slug {}) by {}: {}",
+        post.id, post.slug, author.username, post.title
+    );
+    Ok(())
+}
+
+/// List published news posts, newest first (v0.8.0). Public data; no
+/// moderator privilege required.
+async fn admin_list_news(args: ListNewsArgs) -> anyhow::Result<()> {
+    let storage = connect_storage(args.database_url.as_deref()).await?;
+    let news = nagoya_core::NewsService::new(storage.news_repository(), storage.user_repository());
+    let posts = news
+        .list_visible(None, 64, None)
+        .await
+        .map_err(|e| anyhow::anyhow!("news listing failed: {e}"))?;
+    for post in posts {
+        println!(
+            "news #{} [{}] by user {}: {} (published unix {})",
+            post.id,
+            post.slug,
+            post.author_id,
+            post.title,
+            post.published_at.unix()
+        );
+    }
     Ok(())
 }
 

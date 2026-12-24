@@ -52,6 +52,9 @@ pub(crate) struct Inner {
     /// Beatmapset favourites (v0.5.0): (user, set) -> created-at unix.
     pub(crate) favourites: HashMap<(i32, u64), i64>,
     pub(crate) statistics: HashMap<StatsKey, nagoya_domain::PlayerStatistics>,
+    /// News posts (v0.8.0): id -> post; IDs assigned from next_news_id.
+    pub(crate) news_posts: HashMap<u64, nagoya_core::NewsPost>,
+    pub(crate) next_news_id: u64,
     pub(crate) social: SocialInner,
     pub(crate) tokens_by_id: HashMap<u64, ScoreToken>,
     pub(crate) token_order: std::collections::VecDeque<u64>,
@@ -136,6 +139,7 @@ impl MemoryStorage {
                 next_user_id: FIRST_USER_ID,
                 next_session_id: 1,
                 next_score_id: 1,
+                next_news_id: 1,
                 social: SocialInner {
                     next_channel_id: 1,
                     next_message_id: 1,
@@ -1149,5 +1153,91 @@ impl ScoreTokenRepository for MemoryStorage {
             }
         }
         Ok(count)
+    }
+}
+
+#[async_trait]
+impl nagoya_core::NewsRepository for MemoryStorage {
+    async fn create_news_post(
+        &self,
+        new: &nagoya_core::NewNewsPost,
+    ) -> Result<nagoya_core::NewsPost, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.news_posts.values().any(|p| p.slug == new.slug) {
+            return Err(StorageError::Other(format!(
+                "duplicate key value violates unique constraint \"news_posts_slug_key\" (slug {})",
+                new.slug
+            )));
+        }
+        let id = inner.next_news_id;
+        inner.next_news_id = inner
+            .next_news_id
+            .checked_add(1)
+            .ok_or_else(|| StorageError::Other("news post ID space exhausted".to_owned()))?;
+        let post = nagoya_core::NewsPost {
+            id,
+            slug: new.slug.clone(),
+            title: new.title.clone(),
+            body: new.body.clone(),
+            author_id: new.author_id,
+            published_at: new.published_at,
+            updated_at: new.published_at,
+            visible: true,
+        };
+        inner.news_posts.insert(id, post.clone());
+        Ok(post)
+    }
+
+    async fn find_news_post(&self, id: u64) -> Result<Option<nagoya_core::NewsPost>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner.news_posts.get(&id).cloned())
+    }
+
+    async fn list_visible_news(
+        &self,
+        published_range: Option<(i64, i64)>,
+        limit: u32,
+        before: Option<(i64, u64)>,
+    ) -> Result<Vec<nagoya_core::NewsPost>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut posts: Vec<nagoya_core::NewsPost> = inner
+            .news_posts
+            .values()
+            .filter(|p| p.visible)
+            .filter(|p| match published_range {
+                Some((start, end)) => {
+                    let at = p.published_at.unix();
+                    at >= start && at < end
+                }
+                None => true,
+            })
+            .filter(|p| match before {
+                Some((at, id)) => (p.published_at.unix(), p.id) < (at, id),
+                None => true,
+            })
+            .cloned()
+            .collect();
+        posts.sort_by(|a, b| {
+            b.published_at
+                .unix()
+                .cmp(&a.published_at.unix())
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        posts.truncate(limit as usize);
+        Ok(posts)
+    }
+
+    async fn news_years(&self) -> Result<Vec<i64>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut years: Vec<i64> = inner
+            .news_posts
+            .values()
+            .filter(|p| p.visible)
+            .map(|p| p.published_at.year())
+            .collect();
+        years.sort_unstable();
+        years.dedup();
+        years.reverse();
+        Ok(years)
     }
 }

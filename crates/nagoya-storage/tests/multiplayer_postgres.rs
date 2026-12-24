@@ -1066,8 +1066,9 @@ async fn migrations_upgrade_from_0014_through_0016_preserve_data() {
         .map_err(|e| e.to_string())?;
         pool.close().await;
 
-        // Upgrading through the current adapter applies 0015 and 0016
-        // without re-running or invalidating the earlier migrations.
+        // Upgrading through the current adapter applies 0015 through
+        // 0017 without re-running or invalidating the earlier
+        // migrations.
         let storage = PostgresStorage::connect(&upgrade_url)
             .await
             .map_err(|e| e.to_string())?;
@@ -1076,7 +1077,7 @@ async fn migrations_upgrade_from_0014_through_0016_preserve_data() {
                 .fetch_all(storage.pool())
                 .await
                 .map_err(|e| e.to_string())?;
-        if versions != (1..=16).collect::<Vec<i64>>() {
+        if versions != (1..=17).collect::<Vec<i64>>() {
             return Err(format!("unexpected migration versions {versions:?}"));
         }
         let legacy_user: String =
