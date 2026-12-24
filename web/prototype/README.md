@@ -1,106 +1,104 @@
-# Nagoya web design prototype — Beat Sheet
+# Nagoya UI Library — component review build
 
-Standalone, browser-accessible design prototype for the clean-slate Nagoya
-web redesign. It is **not connected to the backend**, does not import the
-existing SvelteKit UI or stylesheet, and uses **synthetic development
-fixtures only**. The existing API client, authentication logic, TypeScript
-models and production routes remain untouched.
+Standalone component gallery for the seven shared components in scope:
 
-The visual direction is proposed and **awaits owner approval**. No production
-page migration should start from this branch until that approval is recorded.
+1. Global navigation
+2. Page header
+3. Section tabs
+4. Beatmap card
+5. Ranking row
+6. Score row
+7. Pagination
+
+This replaces the rejected "Beat Sheet" direction entirely. It is a
+**visual review build**, not a homepage, campaign or site redesign. No
+backend calls, no production SvelteKit changes, and all names, beatmaps,
+scores and counts are **synthetic fixtures**.
+
+The existing `web/src/` API client, auth logic, models and routes are
+untouched.
 
 ## Run locally
-
-From the repository root, using the Vite already installed for `web/`:
 
 ```sh
 cd web/prototype
 ../node_modules/.bin/vite --port 4173 --host 127.0.0.1
 ```
 
-Open <http://127.0.0.1:4173/>. No install step, no new dependencies, no API
-proxy and no backend are required.
+Open <http://127.0.0.1:4173/>.
 
-## Pages
+No install step, new dependency, API proxy or backend is required. The page
+uses only system UI fonts and inline original SVG icons/avatar marks; there
+are no external assets or font requests.
 
-| URL | What it demonstrates |
-|---|---|
-| `/index.html` | Homepage: global shell, featured beatmap programme cover, server pulse, recent score rows, news desk, beatmap deck |
-| `/beatmaps.html` | Beatmap browser: search, ruleset tabs, status chips, sort, beatmap cards, empty state, pagination |
-| `/player.html` | Player profile: emblem identity, ruleset switcher, ink statistics strip, scorebook tabs, standings rail |
-| `/rankings.html` | Rankings: ruleset tabs, performance/ranked-score sort, country filter, dense table, pagination |
-| `/gallery.html` | Component gallery: foundations, page headers, tabs, buttons, pagination, beatmap cards, ranking rows, score rows, difficulty indicators, grade indicators, player identities |
+## What the gallery demonstrates
 
-## Synthetic fixtures
+- **Global navigation** — 50px desktop bar with task links, search button,
+  notification icon, account menu and a separate mobile panel.
+- **Page header** — compact section-tinted row driven by `--section`. The
+  section theme switch (Home, Beatmaps, Rankings, Community, Help) retints
+  the page header, active navigation item, tab underline, sorted column and
+  active pagination page together.
+- **Section tabs** — underline tabs with optional counts and compact ruleset
+  tabs (osu!, taiko, catch, mania). Click and arrow keys operate both.
+- **Beatmap card** — metadata-led card with mode, difficulty-spectrum dots,
+  status, BPM/length, title, artist/mapper and difficulty badges. No cover
+  artwork is invented.
+- **Ranking row** — dense standings row in a table with rank, procedural
+  avatar, player, country code, accuracy, play count, ranked score and
+  emphasised performance pp. Secondary columns hide on phones.
+- **Score row** — grade tile, beatmap/difficulty, mode, stars, mod chips,
+  date, accuracy and pp; failed play shows a `Failed` result label.
+- **Pagination** — full Previous/page-numbers/Next control and a compact
+  `Page N of M` variant. Both stay in sync when clicked.
 
-Every name, score, beatmap, news item, count and server figure is invented for
-visual evaluation. The prototype strip at the top of every page and the footer
-say so, and page meta repeats it where numbers appear.
+Review links in the navigation and account menu are intentionally
+non-navigating in this build.
 
-- **Players:** `sora_drift`, `kuroame`, `tidal.rin`, `hana.exe`, `nori_pop`,
-  `velvet_tempo`, `pixel_garden`, `aoi_loop`, `static_bloom`,
-  `mochi_circuit`, `lumen_arcade`, `cafe_break`, `rainy_day`,
-  `nordic_note`, and the current fixture user `mizu`.
-- **Beatmaps:** eight invented sets across osu!, taiko, catch and mania.
-- **Scores / rankings / news / server pulse:** all generated in
-  `assets/js/fixtures.js`.
+## Design and research
 
-Features Nagoya's API does not expose today (favourites, audio previews,
-chat, medals, followers, replays without a replay, rank history, settings
-page, live login/logout) are absent or visibly disabled.
-
-## Design direction
-
-**Beat Sheet** — a community rhythm-club scorebook and gig-night programme:
-warm paper, aubergine ink, highlighter-lime active state, four section inks,
-heavy rules, stamped grades, self-hosted Anybody / Bricolage Grotesque /
-Spline Sans Mono, original flat SVG cover art and non-initial player emblems.
-
-- Full rationale and osu!web component study:
+- Source-level osu!web study and mapping to these components:
   [`docs/research/web-design-direction.md`](../../docs/research/web-design-direction.md)
-- Proposed token-bearing system: [`DESIGN.md`](../../DESIGN.md)
-- Surface brief and direction contract: `.impeccable/surfaces/web.md`
-- Font provenance and licenses: `assets/fonts/OFL-NOTICE.md`
+- Proposed token system: [`DESIGN.md`](../../DESIGN.md)
+- Surface brief: `.impeccable/surfaces/web.md`
+- Design sidecar: `.impeccable/design.json`
 
-## Functional prototype behavior
+The reference clone is outside the repository; no upstream source, CSS,
+image, icon, logo, font or asset is copied.
 
-- Global search opens from the button or `/`, groups synthetic beatmap,
-  player and news results, filters as you type, and closes with Escape.
-- Account menu and mobile navigation open and close with keyboard/outside
-  click handling.
-- Beatmap search, ruleset tabs, status chips, sort, reset and empty state
-  work against the eight synthetic sets. Pagination page 2+ explains that
-  only page 1 is populated instead of faking results.
-- Player ruleset tabs update the whole stats strip and listing; Top plays,
-  Recent, Firsts and Pinned tabs filter the synthetic score rows.
-- Rankings ruleset tabs, performance/ranked-score sort, country filter,
-  clear-filter notice and sorted-column emphasis work against synthetic
-  standings.
-- Gallery tabs and pagination are interactive specimens.
-- A thin highlighter playhead tracks scroll progress across the sticky shell.
+## Files
+
+- `index.html` — component gallery page
+- `assets/css/app.css` — tokens and component styles
+- `assets/js/fixtures.js` — synthetic data
+- `assets/js/components.js` — component render functions and inline icons
+- `assets/js/app.js` — rendering and interactions
+- `assets/img/favicon.svg` — simple Nagoya N mark
+- `screenshots/` — real-browser captures (desktop, mobile, states)
 
 ## Verification
 
-Real-browser full-page captures are in `screenshots/`:
+Chromium (Playwright) captures in `screenshots/`:
 
-- `home-desktop.png`, `home-mobile.png`
-- `beatmaps-desktop.png`, `beatmaps-mobile.png`
-- `player-desktop.png`, `player-mobile.png`
-- `rankings-desktop.png`, `rankings-mobile.png`
-- `gallery-desktop.png`, `gallery-mobile.png`
-- interaction states: `search-dialog.png`, `account-menu.png`,
-  `mobile-nav.png`, `mobile-search.png`, `beatmaps-empty.png`
+- `gallery-desktop.png` (1440×900 full page)
+- `gallery-mobile.png` (390×844 full page)
+- `states/rankings-theme.png` (Rankings section theme active)
+- `states/user-menu.png`
+- `states/mobile-nav.png`
+- `states/pagination-page5.png`
 
-Checked with Chromium (Playwright) at 1440×900 and 390×844: no console/page
-errors, no failed requests, no broken images, all three fonts loaded, no
-page-level horizontal overflow at 1440, 1280, 1024, 768 or 390px, and 31
-interaction/layout assertions passing. The Impeccable detector was run once;
-only the intentional `cream-palette` warning remains because the warm paper
-stock is the committed Beat Sheet ground.
+Checks performed:
 
-## Ownership and scope
+- No console or page errors; no failed resources; no broken images.
+- No page-level horizontal overflow at 1440, 1280, 1024, 768 or 390px.
+- 25 interaction/layout assertions passing (theme switch across nav/header/
+  token, tab click + arrow keys, ruleset tabs, user menu/Escape, pagination
+  page/next/compact sync, mobile nav, mobile ranking table fit).
+- Impeccable detector: only the intentional `cramped-padding` warning on
+  edge-to-edge table/list stages remains.
 
-- Original prototype code and artwork: AGPL-3.0-only, matching Nagoya.
-- No files from `references/osu-web` are copied, linked or shipped.
-- Do not wire this prototype to the backend or replace production pages until
-  the owner explicitly approves the visual direction.
+## Scope gate
+
+Only these seven components are implemented. Do not add a homepage,
+promotional copy, additional pages, backend integration or production
+migrations until the owner reviews and approves this component direction.

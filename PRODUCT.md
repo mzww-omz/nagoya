@@ -8,132 +8,113 @@ web
 
 ## Stack
 
-Existing application: SvelteKit 2 + Svelte 5 + TypeScript, static
-adapter, talking to the Rust backend through `web/src/lib/api.ts`.
-Approved for this milestone: an isolated static HTML/CSS/JS prototype in
-`web/prototype/`, served locally by the already-installed Vite, with no
-backend connection and no new dependencies. Production page migration is
-out of scope until the visual direction is approved.
+Production application: existing SvelteKit 2 + Svelte 5 + TypeScript
+static SPA in `web/`, talking to the Rust backend through
+`web/src/lib/api.ts`. Current milestone: a standalone static component
+review build in `web/prototype/` served by the already-installed Vite.
+No backend connection, no new dependencies, no production SvelteKit
+changes.
 
 ## Users
 
-osu!stable and osu!lazer players and community members visiting the
-Nagoya server's website in a desktop or mobile browser. They come to
-check their standing, look up other players, browse beatmaps, read
-server news and announcements, sign in or register, manage their
-account, or check server status. Moderators and administrators use a
-separate, role-gated workspace.
+osu!stable and osu!lazer players and community members using Nagoya's
+website in a desktop or mobile browser. They scan standings, scores,
+beatmap metadata, profiles, news and account tools quickly, often while
+comparing many numeric values at once.
 
 ## Product Purpose
 
 Nagoya is an independent, fully open-source (AGPL-3.0-only)
 interoperability server for osu!stable and osu!lazer. The website is the
-server's first-party community and account surface: player profiles,
-global rankings, beatmap discovery, news, authentication, settings,
-status and moderation. Success means a player can read the competitive
-and community information they came for quickly, and trust that every
-number shown comes from the real server.
+server's first-party community and account surface. Its interface must
+feel like a rhythm-game community site and remain dense, readable and
+practical to use.
 
 ## Positioning
 
-One Rust backend serves both game-client protocol traffic and the web
-platform through the same shared domain services. The site is
-community-run and independent: it is not osu! or ppy, carries no
-official branding, and must never imitate the official interface or
-borrow protected assets.
+One Rust backend serves both game clients and the web platform. The
+website is community-run and independent: not osu!, not ppy, no official
+branding, no copied official interface or protected assets.
 
 ## Operating Context
 
-- Existing routes and contracts are documented in `web/README.md`,
-  `web/src/lib/api.ts`, `docs/adr/0020-web-platform-foundation.md` and
-  `docs/research/web-ui.md`.
-- The reference study of `ppy/osu-web` is functional and visual
-  research only; no upstream source, stylesheet, image, logo, font or
-  other asset is copied into Nagoya.
-- This milestone is a design prototype. It uses clearly labelled
-  synthetic development fixtures, does not call the backend, and does
-  not migrate production pages.
-- Real data contracts already support: server status, news, rankings
-  (ruleset, performance/score, page, optional country filter), user
-  profiles and per-user score listings (best, recent, firsts, pinned),
-  beatmapset search and details, registration, cookie sessions,
-  password and country settings, session management, and
-  moderator-gated moderation.
-- The API has no contract for favourites, audio previews, chat,
-  medals, rank history, level bars, teams, beatmap packs, comments,
-  followers, replays without a replay, or arbitrary cover images.
-  These must not be presented as working features.
+- Existing routes, data contracts and constraints are documented in
+  `web/README.md`, `web/src/lib/api.ts`, `docs/adr/0020-web-platform-foundation.md`
+  and `docs/research/web-ui.md`.
+- Source-level reference: local `ppy/osu-web` clone at
+  `110e9d0f66cfa0ae685b3674d9d152dd7174e754` (earlier research note pins
+  `1fc73b8e857e1dba69c10fbf2648960165dd474d`). Used for functional and
+  visual study only; no upstream code, stylesheet, image, icon, logo,
+  font or asset is copied into Nagoya.
+- The previous "Beat Sheet" prototype direction was rejected in visual
+  review and discarded. The current milestone starts the component
+  system again from the user's pinned direction.
 
 ## Capabilities and Constraints
 
-- **Approved prototype scope:** global navigation, homepage, beatmap
-  browser, player profile, rankings, and a component gallery covering
-  page headers, tabs, buttons, pagination, beatmap cards, ranking rows,
-  score rows, difficulty indicators, grade indicators and player
-  identities.
-- **Feature honesty:** stay strictly within features Nagoya actually
-  exposes today. Unsupported actions are absent or clearly disabled.
-- **Fixtures:** all names, players, scores, beatmaps, counts, news and
-  server figures in the prototype are synthetic development fixtures
-  and are visibly identified as such. They are not real player data or
-  compatibility claims.
-- **Artwork:** synthetic beatmap covers and player emblems are original
-  authored artwork derived from fixture identities. No official assets,
-  hotlinked art, or generic initial-only avatars.
-- **Preservation:** existing API client, authentication logic,
-  TypeScript models, routes and the existing frontend branch remain
-  intact. The prototype starts a new visual foundation rather than
-  restyling the rejected UI.
-- **Decision gate:** implementation stops after the prototype. Backend
-  integration and production page migration wait for explicit owner
-  approval of the visual direction.
+- **Approved current scope:** build only seven shared components and
+  display them together in a single component gallery page:
+  1. Global navigation
+  2. Page header
+  3. Section tabs
+  4. Beatmap card
+  5. Ranking row
+  6. Score row
+  7. Pagination
+- **Explicitly out of scope:** homepage, marketing or promotional copy,
+  brand campaigns, full-site redesign, backend integration, production
+  page migration, new decorative artwork or game assets.
+- **Pinned visual direction:** dark, low-saturation surfaces;
+  section-specific color themes; compact typography; familiar community
+  navigation; consistent reusable components; content-oriented layouts;
+  restrained borders and decoration; meaningful gameplay-specific colors.
+- **Explicitly prohibited:** cream or beige backgrounds, neon editorial
+  aesthetics, brutalism, oversized headlines, marketing heroes,
+  decorative waveforms, decorative numbering, artificial album artwork,
+  monospace typography as decoration, slogans, excessive badges, generic
+  SaaS dashboards and invented visual gimmicks.
+- **Fixtures:** every player, beatmap, score and count in the review
+  build is a clearly labelled synthetic development fixture.
+- **Decision gate:** stop after the seven-component gallery and request
+  visual review. Do not proceed to other pages or backend integration
+  until the owner approves.
 
 ## Brand Commitments
 
-- Name: **Nagoya**. The tone is independent, community-minded, playful
-  where rhythm-game culture invites it, and never corporate or
-  infrastructure-flavoured.
-- No osu! pink, official logos, official rank badges, official fonts,
-  or a replica of the official osu!web interface.
-- The design must be original to Nagoya, cohesive across data-dense
-  screens and community-facing pages, and visibly crafted rather than
-  assembled from generic SaaS patterns.
+- Name: Nagoya. Independent, community-minded, practical.
+- No osu! pink, official logos, official mode or grade artwork, official
+  fonts, or a replica of the official osu!web interface.
+- Gameplay-specific colors must mean something: difficulty rating, grade,
+  mod category, beatmap status, ruleset.
 
 ## Evidence on Hand
 
-- `docs/research/web-ui.md`: functional observations from
-  `ppy/osu-web` at commit `1fc73b8e857e1dba69c10fbf2648960165dd474d`
-  (local clone revision `110e9d0f66cfa0ae685b3674d9d152dd7174e754`).
-- `web/src/lib/api.ts`: the authoritative typed API surface and models.
-- `web/src/lib/auth.ts`, `web/src/lib/format.ts`: session and formatting
-  helpers to retain.
-- `docs/adr/0020-web-platform-foundation.md`: backend and frontend
-  architecture decision.
-- Existing frontend routes and `web/src/app.css`: evidence of required
-  functions and an explicit anti-reference for the rejected visual
-  direction.
-- No authorized beatmap cover art, player avatars, or real public
-  dataset exists for this prototype; fixtures and original artwork must
-  fill that gap.
+- `references/osu-web/` source-level reference clone (not committed).
+- `docs/research/web-design-direction.md`: current source-file study and
+  component decisions.
+- `web/src/lib/api.ts`: authoritative typed API surface; real capabilities
+  and fields the future components must respect.
+- `web/prototype/`: seven-component review build and screenshots.
+- No authorized beatmap cover art or player avatar assets are required
+  for this milestone; beatmap cards use metadata and difficulty spectrum
+  instead of artwork.
 
 ## Product Principles
 
-1. **Player and community first.** Profiles, rankings, beatmaps and
-   news read as one connected community site, not as an admin console.
-2. **Dense but breathable.** Show many rows and real comparisons without
-   drowning them in cards or decorative chrome.
-3. **Every figure is honest.** Never invent capabilities, ranks, scores
-   or imagery; label synthetic prototype material clearly.
-4. **Craft over trend.** Build a recognisable Nagoya language from
-   rhythm-game culture and editorial data design, not from a SaaS
-   component kit.
-5. **One shared system.** The same identity, row, chip, button and
-   surface vocabulary appears everywhere so the five pages feel like
-   one product.
+1. **Community site, not a showcase.** Components serve players scanning
+   real competitive and catalogue information.
+2. **Compact and scannable.** Dense rows, clear numeric alignment and a
+   small type scale beat decorative hierarchy.
+3. **Theme by section, colour by meaning.** Section hues change context;
+   gameplay colours stay reserved for gameplay semantics.
+4. **Reusable and honest.** One vocabulary across navigation, tabs, rows
+   and cards; synthetic fixtures and unsupported features are labelled.
+5. **Restraint over gimmicks.** Borders, spacing, typography and states
+   carry the design; no campaign concepts or invented ornaments.
 
 ## Accessibility & Inclusion
 
-No formal accessibility standard has been agreed for Nagoya's web
-platform. The prototype must still provide semantic landmarks, visible
-keyboard focus, labelled controls, sufficient text contrast, reduced
-motion support and responsive layouts down to a phone viewport.
+No formal standard is recorded for the project. This review build targets
+semantic landmarks, keyboard-operable tabs/menus/pagination, visible
+focus, contrast-checked text and controls, and responsive layouts down to
+a 390px phone viewport.

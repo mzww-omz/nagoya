@@ -13,14 +13,17 @@ contract was modified. Full evidence:
 
 ### Added
 
-- **Clean-slate web design prototype — Beat Sheet** — a standalone,
-  backend-free prototype under `web/prototype/` covering global
-  navigation, homepage, beatmap browser, player profile, rankings and a
-  component gallery. Uses clearly labelled synthetic fixtures, original
-  SVG cover art and non-initial emblems, and self-hosted open-source
-  fonts. The existing SvelteKit UI, API client, auth logic and models are
-  untouched; production migration is blocked on owner approval. See
-  `docs/research/web-design-direction.md` and `DESIGN.md`.
+- **Nagoya UI Library component review build** — replaces the rejected
+  Beat Sheet prototype with one standalone, backend-free gallery page in
+  `web/prototype/` covering only seven shared components: global
+  navigation, page header, section tabs, beatmap card, ranking row, score
+  row and pagination. Uses synthetic fixtures, dark low-saturation
+  surfaces, section-specific color themes, compact system typography,
+  original inline icons/avatar marks and gameplay-specific colors for
+  difficulty, grades, mods and status. No homepage, cover artwork,
+  backend calls or production SvelteKit changes. See
+  `docs/research/web-design-direction.md`, `DESIGN.md` and
+  `web/prototype/README.md`.
 
 ### Fixed
 

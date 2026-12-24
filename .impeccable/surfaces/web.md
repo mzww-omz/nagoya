@@ -5,49 +5,49 @@ primary_target: "web"
 related_targets: []
 ---
 
-# Surface brief — Nagoya web prototype
+# Surface brief — Nagoya component library review build
 
-- **Scope:** standalone static prototype under `web/prototype/`: global
-  navigation, homepage, beatmap browser, player profile, rankings, and a
-  component gallery.
-- **Mode:** Operate. The visitor comes to read standings, find beatmaps,
-  inspect a player, and understand the component system; the world must
-  never get in the way of the data.
-- **Audience and job:** osu!stable and osu!lazer players checking the
-  community site on desktop or phone. They scan dense competitive data,
-  recognise players and beatmaps at a glance, and move between sections
-  without hunting.
-- **Constraints:** synthetic fixtures only, clearly labelled; no backend;
-  Nagoya-real capabilities only; original artwork and emblems; no official
-  osu! assets, fonts, pink, or interface imitation; preserve the existing
-  API client, auth, models and routes untouched.
-- **Chosen direction:** **Beat Sheet** — a community rhythm-club scorebook
-  and gig-night programme printed on warm paper with limited riso inks,
-  heavy rules, rubber-stamp grades, highlighter active states and original
-  cut-paper cover art. It refuses both the generic SaaS card grid and the
-  dark neon gamer dashboard.
-- **Memorable moment:** a beat rail runs through the shell and page headers;
-  the active section sits on a highlighter swipe, and the page's featured
-  beatmap opens as a printed programme cover with difficulty beats and
-  grades stamped beside it.
-- **Unresolved decisions:** final production page migration and any backend
-  integration wait for owner approval after the prototype review.
+- **Scope:** one static page in `web/prototype/` displaying seven shared
+  components together: global navigation, page header, section tabs, beatmap
+  card, ranking row, score row, pagination.
+- **Mode:** Operate. This is a working UI library for players scanning
+  standings, scores and beatmap metadata; component clarity outranks
+  expression.
+- **Out of scope:** homepage, marketing copy, brand campaigns, additional
+  pages, backend integration, production SvelteKit migration.
+- **Audience and job:** Nagoya players and community members using the site
+  on desktop or phone. They compare dense numbers, switch sections and
+  rulesets, scan beatmap metadata and move through result pages.
+- **Pinned direction:** the owner rejected the previous Beat Sheet prototype
+  and specified a return to osu!web source-level research: dark,
+  low-saturation surfaces, section-specific color themes, compact typography,
+  familiar community navigation, reusable components, content-oriented
+  layouts, restrained borders and meaningful gameplay colors.
+- **Constraints:** synthetic fixtures only; original code, icons and avatar
+  marks; no copied upstream assets; no artificial cover artwork; no
+  decorative waveforms, numbering, monospace decoration, oversized headlines,
+  cream backgrounds, neon editorial styling or SaaS dashboards.
+- **Memorable moment:** switching the section theme retints the page header,
+  navigation underline, tabs, sorted column and pagination together while
+  gameplay colors (difficulty, grade, mods, status) stay fixed.
+- **Unresolved decisions:** owner visual review of the seven-component
+  gallery; remaining pages and backend wiring wait for approval.
 
 ## Direction contract
 
-THESIS: A rhythm-club scorebook and gig programme for a community server:
-warm paper, limited riso inks, heavy rules and stamped grades, refusing
-both the SaaS card grid and the dark neon gamer dashboard. OWN-WORLD:
-warm cream stock, aubergine ink shell, highlighter lime for active state,
-section inks (tangerine home, cobalt beatmaps, jade rankings, gold
-players), Anybody display, Bricolage Grotesque UI, Spline Sans Mono data,
-cut-paper SVG covers and non-initial player emblems. STORY: the visitor
-sees who is winning, what is worth playing and where to go next, then
-moves into a dense list without losing their place. FIRST VIEWPORT: a
-compact ink shell with brand emblem and task nav; beneath it a prototype
-strip and the front-page programme: a large featured beatmap cover and
-title on the left, server pulse and top players on the right, and a
-highlighter beat rail under the section title. FORM: grounded candidate 4
-of 7, seed c1c0e1cb. FINISH: unreviewed and undocumented is unfinished;
-this build ends with the finish review, the verdict, DESIGN.md, and every
-shipping raster carrying its provenance.
+THESIS: A practical dark rhythm-game UI library: low-saturation layered
+slate surfaces, compact system sans type, content-first rows and cards, and
+section accent colors driven from one cascading theme variable. OWN-WORLD:
+`#0f1218` page, `#171b22`/`#1e232c`/`#262c37` layered surfaces, `#29303b`
+rules, `#e6eaf0`/`#aab4c3`/`#8691a3` text, muted section accents (violet
+home, azure beatmaps, jade rankings, amber community, rose help), gameplay
+semantics for difficulty, grade, mods and status, no shadows except menus.
+STORY: the visitor can identify navigation, the current section, the active
+tab, a beatmap's difficulty range, where a player ranks, how a score
+performed and where they are in a list without reading instructions. FIRST
+VIEWPORT: compact gallery bar, short factual library heading, then the global
+navigation specimen in its stage, followed by the page header with a section
+theme switch. FORM: user-pinned direction; no concept roll. FINISH:
+unreviewed and undocumented is unfinished; this build ends with the finish
+review, the verdict, DESIGN.md, and every shipping raster carrying its
+provenance.

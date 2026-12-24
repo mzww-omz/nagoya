@@ -79,14 +79,14 @@ of cards, tabular numbers for all figures. Responsive and keyboard
 accessible (labeled inputs, tablist roles, focus outlines). No
 proprietary game assets or imitations of official interfaces.
 
-### Proposed clean-slate prototype
+### Component review build
 
-The `prototype/` directory contains a standalone, backend-free design
-prototype for the approved-for-evaluation **Beat Sheet** direction:
-`index.html`, `beatmaps.html`, `player.html`, `rankings.html` and
-`gallery.html`, all with synthetic fixtures and original SVG artwork.
-It does not import `src/` and does not call the API. Run it with the
-installed Vite:
+The `prototype/` directory contains a standalone, backend-free component
+gallery for the seven components currently in scope: global navigation,
+page header, section tabs, beatmap card, ranking row, score row and
+pagination. It uses synthetic fixtures, dark low-saturation surfaces,
+section-specific themes and original inline icons; it does not import
+`src/`, call the API or build a homepage. Run it with the installed Vite:
 
 ```sh
 cd web/prototype
@@ -95,7 +95,7 @@ cd web/prototype
 
 See `prototype/README.md`, `docs/research/web-design-direction.md` and
 the repository-root `DESIGN.md`. Production migration is blocked on
-explicit owner approval of the visual direction.
+explicit owner approval after visual review of these components.
 
 ## Known foundation limits (v0.8.0)
 
