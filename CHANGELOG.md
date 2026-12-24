@@ -11,6 +11,17 @@ v0.9.0 (`feat/v0.9.0`, not yet merged). No client-facing game protocol
 contract was modified. Full evidence:
 [docs/verification/v0.9.1-verification.md](docs/verification/v0.9.1-verification.md).
 
+### Added
+
+- **Clean-slate web design prototype — Beat Sheet** — a standalone,
+  backend-free prototype under `web/prototype/` covering global
+  navigation, homepage, beatmap browser, player profile, rankings and a
+  component gallery. Uses clearly labelled synthetic fixtures, original
+  SVG cover art and non-initial emblems, and self-hosted open-source
+  fonts. The existing SvelteKit UI, API client, auth logic and models are
+  untouched; production migration is blocked on owner approval. See
+  `docs/research/web-design-direction.md` and `DESIGN.md`.
+
 ### Fixed
 
 - **Compose deployment with PostgreSQL 18** — `compose.example.yaml`

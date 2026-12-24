@@ -67,6 +67,10 @@ proxy (see `docs/self-hosting.md`).
 
 ## Design
 
+The production interface below is the current (rejected for redesign)
+implementation, preserved on this branch for reference while the new
+direction awaits approval.
+
 Original, compact, information-dense interface: Swiss typography
 (Helvetica-style grotesque, uppercase tracked micro-labels), modern
 Metro influences (dark top bar, pivot tabs), neutral cool grays with a
@@ -74,6 +78,24 @@ single cool blue accent, near-zero border radius, thin rules instead
 of cards, tabular numbers for all figures. Responsive and keyboard
 accessible (labeled inputs, tablist roles, focus outlines). No
 proprietary game assets or imitations of official interfaces.
+
+### Proposed clean-slate prototype
+
+The `prototype/` directory contains a standalone, backend-free design
+prototype for the approved-for-evaluation **Beat Sheet** direction:
+`index.html`, `beatmaps.html`, `player.html`, `rankings.html` and
+`gallery.html`, all with synthetic fixtures and original SVG artwork.
+It does not import `src/` and does not call the API. Run it with the
+installed Vite:
+
+```sh
+cd web/prototype
+../node_modules/.bin/vite --port 4173 --host 127.0.0.1
+```
+
+See `prototype/README.md`, `docs/research/web-design-direction.md` and
+the repository-root `DESIGN.md`. Production migration is blocked on
+explicit owner approval of the visual direction.
 
 ## Known foundation limits (v0.8.0)
 

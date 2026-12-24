@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Beatmaps · Nagoya design prototype</title>
+  <meta name="description" content="Nagoya beatmap browser design prototype — synthetic fixtures only.">
+  <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/app.css">
+  <script type="module" src="assets/js/app.js"></script>
+</head>
+<body data-page="beatmaps" data-section="beatmaps">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="proto-strip"></div>
+  <header class="site-header" id="site-header"></header>
+
+  <main id="main">
+    <div class="shell">
+      <section class="page-head" aria-labelledby="beatmaps-title">
+        <div>
+          <div class="page-head__rail" data-beat-rail="20" data-beat-rail-on="8"></div>
+          <h1 id="beatmaps-title">Beatmaps</h1>
+          <p class="page-head__summary">Find a set by title, artist, mapper or mood. Every card below is an original synthetic fixture drawn for this prototype.</p>
+        </div>
+        <div class="page-head__meta">
+          <span><strong>1,284</strong> sets indexed</span>
+          <span>8 fixture sets on this page</span>
+          <span>Synthetic catalogue</span>
+        </div>
+      </section>
+
+      <section class="filter-bar" aria-label="Beatmap filters">
+        <div class="filter-bar__primary">
+          <label class="search-field">
+            <svg class="icon" aria-hidden="true"><use href="assets/img/icons.svg#icon-search"></use></svg>
+            <input id="beatmap-search" type="search" placeholder="Search title, artist, mapper or tag…" autocomplete="off" aria-label="Search beatmaps">
+          </label>
+          <div class="ruleset-tabs" id="beatmap-mode-tabs" role="tablist" aria-label="Filter by ruleset">
+            <button class="ruleset-tab is-active" type="button" role="tab" aria-selected="true" data-mode-filter="all">All modes</button>
+            <button class="ruleset-tab" type="button" role="tab" aria-selected="false" data-mode-filter="osu"><svg class="icon" aria-hidden="true"><use href="assets/img/icons.svg#icon-mode-osu"></use></svg>osu!</button>
+            <button class="ruleset-tab" type="button" role="tab" aria-selected="false" data-mode-filter="taiko"><svg class="icon" aria-hidden="true"><use href="assets/img/icons.svg#icon-mode-taiko"></use></svg>taiko</button>
+            <button class="ruleset-tab" type="button" role="tab" aria-selected="false" data-mode-filter="catch"><svg class="icon" aria-hidden="true"><use href="assets/img/icons.svg#icon-mode-catch"></use></svg>catch</button>
+            <button class="ruleset-tab" type="button" role="tab" aria-selected="false" data-mode-filter="mania"><svg class="icon" aria-hidden="true"><use href="assets/img/icons.svg#icon-mode-mania"></use></svg>mania</button>
+          </div>
+        </div>
+        <div class="filter-bar__secondary">
+          <div class="chip-row" id="beatmap-status-chips" role="group" aria-label="Filter by status">
+            <button class="filter-chip is-active" type="button" aria-pressed="true" data-status-filter="All">All</button>
+            <button class="filter-chip" type="button" aria-pressed="false" data-status-filter="Ranked">Ranked</button>
+            <button class="filter-chip" type="button" aria-pressed="false" data-status-filter="Loved">Loved</button>
+            <button class="filter-chip" type="button" aria-pressed="false" data-status-filter="Qualified">Qualified</button>
+            <button class="filter-chip" type="button" aria-pressed="false" data-status-filter="Pending">Pending</button>
+          </div>
+          <label class="select-field">Sort
+            <select id="beatmap-sort">
+              <option value="default">Catalogue order</option>
+              <option value="stars-desc">Difficulty · high to low</option>
+              <option value="stars-asc">Difficulty · low to high</option>
+              <option value="bpm-desc">BPM · high to low</option>
+              <option value="title">Title · A to Z</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <div class="results-bar">
+        <span id="results-summary">Showing synthetic sets</span>
+        <button class="results-bar__reset" id="reset-filters" type="button" hidden>Reset filters</button>
+      </div>
+
+      <div class="beatmap-grid" id="beatmap-grid"></div>
+
+      <div class="empty-state" id="beatmap-empty" hidden>
+        <span class="empty-state__mark"><svg class="icon" aria-hidden="true"><use href="assets/img/icons.svg#icon-search"></use></svg></span>
+        <div class="empty-state__copy">
+          <h2>No sets in this cut</h2>
+          <p>Try a shorter search, another ruleset, or use Reset filters above to bring the whole synthetic catalogue back.</p>
+        </div>
+      </div>
+
+      <div class="list-foot">
+        <span class="list-foot__note">Synthetic catalogue · page 1 of 161</span>
+        <div id="beatmap-pagination" data-pagination-page></div>
+        <p class="fixture-note" data-fixture-note hidden></p>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer" id="site-footer"></footer>
+</body>
+</html>

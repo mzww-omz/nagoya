@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tonight on Nagoya · Design prototype</title>
+  <meta name="description" content="Nagoya web design prototype — synthetic fixtures only.">
+  <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/app.css">
+  <script type="module" src="assets/js/app.js"></script>
+</head>
+<body data-page="home" data-section="home">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="proto-strip"></div>
+  <header class="site-header" id="site-header"></header>
+
+  <main id="main">
+    <div class="shell">
+      <section class="page-head home-intro" aria-labelledby="home-title">
+        <div>
+          <div class="page-head__rail" data-beat-rail="20" data-beat-rail-on="7"></div>
+          <h1 id="home-title">Tonight on Nagoya</h1>
+          <p class="page-head__summary">A quick look at what the community is playing, chasing and talking about. Every name, score and count below is a synthetic prototype fixture.</p>
+        </div>
+        <div class="page-head__meta">
+          <span><strong>Thursday · 24 December</strong></span>
+          <span class="status-inline"><span class="status-inline__dot"></span>Server online</span>
+          <span>Prototype data · v0.9.1</span>
+        </div>
+      </section>
+
+      <div class="front-grid" id="status">
+        <section class="feature-panel" id="featured-beatmap" aria-label="Featured beatmap"></section>
+        <aside class="pulse-panel" id="pulse-panel" aria-label="Server pulse"></aside>
+      </div>
+
+      <div class="home-columns">
+        <section aria-labelledby="recent-title">
+          <div class="section-head">
+            <h2 id="recent-title">Fresh from the board</h2>
+            <a class="section-head__link" href="player.html">mizu’s scorebook <svg class="icon" aria-hidden="true"><use href="assets/img/icons.svg#icon-arrow-right"></use></svg></a>
+          </div>
+          <div class="score-list" id="home-recent-scores"></div>
+        </section>
+
+        <section id="news" aria-labelledby="news-title">
+          <div class="section-head">
+            <h2 id="news-title">News desk</h2>
+            <span class="section-head__meta">3 updates</span>
+          </div>
+          <div class="home-news" id="home-news"></div>
+        </section>
+      </div>
+
+      <section class="home-deck" aria-labelledby="deck-title">
+        <div class="section-head">
+          <h2 id="deck-title">Beatmaps on deck</h2>
+          <a class="section-head__link" href="beatmaps.html">Browse all beatmaps <svg class="icon" aria-hidden="true"><use href="assets/img/icons.svg#icon-arrow-right"></use></svg></a>
+        </div>
+        <div class="home-deck__grid" id="home-deck"></div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer" id="site-footer"></footer>
+</body>
+</html>

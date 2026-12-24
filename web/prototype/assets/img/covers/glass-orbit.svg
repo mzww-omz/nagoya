@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-labelledby="title">
+  <title id="title">Glass Orbit — synthetic cover illustration</title>
+  <rect width="640" height="400" fill="#151433"/>
+  <circle cx="404" cy="196" r="154" fill="#f4eedf"/>
+  <path d="M404 42a154 154 0 0 1 0 308 126 154 0 0 0 0-308Z" fill="#ff6a3d"/>
+  <g fill="none" stroke-linecap="round">
+    <ellipse cx="404" cy="196" rx="260" ry="72" stroke="#5de2c2" stroke-width="10" transform="rotate(-18 404 196)"/>
+    <ellipse cx="404" cy="196" rx="304" ry="94" stroke="#d9f24a" stroke-width="3" transform="rotate(-18 404 196)" stroke-dasharray="2 16"/>
+    <path d="M54 330C156 260 248 248 344 286" stroke="#8e88c7" stroke-width="3"/>
+    <path d="M70 104C154 138 206 178 236 234" stroke="#8e88c7" stroke-width="3" stroke-dasharray="10 10"/>
+  </g>
+  <g fill="#f4eedf">
+    <path d="M88 82l7 16 16 7-16 7-7 16-7-16-16-7 16-7Z"/>
+    <path d="M206 62l4 9 9 4-9 4-4 9-4-9-9-4 9-4Z"/>
+    <path d="M574 94l5 11 11 5-11 5-5 11-5-11-11-5 11-5Z"/>
+    <circle cx="536" cy="318" r="5"/>
+    <circle cx="74" cy="256" r="4"/>
+  </g>
+  <g transform="translate(482 284) rotate(-18)">
+    <rect x="-34" y="-14" width="68" height="28" rx="4" fill="#d9f24a" stroke="#151433" stroke-width="5"/>
+    <rect x="-58" y="-6" width="24" height="12" fill="#ff6a3d" stroke="#151433" stroke-width="5"/>
+    <rect x="34" y="-6" width="24" height="12" fill="#5de2c2" stroke="#151433" stroke-width="5"/>
+    <circle cx="0" cy="0" r="8" fill="#151433"/>
+  </g>
+  <path d="M0 352h640v48H0z" fill="#ff6a3d"/>
+  <g fill="#151433">
+    <rect x="32" y="368" width="74" height="8"/>
+    <rect x="118" y="368" width="22" height="8"/>
+    <rect x="540" y="368" width="68" height="8"/>
+  </g>
+</svg>

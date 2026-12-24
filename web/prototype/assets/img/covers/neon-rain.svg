@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-labelledby="title">
+  <title id="title">Neon Rain — synthetic cover illustration</title>
+  <rect width="640" height="400" fill="#19213f"/>
+  <circle cx="514" cy="92" r="54" fill="#f4eedf"/>
+  <circle cx="534" cy="78" r="48" fill="#19213f"/>
+  <g fill="#2d396b">
+    <rect x="24" y="124" width="92" height="276"/>
+    <rect x="128" y="72" width="126" height="328"/>
+    <rect x="270" y="150" width="84" height="250"/>
+    <rect x="370" y="98" width="112" height="302"/>
+    <rect x="500" y="172" width="116" height="228"/>
+  </g>
+  <g fill="#3d5ce0">
+    <rect x="146" y="96" width="24" height="12"/>
+    <rect x="182" y="96" width="48" height="12"/>
+    <rect x="146" y="128" width="56" height="12"/>
+    <rect x="390" y="128" width="68" height="12"/>
+    <rect x="390" y="160" width="34" height="12"/>
+    <rect x="44" y="156" width="48" height="12"/>
+    <rect x="520" y="204" width="64" height="12"/>
+  </g>
+  <g fill="#9be7ff">
+    <rect x="150" y="190" width="12" height="12"/>
+    <rect x="188" y="190" width="12" height="12"/>
+    <rect x="226" y="190" width="12" height="12"/>
+    <rect x="150" y="228" width="12" height="12"/>
+    <rect x="188" y="228" width="12" height="12"/>
+    <rect x="226" y="228" width="12" height="12"/>
+    <rect x="394" y="200" width="12" height="12"/>
+    <rect x="432" y="200" width="12" height="12"/>
+    <rect x="394" y="238" width="12" height="12"/>
+    <rect x="432" y="238" width="12" height="12"/>
+    <rect x="42" y="190" width="12" height="12"/>
+    <rect x="42" y="228" width="12" height="12"/>
+    <rect x="520" y="240" width="12" height="12"/>
+    <rect x="558" y="240" width="12" height="12"/>
+  </g>
+  <g stroke="#7fd6f2" stroke-width="3" stroke-linecap="round" opacity="0.75">
+    <path d="M62 34l-18 42M118 18l-20 46M236 34l-18 42M318 20l-20 46M424 28l-18 42M574 34l-20 46M606 70l-14 32"/>
+  </g>
+  <g>
+    <path d="M280 332c14-58 44-88 86-88s72 30 86 88Z" fill="#ff6a3d"/>
+    <circle cx="366" cy="266" r="24" fill="#f4eedf"/>
+    <rect x="358" y="288" width="16" height="72" fill="#f4eedf"/>
+    <path d="M366 296v48" stroke="#ff6a3d" stroke-width="8"/>
+  </g>
+  <g fill="#d9f24a">
+    <ellipse cx="220" cy="364" rx="88" ry="8"/>
+    <ellipse cx="470" cy="376" rx="112" ry="7"/>
+    <ellipse cx="104" cy="382" rx="64" ry="5"/>
+  </g>
+  <rect x="0" y="0" width="640" height="10" fill="#d9f24a"/>
+</svg>
