@@ -442,6 +442,29 @@ async fn connect_storage(database_url: Option<&str>) -> anyhow::Result<Storage> 
     }
 }
 
+/// Read a positive-integer environment setting (v0.8.0).
+///
+/// Unlike the previous `var().ok().and_then(parse).unwrap_or(default)`
+/// pattern, a malformed value now fails startup with a clear error
+/// instead of silently falling back to the default — silent fallbacks
+/// made misconfigured production deployments hard to diagnose. `min`
+/// bounds the value (interval settings must be non-zero; a zero period
+/// panics `tokio::time::interval`).
+fn env_u64(name: &str, default: u64, min: u64) -> anyhow::Result<u64> {
+    match std::env::var(name) {
+        Ok(raw) => {
+            let value = raw.parse::<u64>().map_err(|_| {
+                anyhow::anyhow!("invalid {name}: '{raw}' is not a non-negative integer")
+            })?;
+            if value < min {
+                anyhow::bail!("invalid {name}: {value} is below the minimum {min}");
+            }
+            Ok(value)
+        }
+        Err(_) => Ok(default),
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -839,12 +862,7 @@ fn build_local_provider() -> anyhow::Result<Arc<nagoya_beatmaps::LocalDirectoryP
 /// requires the `official-api` cargo feature. `local` serves the
 /// operator's own content directory (v0.4.0).
 fn build_beatmap_provider(storage: &Storage) -> anyhow::Result<Arc<dyn BeatmapProvider>> {
-    let ttl = Duration::from_secs(
-        std::env::var("NAGOYA_BEATMAP_CACHE_TTL_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(3600),
-    );
+    let ttl = Duration::from_secs(env_u64("NAGOYA_BEATMAP_CACHE_TTL_SECS", 3600, 1)?);
     let cache = storage.beatmap_cache();
     match std::env::var("NAGOYA_BEATMAP_PROVIDER").as_deref() {
         Ok("local") => {
@@ -880,13 +898,16 @@ fn build_beatmap_provider(storage: &Storage) -> anyhow::Result<Arc<dyn BeatmapPr
                 )
             }
         }
-        _ => {
+        Ok("mock") | Err(_) => {
             warn!(
                 "using the mock beatmap provider (development): no official beatmap metadata;                  score submission will reject unknown beatmaps"
             );
             let mock = MockProvider::new(Vec::new());
             Ok(Arc::new(CachingProvider::new(mock, cache, ttl)))
         }
+        Ok(other) => anyhow::bail!(
+            "unknown NAGOYA_BEATMAP_PROVIDER '{other}' (expected mock|local|official)"
+        ),
     }
 }
 
@@ -990,16 +1011,16 @@ fn build_providers(storage: &Storage) -> anyhow::Result<BeatmapProviders> {
 /// Build a priority-ordered provider chain from a
 /// `NAGOYA_BEATMAP_PROVIDERS` list (v0.5.0).
 fn build_provider_chain(storage: &Storage, list: &str) -> anyhow::Result<BeatmapProviders> {
-    let timeout = Duration::from_secs(
-        std::env::var("NAGOYA_BEATMAP_PROVIDER_TIMEOUT_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(nagoya_beatmaps::DEFAULT_ATTEMPT_TIMEOUT.as_secs()),
-    );
-    let max_archive_bytes = std::env::var("NAGOYA_BEATMAP_MAX_ARCHIVE_BYTES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(nagoya_beatmaps::DEFAULT_MAX_ARCHIVE_BYTES);
+    let timeout = Duration::from_secs(env_u64(
+        "NAGOYA_BEATMAP_PROVIDER_TIMEOUT_SECS",
+        nagoya_beatmaps::DEFAULT_ATTEMPT_TIMEOUT.as_secs(),
+        1,
+    )?);
+    let max_archive_bytes = env_u64(
+        "NAGOYA_BEATMAP_MAX_ARCHIVE_BYTES",
+        nagoya_beatmaps::DEFAULT_MAX_ARCHIVE_BYTES as u64,
+        1024,
+    )? as usize;
     let mut members = Vec::new();
     for name in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         members.push(build_chain_member(storage, name)?);
@@ -1060,12 +1081,7 @@ fn build_chain_member(
                         "NAGOYA_OSU_CLIENT_SECRET is required for the official beatmap provider"
                     )
                 })?;
-                let ttl = Duration::from_secs(
-                    std::env::var("NAGOYA_BEATMAP_CACHE_TTL_SECS")
-                        .ok()
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(3600),
-                );
+                let ttl = Duration::from_secs(env_u64("NAGOYA_BEATMAP_CACHE_TTL_SECS", 3600, 1)?);
                 let official = nagoya_beatmaps::OfficialApiProvider::new(client_id, client_secret);
                 let limited = nagoya_beatmaps::RateLimitedProvider::new(
                     official,
@@ -1101,12 +1117,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     let database_url = std::env::var("NAGOYA_DATABASE_URL").ok();
     let storage = connect_storage(database_url.as_deref()).await?;
 
-    let session_ttl = Duration::from_secs(
-        std::env::var("NAGOYA_SESSION_TTL_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(86_400),
-    );
+    let session_ttl = Duration::from_secs(env_u64("NAGOYA_SESSION_TTL_SECS", 86_400, 60)?);
 
     let bancho_config = BanchoGatewayConfig {
         session_ttl,
@@ -1132,14 +1143,16 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         pm_friends_only: std::env::var("NAGOYA_CHAT_PM_FRIENDS_ONLY")
             .map(|v| v != "false" && v != "0")
             .unwrap_or(true),
-        message_max_len: std::env::var("NAGOYA_CHAT_MESSAGE_MAX_LEN")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(nagoya_social::DEFAULT_MESSAGE_MAX_LEN),
-        history_limit: std::env::var("NAGOYA_CHAT_HISTORY_LIMIT")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(nagoya_social::DEFAULT_HISTORY_LIMIT),
+        message_max_len: env_u64(
+            "NAGOYA_CHAT_MESSAGE_MAX_LEN",
+            nagoya_social::DEFAULT_MESSAGE_MAX_LEN as u64,
+            1,
+        )? as usize,
+        history_limit: env_u64(
+            "NAGOYA_CHAT_HISTORY_LIMIT",
+            nagoya_social::DEFAULT_HISTORY_LIMIT,
+            1,
+        )?,
         ..SocialConfig::default()
     };
     let social = Arc::new(SocialService::new(
@@ -1154,14 +1167,8 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // service), durable match results and room chat go through the
     // storage port (ADR-0016).
     let multiplayer_config = nagoya_multiplayer::MultiplayerConfig {
-        max_rooms: std::env::var("NAGOYA_MULTIPLAYER_MAX_ROOMS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(256),
-        countdown_seconds: std::env::var("NAGOYA_MULTIPLAYER_COUNTDOWN_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(5),
+        max_rooms: env_u64("NAGOYA_MULTIPLAYER_MAX_ROOMS", 256, 1)? as usize,
+        countdown_seconds: env_u64("NAGOYA_MULTIPLAYER_COUNTDOWN_SECS", 5, 1)? as i64,
         ..nagoya_multiplayer::MultiplayerConfig::default()
     };
     let multiplayer = Arc::new(nagoya_multiplayer::MultiplayerService::new(
@@ -1366,12 +1373,8 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // tokens. A single bounded task; correctness never depends on it
     // (expiry is enforced at read time) — it bounds storage growth.
     // Aborted when the server stops.
-    let maintenance_interval = Duration::from_secs(
-        std::env::var("NAGOYA_MAINTENANCE_INTERVAL_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(300),
-    );
+    let maintenance_interval =
+        Duration::from_secs(env_u64("NAGOYA_MAINTENANCE_INTERVAL_SECS", 300, 1)?);
     let maintenance_sessions = sessions.clone();
     let maintenance_tokens = storage.score_token_repository();
     let maintenance_multiplayer = multiplayer.clone();
@@ -1426,12 +1429,8 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // countdown elapsed. Hub-spawned per-countdown timers are the
     // primary driver; this task is the fallback sweeper (e.g. after a
     // timer task was lost). Bounded, aborted at shutdown.
-    let multiplayer_tick_interval = Duration::from_secs(
-        std::env::var("NAGOYA_MULTIPLAYER_TICK_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1),
-    );
+    let multiplayer_tick_interval =
+        Duration::from_secs(env_u64("NAGOYA_MULTIPLAYER_TICK_SECS", 1, 1)?);
     let tick_multiplayer = multiplayer.clone();
     let multiplayer_tick = tokio::spawn(async move {
         let mut interval = tokio::time::interval(multiplayer_tick_interval);
@@ -1468,12 +1467,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
                 scores: score_service.clone(),
                 beatmaps: beatmap_provider.clone(),
                 tokens: storage.score_token_repository(),
-                token_ttl: Duration::from_secs(
-                    std::env::var("NAGOYA_SCORE_TOKEN_TTL_SECS")
-                        .ok()
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(3600),
-                ),
+                token_ttl: Duration::from_secs(env_u64("NAGOYA_SCORE_TOKEN_TTL_SECS", 3600, 60)?),
             })
             .with_beatmaps(beatmap_provider)
             .with_social(social)
@@ -1518,17 +1512,58 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     info!(%args.bind, "nagoya server listening (bancho + lazer gateways)");
 
-    axum::serve(
+    // Graceful shutdown with a bounded drain (v0.8.0): after the
+    // signal, in-flight requests and hub connections get
+    // NAGOYA_SHUTDOWN_GRACE_SECS (default 10) to finish; the process
+    // then exits instead of hanging indefinitely on a stuck
+    // connection (previously the drain was unbounded).
+    let shutdown_grace = Duration::from_secs(env_u64("NAGOYA_SHUTDOWN_GRACE_SECS", 10, 1)?);
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = shutdown_tx.send(true);
+    });
+
+    let hub_shutdown = signalr_shutdown.clone();
+    let mut drain_rx = shutdown_rx.clone();
+    let serve = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
-        shutdown_signal().await;
+        let mut rx = shutdown_rx;
+        while !*rx.borrow() {
+            if rx.changed().await.is_err() {
+                break;
+            }
+        }
         // Notify live SignalR hub connections so they deliver their
         // shutdown event before the process exits.
-        let _ = signalr_shutdown.send(true);
-    })
-    .await?;
+        let _ = hub_shutdown.send(true);
+    });
+    let serve = std::future::IntoFuture::into_future(serve);
+    tokio::pin!(serve);
+
+    let drain_timer = async move {
+        while !*drain_rx.borrow() {
+            if drain_rx.changed().await.is_err() {
+                return;
+            }
+        }
+        tokio::time::sleep(shutdown_grace).await;
+    };
+
+    tokio::select! {
+        result = &mut serve => {
+            result?;
+        }
+        _ = drain_timer => {
+            warn!(
+                grace_secs = shutdown_grace.as_secs(),
+                "shutdown grace period elapsed with connections still open; exiting"
+            );
+        }
+    }
     maintenance.abort();
     multiplayer_tick.abort();
     info!("nagoya server stopped");
