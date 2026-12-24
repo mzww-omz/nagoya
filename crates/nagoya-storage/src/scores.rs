@@ -735,6 +735,66 @@ impl ScoreRepository for PostgresStorage {
         Ok(Page::of(items, total as u64, page))
     }
 
+    async fn global_ranking_sorted_in_country(
+        &self,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+        sort: nagoya_core::GlobalRankingSort,
+        country: nagoya_domain::CountryCode,
+        page: PageRequest,
+    ) -> Result<Page<PlayerStatistics>, StorageError> {
+        // v0.9.1: the country filter is pushed into the query (join
+        // against the stored user record) so pagination, totals and
+        // positions are computed within the filtered set. Restricted
+        // users are excluded (ADR-0008). Both sorts consider players
+        // with a weighted pp total, mirroring the unfiltered query.
+        let order = match sort {
+            nagoya_core::GlobalRankingSort::Performance => "ps.weighted_pp DESC, ps.user_id ASC",
+            nagoya_core::GlobalRankingSort::Score => "ps.ranked_score DESC, ps.user_id ASC",
+        };
+        let sql = format!(
+            "SELECT ps.* FROM player_statistics ps
+             JOIN users u ON u.id = ps.user_id
+             WHERE ps.ruleset = $1 AND ps.category = $2 AND ps.partition = $3
+               AND ps.weighted_pp > 0
+               AND u.country_code = $4 AND NOT u.restricted
+             ORDER BY {order}
+             LIMIT $5 OFFSET $6"
+        );
+        let rows = sqlx::query(&sql)
+            .bind(ruleset.lazer_short_name())
+            .bind(category.as_str())
+            .bind(partition.as_str())
+            .bind(country.as_str())
+            .bind(i64::from(page.limit))
+            .bind(i64::from(page.offset))
+            .fetch_all(self.pool())
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        let total: i64 = sqlx::query(
+            "SELECT COUNT(*) AS n FROM player_statistics ps
+             JOIN users u ON u.id = ps.user_id
+             WHERE ps.ruleset = $1 AND ps.category = $2 AND ps.partition = $3
+               AND ps.weighted_pp > 0
+               AND u.country_code = $4 AND NOT u.restricted",
+        )
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .bind(country.as_str())
+        .fetch_one(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?
+        .try_get("n")
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        let items = rows
+            .iter()
+            .map(map_stats_row)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Page::of(items, total as u64, page))
+    }
+
     async fn users_with_scores(
         &self,
         ruleset: nagoya_domain::Ruleset,

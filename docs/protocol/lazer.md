@@ -355,9 +355,30 @@ parameter; osu-web also reads `cursor[page]`); osu-web
 `RankingController@index` (page size 50, `{ranking, total, cursor:
 {page}}`). `performance` sorts by weighted pp, `score` by ranked
 score; both consider players with a weighted pp total (osu-web's
-`rank_score > 0` filter). `country` (and charts/kudosu/team) answer
-404 — Nagoya stores no country/spotlight/kudosu/team data;
-`?country=`/`filter=`/`variant=` answer 400 (fail closed).
+`rank_score > 0` filter). The `country` *ranking type* (and
+charts/kudosu/team) answers 404 — Nagoya stores no country-vs-country
+aggregation, spotlight, kudosu or team data; `filter=`/`variant=`
+answer 400 (fail closed).
+
+**Country filter (v0.9.0, pushdown v0.9.1):** `?country=XX` filters
+the performance/score rankings to users who selected that ISO 3166-1
+alpha-2 code (optional, user-controlled via `PUT /api/v2/auth/country`;
+never inferred from IP — no mandatory geolocation). Invalid codes
+answer 400. Semantics:
+
+- The filter is evaluated in the storage query (join against the
+  stored user record), so `total`, pagination (`page`/`cursor[page]`)
+  and ordering are computed **within the filtered set** — page 2
+  continues after the last matching user of page 1, not after global
+  offset 50.
+- Entries keep their stored `global_rank` (their position in the
+  unfiltered global ranking); when the filter is active each entry
+  also carries `country_rank`, the 1-based position within the
+  country-filtered ordering (`(page-1)*50 + index + 1`).
+- Restricted users are excluded from country-filtered rankings
+  (ADR-0008: treated as nonexistent).
+- Persistence: migration 0018 (`users.country_code` + format CHECK +
+  partial index).
 
 ### Score details — `GET /api/v2/scores/{score}`
 

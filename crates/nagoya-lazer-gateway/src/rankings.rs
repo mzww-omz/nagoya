@@ -17,11 +17,16 @@
 //! bucket the leaderboards use). Since v0.9.0 the `country` query
 //! parameter filters rankings to users who selected that ISO 3166-1
 //! alpha-2 country code (user-controlled, optional; never inferred
-//! from IP). The filter is applied at the gateway layer over the
-//! stored user records — a storage-level pushdown is a known
-//! performance follow-up for large datasets. `filter=friends` and
-//! `variant` likewise fail closed with 400 — Nagoya cannot evaluate
-//! them honestly.
+//! from IP). Since v0.9.1 the filter is pushed into the storage
+//! query, so pagination, totals and positions are computed within
+//! the filtered set. Semantics (documented in
+//! `docs/protocol/lazer.md`): entries keep their stored
+//! `global_rank`; when a country filter is active the response also
+//! carries `country_rank`, the 1-based position within the
+//! country-filtered ordering, and `total` counts only matching
+//! users. Restricted users are excluded from country-filtered
+//! rankings (ADR-0008). `filter=friends` and `variant` likewise
+//! fail closed with 400 — Nagoya cannot evaluate them honestly.
 
 use std::sync::Arc;
 
@@ -137,16 +142,36 @@ pub async fn get_rankings(
         Ok(request) => request,
         Err(_) => return error_response(StatusCode::BAD_REQUEST, "invalid page"),
     };
-    let result = match ranking
-        .global_ranking_sorted(
-            ruleset,
-            RankingCategory::Vanilla,
-            RankingPartition::Lazer,
-            sort,
-            page_request,
-        )
-        .await
-    {
+    // v0.9.1: the country filter is pushed into the storage query so
+    // pagination, totals and positions are computed within the
+    // filtered set (the v0.9.0 gateway-layer post-filter produced
+    // incorrect pages and totals).
+    let result = match country_filter {
+        Some(country) => {
+            ranking
+                .global_ranking_sorted_in_country(
+                    ruleset,
+                    RankingCategory::Vanilla,
+                    RankingPartition::Lazer,
+                    sort,
+                    country,
+                    page_request,
+                )
+                .await
+        }
+        None => {
+            ranking
+                .global_ranking_sorted(
+                    ruleset,
+                    RankingCategory::Vanilla,
+                    RankingPartition::Lazer,
+                    sort,
+                    page_request,
+                )
+                .await
+        }
+    };
+    let result = match result {
         Ok(result) => result,
         Err(err) => {
             debug!(%err, "global ranking query failed");
@@ -155,19 +180,17 @@ pub async fn get_rankings(
     };
 
     let mut entries = Vec::with_capacity(result.items.len());
-    for stats in &result.items {
+    for (index, stats) in result.items.iter().enumerate() {
         let mut entry = crate::models::statistics_json(stats);
         if let Ok(Some(user)) = state.accounts.find_user(stats.user_id).await {
             if !user.restricted {
-                // Apply the country filter (v0.9.0): skip users whose
-                // selected country does not match the filter.
-                if let Some(filter) = country_filter {
-                    if user.country_code != Some(filter) {
-                        continue;
-                    }
-                }
                 entry["user"] = crate::models::user_compact_json(&state, &user);
             }
+        }
+        // v0.9.1: the 1-based position within the country-filtered
+        // ordering (entries keep their stored global_rank).
+        if country_filter.is_some() {
+            entry["country_rank"] = json!(offset as u64 + index as u64 + 1);
         }
         entries.push(entry);
     }

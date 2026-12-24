@@ -679,12 +679,66 @@ async fn rankings_are_paginated_and_sorted() {
     // Unsupported types and filters fail closed.
     let response = server.get("/api/v2/rankings/osu/country", None).await;
     assert_eq!(response.status, 404);
-    // v0.9.0: the `country` filter IS supported (user-selected ISO
-    // codes); it returns 200 with a (possibly filtered) ranking.
+
+    // v0.9.0+: the `country` filter is supported (user-selected ISO
+    // codes). v0.9.1: it is pushed into the storage query, so the
+    // total, pagination and positions are computed within the
+    // filtered set and entries carry `country_rank`.
+    server
+        .state
+        .accounts
+        .set_country(alice, nagoya_domain::CountryCode::parse("US"))
+        .await
+        .unwrap();
+    server
+        .state
+        .accounts
+        .set_country(bob, nagoya_domain::CountryCode::parse("NL"))
+        .await
+        .unwrap();
+
     let response = server
         .get("/api/v2/rankings/osu/performance?country=US", None)
         .await;
     assert_eq!(response.status, 200);
+    let body = response.json();
+    assert_eq!(body["total"], 1, "total counts only matching users");
+    let ranking = body["ranking"].as_array().unwrap();
+    assert_eq!(ranking.len(), 1);
+    assert_eq!(ranking[0]["user"]["username"], "rank-alice");
+    assert_eq!(ranking[0]["country_rank"], 1);
+    assert!(
+        ranking[0]["global_rank"].is_number(),
+        "entries keep their global rank"
+    );
+
+    // Page 2 of a one-user country ranking is empty (pagination within
+    // the filtered set, not a post-filtered global page).
+    let response = server
+        .get("/api/v2/rankings/osu/performance?country=US&page=2", None)
+        .await;
+    let body = response.json();
+    assert_eq!(body["ranking"].as_array().unwrap().len(), 0);
+    assert_eq!(body["total"], 1);
+    assert!(body["cursor"].is_null());
+
+    // NL: bob only.
+    let response = server
+        .get("/api/v2/rankings/osu/performance?country=NL", None)
+        .await;
+    let body = response.json();
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["ranking"][0]["user"]["username"], "rank-bob");
+    assert_eq!(body["ranking"][0]["country_rank"], 1);
+
+    // A country with no users: empty, honest total.
+    let response = server
+        .get("/api/v2/rankings/osu/performance?country=DE", None)
+        .await;
+    let body = response.json();
+    assert_eq!(body["total"], 0);
+    assert_eq!(body["ranking"].as_array().unwrap().len(), 0);
+
     // Invalid country codes are rejected.
     let response = server
         .get("/api/v2/rankings/osu/performance?country=XX", None)

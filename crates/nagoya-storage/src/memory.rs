@@ -799,6 +799,61 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
         Ok(nagoya_ranking::Page::of(items, total, page))
     }
 
+    async fn global_ranking_sorted_in_country(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        sort: nagoya_core::GlobalRankingSort,
+        country: nagoya_domain::CountryCode,
+        page: nagoya_ranking::PageRequest,
+    ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, nagoya_core::StorageError>
+    {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matches: Vec<nagoya_domain::PlayerStatistics> = inner
+            .statistics
+            .values()
+            .filter(|stats| {
+                if stats.ruleset != ruleset
+                    || stats.category != category
+                    || stats.partition != partition
+                    || stats.weighted_pp <= 0.0
+                {
+                    return false;
+                }
+                // Country filter + restricted exclusion (ADR-0008),
+                // resolved against the stored user record.
+                match inner.users_by_id.get(&stats.user_id.get()) {
+                    Some(row) => {
+                        !row.user.restricted && row.user.country_code == Some(country)
+                    }
+                    None => false,
+                }
+            })
+            .cloned()
+            .collect();
+        match sort {
+            nagoya_core::GlobalRankingSort::Performance => matches.sort_by(|a, b| {
+                b.weighted_pp
+                    .partial_cmp(&a.weighted_pp)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.user_id.cmp(&b.user_id))
+            }),
+            nagoya_core::GlobalRankingSort::Score => matches.sort_by(|a, b| {
+                b.ranked_score
+                    .cmp(&a.ranked_score)
+                    .then_with(|| a.user_id.cmp(&b.user_id))
+            }),
+        }
+        let total = matches.len() as u64;
+        let items = matches
+            .into_iter()
+            .skip(page.offset as usize)
+            .take(page.limit as usize)
+            .collect();
+        Ok(nagoya_ranking::Page::of(items, total, page))
+    }
+
     async fn users_with_scores(
         &self,
         ruleset: nagoya_domain::Ruleset,

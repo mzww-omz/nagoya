@@ -176,6 +176,29 @@ impl RankingService {
             .await?)
     }
 
+    /// The global ranking within a bucket filtered to users who selected
+    /// the given country (v0.9.1: storage-level pushdown; pagination and
+    /// totals are computed within the filtered set). Entries keep their
+    /// stored `global_rank`; the country-specific position is the
+    /// 1-based index in the filtered ordering.
+    pub async fn global_ranking_sorted_in_country(
+        &self,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+        sort: GlobalRankingSort,
+        country: nagoya_domain::CountryCode,
+        page: PageRequest,
+    ) -> Result<Page<PlayerStatistics>, RankingError> {
+        if !category.supports(ruleset) {
+            return Err(RankingError::UnsupportedCategory { category, ruleset });
+        }
+        Ok(self
+            .scores
+            .global_ranking_sorted_in_country(ruleset, category, partition, sort, country, page)
+            .await?)
+    }
+
     /// A per-user score listing (v0.5.0): best / recent / firsts /
     /// pinned over the score repository.
     pub async fn user_scores(&self, query: &UserScoresQuery) -> Result<Page<Score>, RankingError> {

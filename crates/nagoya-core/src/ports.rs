@@ -451,6 +451,24 @@ pub trait ScoreRepository: Send + Sync {
         }
     }
 
+    /// The global ranking within a bucket filtered to users who selected
+    /// the given country code (v0.9.1: storage-level pushdown of the
+    /// country filter, so pagination, totals and positions are computed
+    /// within the filtered set rather than post-filtering a global
+    /// page). Restricted users are excluded, mirroring the social
+    /// semantics (ADR-0008). Semantics: entries keep their stored
+    /// `global_rank`; the position within the country ranking is the
+    /// 1-based index in this ordering (`page.offset + index + 1`).
+    async fn global_ranking_sorted_in_country(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        sort: GlobalRankingSort,
+        country: nagoya_domain::CountryCode,
+        page: nagoya_ranking::PageRequest,
+    ) -> Result<nagoya_ranking::Page<nagoya_domain::PlayerStatistics>, StorageError>;
+
     /// All user IDs with at least one accepted score in a bucket
     /// (input to full-ranking recalculation), sorted ascending.
     async fn users_with_scores(
