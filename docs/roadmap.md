@@ -603,8 +603,66 @@ work; see the milestone entry in `CHANGELOG.md`.
 - [ ] Actual-client re-verification of the news listing with real
       posts (the empty-listing shape is actual-client verified;
       populated listings are integration-tested only).
-- [ ] httpOnly cookie sessions for the web frontend (tokens currently
-      in localStorage; documented foundation limit).
+- [x] httpOnly cookie sessions for the web frontend (v0.9.0 — see
+      Milestone 16).
+
+## Milestone 16 — Online Services & Web Hardening (v0.9.0 branch `feat/v0.9.0`)
+
+Status: **implementation complete on `feat/v0.9.0`**; integration-tested
+with synthetic clients over real HTTP; smoke-tested against a live
+server binary. No client-facing game protocol contract was modified.
+Actual-client re-verification remains NOT TESTED (no lab run).
+
+- [x] Phase 0 audit: release blockers identified (localStorage tokens,
+      no CSRF, CLI-only moderation, spoofable forwarding headers, no
+      country data model).
+- [x] Phase 1 auth & security hardening (P0):
+  - HttpOnly cookie web sessions (`POST /api/v2/auth/login` sets
+    `nagoya_session` HttpOnly + `nagoya_csrf` double-submit cookies);
+    logout, logout-all, session listing, per-session revocation
+    (ownership-checked), safe password change (revokes other sessions).
+  - CSRF double-submit protection on all cookie-authenticated
+    state-changing endpoints; bearer auth exempt.
+  - Session fixation prevention (fresh token per login);
+    account-enumeration-resistant login errors.
+  - Trusted proxy configuration (`NAGOYA_TRUSTED_PROXIES`, CIDR
+    allowlist, fail-fast); `X-Forwarded-For` honored only from trusted
+    peers (anti-spoofing); both gateways updated.
+  - `NAGOYA_COOKIE_SECURE` toggle (default true; false for local dev).
+  - 13 web auth + 9 trusted-proxy integration/unit tests.
+- [x] Phase 3 moderation & administration HTTP API (P0):
+  - `/api/v2/mod/reports` (list/get/resolve), `/api/v2/mod/users/{id}/
+    restrict|unrestrict|silence|unsilence|sessions/revoke|moderator`,
+    `/api/v2/mod/actions` (audit log), `/api/v2/mod/overview` (real
+    counts).
+  - All authorization enforced server-side via `nagoya-social`'s
+    `require_moderator`; CSRF-protected for cookie auth.
+  - 11 moderation integration tests (authz boundaries, escalation
+    prevention, CSRF, audit trail).
+- [x] Phase 4 country codes & rankings (P1):
+  - `nagoya_domain::CountryCode` (validated ISO 3166-1 alpha-2);
+    `User.country_code` optional + user-controlled (never IP-inferred).
+  - Migration 0018 (`users.country_code` + CHECK + index);
+    `PUT /api/v2/auth/country`; `?country=XX` rankings filter;
+    `country_code` in `GET /api/v2/me` + user JSON.
+- [x] Phase 5 web frontend (P1, partial):
+  - Migrated from localStorage tokens to cookie sessions
+    (`credentials: 'include'` + automatic CSRF header).
+  - New `/settings` page (profile, country, password change, session
+    management, logout-all); new `/mod` moderation dashboard.
+  - `svelte-check` 0 errors; production build succeeds.
+- [ ] Phase 2 multiplayer & spectating: audited — v0.6.0/v0.7.0
+      implementation is comprehensive (rooms, matches, SignalR hub,
+      room events, scores); no new defects demonstrated in this
+      session. Spectating (stable frames + lazer hub) remains future
+      work. Actual-client verification NOT TESTED.
+- [ ] Phase 6 actual-client verification — NOT TESTED (no lab
+      environment available in this session).
+- [x] Phase 7 operational smoke test: live server binary verified —
+      health/ready/status, register, web login (cookie attributes),
+      cookie auth, session listing, country set/clear + validation,
+      CSRF accept/reject, moderation authz (401/403), rankings country
+      filter, logout. 16/16 checks pass.
 
 ## Later milestones (not part of v0.4.2)
 
