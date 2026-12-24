@@ -83,6 +83,14 @@ pub trait UserRepository: Send + Sync {
         limit: u32,
         offset: u32,
     ) -> Result<(Vec<User>, u64), StorageError>;
+
+    /// Update a user's credential hash (v0.9.0: password change).
+    /// Returns `Ok(false)` when the user does not exist.
+    async fn update_credential(
+        &self,
+        user_id: UserId,
+        credential_hash: &str,
+    ) -> Result<bool, StorageError>;
 }
 
 /// Persistence port for player sessions.
@@ -133,6 +141,18 @@ pub trait SessionRepository: Send + Sync {
 
     /// Delete sessions expired before `now`. Returns the number removed.
     async fn delete_expired_sessions(&self, now: Timestamp) -> Result<u64, StorageError>;
+
+    /// List all sessions belonging to a user (any state), newest first
+    /// (v0.9.0: web session management UI). Bounded by `limit`.
+    async fn list_sessions_by_user(
+        &self,
+        user_id: UserId,
+        limit: u32,
+    ) -> Result<Vec<PlayerSession>, StorageError>;
+
+    /// Revoke all active sessions of a user. Returns the number revoked
+    /// (v0.9.0: logout-all / admin session revocation).
+    async fn revoke_all_user_sessions(&self, user_id: UserId) -> Result<u64, StorageError>;
 }
 
 /// The statistics effects of a recorded score, applied in the same

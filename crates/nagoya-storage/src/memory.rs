@@ -268,6 +268,19 @@ impl UserRepository for MemoryStorage {
             .collect();
         Ok((users, total))
     }
+
+    async fn update_credential(
+        &self,
+        user_id: UserId,
+        credential_hash: &str,
+    ) -> Result<bool, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(row) = inner.users_by_id.get_mut(&user_id.get()) else {
+            return Ok(false);
+        };
+        row.credential_hash = credential_hash.to_owned();
+        Ok(true)
+    }
 }
 
 #[async_trait]
@@ -401,6 +414,46 @@ impl SessionRepository for MemoryStorage {
                 if let Some(refresh) = row.refresh_token_digest {
                     inner.session_id_by_refresh_digest.remove(&refresh);
                 }
+            }
+        }
+        Ok(count)
+    }
+
+    async fn list_sessions_by_user(
+        &self,
+        user_id: UserId,
+        limit: u32,
+    ) -> Result<Vec<PlayerSession>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sessions: Vec<PlayerSession> = inner
+            .sessions_by_id
+            .values()
+            .filter(|row| row.session.user_id == user_id)
+            .map(|row| row.session.clone())
+            .collect();
+        // Newest first (by created_at, then id descending for stability).
+        sessions.sort_by(|a, b| {
+            b.created_at
+                .unix()
+                .cmp(&a.created_at.unix())
+                .then(b.id.0.cmp(&a.id.0))
+        });
+        sessions.truncate(limit as usize);
+        Ok(sessions)
+    }
+
+    async fn revoke_all_user_sessions(&self, user_id: UserId) -> Result<u64, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let ids: Vec<u64> = inner
+            .sessions_by_id
+            .values()
+            .filter(|row| row.session.user_id == user_id && row.session.state == SessionState::Active)
+            .map(|row| row.session.id.0)
+            .collect();
+        let count = ids.len() as u64;
+        for id in ids {
+            if let Some(row) = inner.sessions_by_id.get_mut(&id) {
+                row.session.state = SessionState::Revoked;
             }
         }
         Ok(count)

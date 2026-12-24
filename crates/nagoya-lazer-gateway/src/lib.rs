@@ -40,6 +40,7 @@ pub mod scores;
 pub mod signalr;
 mod users;
 mod web;
+mod web_auth;
 
 pub use clients::{ClientAuthError, ClientConfigError, ClientRegistry, OAuthClient, OAuthGrant};
 pub use oauth::LazerGatewayState;
@@ -323,6 +324,19 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // status (Nagoya-defined contract; docs/protocol/lazer.md +
         // /api/v2/openapi.json).
         .route("/api/v2/status", get(web::status))
+        // Web session authentication (v0.9.0): HttpOnly cookie sessions
+        // with CSRF protection, replacing localStorage bearer tokens.
+        // Nagoya-defined contracts (docs/protocol/lazer.md).
+        .route("/api/v2/auth/login", post(web_auth::web_login))
+        .route("/api/v2/auth/logout", post(web_auth::web_logout))
+        .route("/api/v2/auth/logout-all", post(web_auth::web_logout_all))
+        .route("/api/v2/auth/sessions", get(web_auth::list_sessions))
+        .route(
+            "/api/v2/auth/sessions/{session_id}",
+            axum::routing::delete(web_auth::revoke_session),
+        )
+        .route("/api/v2/auth/password", post(web_auth::change_password))
+        .route("/api/v2/auth/me", get(web_auth::web_me))
         // Curated OpenAPI document for the web platform surface
         // (v0.8.0).
         .route("/api/v2/openapi.json", get(openapi::openapi))

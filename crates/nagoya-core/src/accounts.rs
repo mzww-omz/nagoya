@@ -221,4 +221,51 @@ impl AccountService {
         }
         Ok(self.users.search_users(query, limit, offset).await?)
     }
+
+    /// Change a user's password (v0.9.0: safe password change flow).
+    ///
+    /// Verifies the current credential against the stored hash before
+    /// replacing it. The credential kind is preserved (a raw-password
+    /// account stays raw-password; a stable-MD5 account cannot change
+    /// its password through this flow — stable credentials are
+    /// operator-provisioned per ADR-0005).
+    ///
+    /// Returns [`AuthError::InvalidCredentials`] when the current
+    /// password is wrong or the account's credential kind is not
+    /// [`CredentialKind::RawPassword`].
+    pub async fn change_password(
+        &self,
+        user_id: nagoya_domain::UserId,
+        current_credential: &str,
+        new_credential: &str,
+    ) -> Result<(), AuthError> {
+        let Some(stored) = self.users.find_user_by_id(user_id).await? else {
+            return Err(AuthError::InvalidCredentials);
+        };
+        if stored.user.credential_kind != CredentialKind::RawPassword {
+            // Stable-MD5 accounts are operator-provisioned; their
+            // credential is the client-side digest, not a user-chosen
+            // password (ADR-0005).
+            return Err(AuthError::InvalidCredentials);
+        }
+        let ok = self
+            .hasher
+            .verify(current_credential, &stored.credential_hash)
+            .map_err(|e| AuthError::Verification(e.to_string()))?;
+        if !ok {
+            return Err(AuthError::InvalidCredentials);
+        }
+        CredentialKind::RawPassword
+            .validate_format(new_credential)
+            .map_err(|e| AuthError::Verification(e.to_string()))?;
+        let new_hash = self
+            .hasher
+            .hash(new_credential)
+            .map_err(|e| AuthError::Verification(e.to_string()))?;
+        let updated = self.users.update_credential(user_id, &new_hash).await?;
+        if !updated {
+            return Err(AuthError::InvalidCredentials);
+        }
+        Ok(())
+    }
 }

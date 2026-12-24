@@ -236,6 +236,13 @@ impl BanchoGatewayState {
         self
     }
 
+    /// Set the trusted reverse-proxy ranges for client IP extraction
+    /// (v0.9.0). See [`nagoya_auth::TrustedProxies`].
+    pub fn with_trusted_proxies(mut self, proxies: nagoya_auth::TrustedProxies) -> Self {
+        self.trusted_proxies = proxies;
+        self
+    }
+
     fn note_activity(&self, session_id: nagoya_domain::SessionId, user_id: UserId) {
         let mut activity = self.activity.lock().unwrap_or_else(|e| e.into_inner());
         activity

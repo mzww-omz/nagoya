@@ -255,6 +255,20 @@ impl UserRepository for PostgresStorage {
             .map_err(StorageError::from)?;
         Ok((users, total as u64))
     }
+
+    async fn update_credential(
+        &self,
+        user_id: UserId,
+        credential_hash: &str,
+    ) -> Result<bool, StorageError> {
+        let result = sqlx::query("UPDATE users SET credential_hash = $2 WHERE id = $1")
+            .bind(user_id.get())
+            .bind(credential_hash)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(result.rows_affected() == 1)
+    }
 }
 
 #[async_trait]
@@ -374,6 +388,38 @@ impl SessionRepository for PostgresStorage {
             .execute(&self.pool)
             .await
             .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(result.rows_affected())
+    }
+
+    async fn list_sessions_by_user(
+        &self,
+        user_id: UserId,
+        limit: u32,
+    ) -> Result<Vec<PlayerSession>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT id, user_id, client_kind, client_version, state, created_at, last_seen_at, expires_at \
+             FROM sessions WHERE user_id = $1 \
+             ORDER BY created_at DESC, id DESC LIMIT $2",
+        )
+        .bind(user_id.get() as i64)
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        rows.iter()
+            .map(map_session_row)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
+    }
+
+    async fn revoke_all_user_sessions(&self, user_id: UserId) -> Result<u64, StorageError> {
+        let result = sqlx::query(
+            "UPDATE sessions SET state = 'revoked' WHERE user_id = $1 AND state = 'active'",
+        )
+        .bind(user_id.get() as i64)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
         Ok(result.rows_affected())
     }
 }

@@ -1298,6 +1298,21 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // beatmap/ranking services needed by the actual-client stable web
     // endpoints (osu-getbeatmapinfo, osu-osz2-getscores, and since v0.4.3
     // score submission).
+    // v0.9.0: trusted reverse-proxy ranges for client IP extraction.
+    let trusted_proxies = match std::env::var("NAGOYA_TRUSTED_PROXIES") {
+        Ok(list) => nagoya_auth::TrustedProxies::parse(&list)
+            .map_err(|e| anyhow::anyhow!("invalid NAGOYA_TRUSTED_PROXIES: {e}"))?,
+        Err(_) => {
+            info!("NAGOYA_TRUSTED_PROXIES unset: forwarding headers ignored (direct peer IP authoritative)");
+            nagoya_auth::TrustedProxies::default()
+        }
+    };
+    // v0.9.0: cookie Secure attribute (disable for local HTTP dev).
+    let cookie_secure = match std::env::var("NAGOYA_COOKIE_SECURE") {
+        Ok(value) => value != "false" && value != "0",
+        Err(_) => true,
+    };
+
     let mut bancho_state = BanchoGatewayState::new(
         accounts.clone(),
         sessions.clone(),
@@ -1308,7 +1323,8 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     .with_multiplayer(multiplayer.clone())
     .with_beatmaps(beatmap_provider.clone())
     .with_ranking(ranking_service.clone())
-    .with_scores(score_service.clone());
+    .with_scores(score_service.clone())
+    .with_trusted_proxies(trusted_proxies.clone());
     if let Some(replays) = &replay_service {
         bancho_state = bancho_state.with_replays(replays.clone());
     }
@@ -1505,10 +1521,15 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             Storage::Memory(_) => "memory",
             Storage::Postgres(_) => "postgresql",
         });
-        match std::env::var("NAGOYA_REGISTRATION_ENABLED") {
+        let state = match std::env::var("NAGOYA_REGISTRATION_ENABLED") {
             Ok(value) => state.with_registration_enabled(value != "false" && value != "0"),
             Err(_) => state,
-        }
+        };
+        // v0.9.0: trusted proxies + cookie Secure attribute.
+        let state = state
+            .with_trusted_proxies(trusted_proxies.clone())
+            .with_cookie_secure(cookie_secure);
+        state
     };
 
     let app = axum::Router::new()
