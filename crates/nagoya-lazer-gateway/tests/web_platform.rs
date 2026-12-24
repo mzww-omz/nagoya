@@ -272,3 +272,69 @@ async fn get_users_lookup_still_works_on_the_shared_path() {
     // rejected honestly rather than treated as registration.
     assert_eq!(response.status, 401);
 }
+
+#[tokio::test]
+async fn openapi_document_serves_the_web_platform_surface() {
+    let server = TestServer::start(|s| s).await;
+    let response = server.get("/api/v2/openapi.json").await;
+    assert_eq!(response.status, 200);
+    let json = response.json();
+    assert_eq!(json["openapi"].as_str(), Some("3.0.3"));
+    assert_eq!(json["info"]["title"].as_str(), Some("Nagoya API"));
+    assert!(json["info"]["version"].as_str().is_some());
+
+    // The core web platform endpoints are documented.
+    let paths = json["paths"].as_object().expect("paths object");
+    for path in [
+        "/api/v2/status",
+        "/api/v2/users",
+        "/api/v2/users/{user}",
+        "/api/v2/users/{user}/scores/{type}",
+        "/api/v2/search",
+        "/api/v2/rankings/{mode}/{type}",
+        "/api/v2/beatmapsets/search",
+        "/api/v2/rooms",
+        "/api/v2/news",
+        "/api/v2/news/{id}",
+        "/api/v2/reports",
+        "/oauth/token",
+    ] {
+        assert!(paths.contains_key(path), "missing documented path {path}");
+    }
+    // Registration is documented on the shared users path.
+    assert!(paths["/api/v2/users"].get("post").is_some());
+    assert!(paths["/api/v2/users"].get("get").is_some());
+
+    // Every $ref resolves to a defined schema.
+    let schemas = json["components"]["schemas"].as_object().expect("schemas");
+    let mut refs = Vec::new();
+    collect_refs(&json, &mut refs);
+    for reference in refs {
+        let name = reference
+            .strip_prefix("#/components/schemas/")
+            .expect("local schema ref");
+        assert!(schemas.contains_key(name), "unresolved ref {reference}");
+    }
+}
+
+fn collect_refs(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                if k == "$ref" {
+                    if let Some(r) = v.as_str() {
+                        out.push(r.to_owned());
+                    }
+                } else {
+                    collect_refs(v, out);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_refs(item, out);
+            }
+        }
+        _ => {}
+    }
+}

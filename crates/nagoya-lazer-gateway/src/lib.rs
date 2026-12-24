@@ -32,6 +32,7 @@ mod misc;
 mod models;
 mod notifications_ws;
 mod oauth;
+mod openapi;
 mod params;
 mod rankings;
 mod rooms;
@@ -322,6 +323,9 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // status (Nagoya-defined contract; docs/protocol/lazer.md +
         // /api/v2/openapi.json).
         .route("/api/v2/status", get(web::status))
+        // Curated OpenAPI document for the web platform surface
+        // (v0.8.0).
+        .route("/api/v2/openapi.json", get(openapi::openapi))
         .merge(signalr::router())
         .with_state(state)
 }
