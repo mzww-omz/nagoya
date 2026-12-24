@@ -147,26 +147,24 @@ fn map_service_error(err: &MultiplayerError) -> Response {
     }
 }
 
-/// Resolve the optional viewer session for public endpoints. Missing
-/// or invalid credentials yield `None` (anonymous), never an error.
+/// Resolve the optional viewer session for public endpoints from a
+/// bearer token or the browser's HttpOnly session cookie. Missing,
+/// invalid or expired credentials yield `None` (anonymous), never an
+/// error.
 async fn optional_session(
     state: &LazerGatewayState,
     headers: &HeaderMap,
 ) -> Option<nagoya_domain::PlayerSession> {
-    let header = headers.get(axum::http::header::AUTHORIZATION)?;
-    let raw = header.to_str().ok()?.strip_prefix("Bearer ")?;
-    let token = nagoya_auth::SessionToken::parse(raw)?;
-    match state.sessions.resolve(&token).await {
-        Ok(Some(session)) => {
-            if let Some(social) = &state.social {
-                social
-                    .router()
-                    .register_session(session.id, session.user_id);
-            }
-            Some(session)
-        }
-        _ => None,
+    let session = crate::web_auth::resolve_optional_session(state, headers)
+        .await
+        .ok()
+        .flatten()?;
+    if let Some(social) = &state.social {
+        social
+            .router()
+            .register_session(session.id, session.user_id);
     }
+    Some(session)
 }
 
 /// `GET /api/v2/rooms` — room discovery.

@@ -255,7 +255,12 @@ The actual client discovers and imports beatmaps through:
   nested beatmapset metadata (v0.7.0 follow-up; needed for multiplayer
   room/playlist beatmap rendering).
 - `GET /api/v2/beatmaps/{id}/scores` — leaderboards (`type=global` etc.);
-  rendered in the actual client after submission (v0.4.0).
+  rendered in the actual client after submission (v0.4.0). Read-only
+  authentication accepts a bearer token or the first-party web
+  platform's `nagoya_session` HttpOnly cookie (`web_auth::resolve_auth`,
+  no CSRF requirement for a safe GET). The viewer's personal best is
+  returned as `user_score` when present; no new response fields or
+  shape changes are introduced for game clients.
 
 Content source: the operator-configured local provider
 (`NAGOYA_BEATMAP_PROVIDER=local`, `NAGOYA_BEATMAPS_DIR`) serves the
@@ -422,8 +427,11 @@ viewer's real pin state for their own scores. Persistence: migration
 ### Multiplayer rooms — `GET /api/v2/rooms`, `GET /api/v2/rooms/{id}`
 
 Contract: osu-web `Multiplayer\RoomsController@index/@show` (bare array
-at the current API version; direct room object for show). Bearer
-required. Since v0.6.0 the endpoints are backed by the shared
+at the current API version; direct room object for show). Public with
+an optional viewer (bearer token or the web platform's
+`nagoya_session` HTTP-only cookie on read-only discovery/details);
+anonymous callers see public rooms, while a viewer personalizes
+private-room visibility. Since v0.6.0 the endpoints are backed by the shared
 `nagoya-multiplayer` service: discovery with `mode`/`status` filters
 (fail-closed on unknown values), details, private rooms hidden from
 non-participants. JSON shape per ppy/osu @ `88a1332` `Room.cs` and
@@ -514,6 +522,20 @@ keeps the pinned client's `GetNewsResponse` shape (`news_posts`,
   `navigation` includes are not produced (no HTML pipeline).
 - Without a news service attached, the listing answers the pre-v0.8.0
   honest empty shape (actual-client verified with the pinned client).
+
+### Web session cookie on read-only client endpoints (web UI overhaul)
+
+The first-party web frontend authenticates with the HttpOnly
+`nagoya_session` cookie. Read-only game-client endpoints that need an
+optional or required viewer (`GET /api/v2/beatmaps/{id}/scores`, room
+discovery/details/leaderboard/events) accept that cookie as an
+alternative to `Authorization: Bearer` through
+`web_auth::resolve_optional_session` / `resolve_auth`. Bearer tokens
+keep precedence, invalid cookies resolve as anonymous where the viewer
+is optional (401 where authentication is required), and safe GET
+requests need no CSRF token. State-changing client endpoints
+(submissions, joins, closes, pins) still require bearer/CSRF-protected
+web endpoints — no auth weakening is introduced for mutations.
 
 ### Reports — `POST /api/v2/reports` (v0.8.0, bearer required)
 
