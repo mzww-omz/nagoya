@@ -1,44 +1,125 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type Beatmapset } from '$lib/api';
-  import { formatLength, formatNumber } from '$lib/format';
+  import { page } from '$app/state';
+  import { api, type BeatmapSearchStatus, type Beatmapset } from '$lib/api';
+  import { formatNumber } from '$lib/format';
+  import BeatmapCard from '$lib/ui/gameplay/BeatmapCard.svelte';
+  import Button from '$lib/ui/controls/Button.svelte';
+  import SearchInput from '$lib/ui/controls/SearchInput.svelte';
+  import Select from '$lib/ui/controls/Select.svelte';
+  import ListingLayout from '$lib/ui/layouts/ListingLayout.svelte';
+  import EmptyState from '$lib/ui/foundation/EmptyState.svelte';
+  import ErrorNotice from '$lib/ui/foundation/ErrorNotice.svelte';
+  import LoadingBlock from '$lib/ui/foundation/LoadingBlock.svelte';
+
+  const modeOptions = [
+    { value: '', label: 'All rulesets' },
+    { value: '0', label: 'osu!' },
+    { value: '1', label: 'taiko' },
+    { value: '2', label: 'catch' },
+    { value: '3', label: 'mania' }
+  ];
+  const statusOptions: { value: BeatmapSearchStatus; label: string }[] = [
+    { value: 'any', label: 'Any status' },
+    { value: 'leaderboard', label: 'Has leaderboard' },
+    { value: 'ranked', label: 'Ranked' },
+    { value: 'qualified', label: 'Qualified' },
+    { value: 'loved', label: 'Loved' },
+    { value: 'pending', label: 'Pending' },
+    { value: 'wip', label: 'Work in progress' },
+    { value: 'graveyard', label: 'Graveyard' }
+  ];
 
   let query = $state('');
+  let mode = $state('');
+  let status = $state<BeatmapSearchStatus>('any');
   let results = $state<Beatmapset[]>([]);
   let total = $state(0);
-  let searched = $state(false);
+  let nextOffset = $state<number | null>(null);
+  let loading = $state(true);
   let error = $state<string | null>(null);
-  let loading = $state(false);
-  let offset = $state(0);
-  let hasMore = $state(false);
-  const limit = 20;
+  let loadedOnce = $state(false);
+  let loadSeq = 0;
 
-  onMount(() => load());
+  onMount(() => {
+    const params = page.url.searchParams;
+    query = params.get('q') ?? '';
+    const modeParam = params.get('m');
+    if (modeParam === '0' || modeParam === '1' || modeParam === '2' || modeParam === '3') {
+      mode = modeParam;
+    }
+    const statusParam = params.get('s');
+    if (statusOptions.some((option) => option.value === statusParam)) {
+      status = statusParam as BeatmapSearchStatus;
+    }
+    load(true);
+  });
 
-  async function load() {
+  function syncUrl() {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set('q', query.trim());
+    if (mode) params.set('m', mode);
+    if (status !== 'any') params.set('s', status);
+    const search = params.toString();
+    history.replaceState(history.state, '', `${location.pathname}${search ? `?${search}` : ''}`);
+  }
+
+  async function load(reset: boolean) {
+    const seq = ++loadSeq;
     loading = true;
     error = null;
+    const offset = reset ? 0 : (nextOffset ?? 0);
     try {
-      const response = await api.searchBeatmapsets(query, offset);
-      results = offset === 0 ? response.beatmapsets : [...results, ...response.beatmapsets];
+      const response = await api.searchBeatmapsets(query.trim(), offset, {
+        mode: mode === '' ? undefined : Number(mode),
+        status
+      });
+      if (seq !== loadSeq) return;
+      results = reset ? response.beatmapsets : [...results, ...response.beatmapsets];
       total = response.total;
-      hasMore = results.length < total && response.beatmapsets.length > 0;
-      searched = true;
+      nextOffset = response.cursor?.offset ?? null;
+      loadedOnce = true;
     } catch (err) {
-      error = err instanceof Error ? err.message : 'search failed';
+      if (seq !== loadSeq) return;
+      error = err instanceof Error ? err.message : 'beatmap search failed';
+      if (reset) {
+        results = [];
+        total = 0;
+        nextOffset = null;
+      }
     } finally {
-      loading = false;
+      if (seq === loadSeq) loading = false;
     }
   }
 
-  function submit() {
-    offset = 0;
-    load();
+  function submitSearch() {
+    syncUrl();
+    load(true);
+  }
+
+  function clearSearch() {
+    query = '';
+    mode = '';
+    status = 'any';
+    syncUrl();
+    load(true);
+  }
+
+  function changeMode(value: string) {
+    mode = value;
+    syncUrl();
+    load(true);
+  }
+
+  function changeStatus(value: string) {
+    status = value as BeatmapSearchStatus;
+    syncUrl();
+    load(true);
   }
 
   function showMore() {
-    offset += limit;
-    load();
+    if (loading || nextOffset === null) return;
+    load(false);
   }
 </script>
 
@@ -46,122 +127,106 @@
   <title>Beatmaps — Nagoya</title>
 </svelte:head>
 
-<span class="label">Beatmap browser</span>
-<h1>Beatmaps</h1>
-
-<form
-  class="search"
-  onsubmit={(event) => {
-    event.preventDefault();
-    submit();
-  }}
+<ListingLayout
+  title="Beatmaps"
+  description="Search beatmapsets from this server's configured content provider."
 >
-  <label class="label" for="beatmap-query">Search beatmapsets</label>
-  <div class="search-row">
-    <input
-      id="beatmap-query"
-      type="search"
-      bind:value={query}
-      placeholder="artist, title, creator or mapper"
-    />
-    <button type="submit" disabled={loading}>Search</button>
-  </div>
-</form>
-
-{#if error}
-  <p class="notice error">
-    {error}
-    — no beatmap content provider may be configured on this server.
-  </p>
-{:else if searched}
-  <p class="muted small">{formatNumber(total)} beatmapsets</p>
-  <div class="panel">
-    <ul class="set-list">
-      {#each results as set (set.id)}
-        <li>
-          <a class="set-title" href="/beatmaps/{set.id}">{set.artist} – {set.title}</a>
-          <span class="muted small">
-            mapped by {set.creator} · {set.status}
-            {#if set.bpm}· {set.bpm} BPM{/if}
-            {#if set.beatmaps?.length}· {set.beatmaps.length} difficulties{/if}
-          </span>
-          {#if set.beatmaps?.length}
-            <span class="difficulties">
-              {#each set.beatmaps as beatmap (beatmap.id)}
-                <span class="difficulty num" title="star rating">
-                  {beatmap.version} ★{beatmap.difficulty_rating.toFixed(2)}
-                  {#if beatmap.total_length !== undefined}
-                    · {formatLength(beatmap.total_length)}
-                  {/if}
-                </span>
-              {/each}
-            </span>
-          {/if}
-        </li>
-      {:else}
-        <li class="muted">No beatmapsets matched.</li>
-      {/each}
-    </ul>
-  </div>
-  {#if hasMore}
-    <div class="pager">
-      <button class="secondary" disabled={loading} onclick={showMore}>Show more</button>
+  {#snippet toolbar()}
+    <div class="beatmaps-toolbar">
+      <div class="beatmaps-toolbar__search">
+        <SearchInput
+          label="Search beatmapset"
+          placeholder="Artist, title, mapper or source"
+          bind:value={query}
+          loading={loading}
+          onsubmit={submitSearch}
+        />
+      </div>
+      <div class="beatmaps-toolbar__filter">
+        <Select label="Ruleset" options={modeOptions} value={mode} onchange={changeMode} />
+      </div>
+      <div class="beatmaps-toolbar__filter">
+        <Select label="Status" options={statusOptions} value={status} onchange={changeStatus} />
+      </div>
+      {#if query || mode || status !== 'any'}
+        <Button variant="ghost" size="sm" onclick={clearSearch}>Clear filters</Button>
+      {/if}
     </div>
+  {/snippet}
+
+  {#if error && results.length === 0}
+    <ErrorNotice message={error} onretry={() => load(true)} />
+  {:else if loading && !loadedOnce}
+    <LoadingBlock label="Searching beatmapsets" lines={5} />
+  {:else if loadedOnce}
+    <p class="result-line muted small">
+      <span class="num">{formatNumber(total)}</span>
+      {total === 1 ? 'beatmapset' : 'beatmapsets'}
+      {#if query.trim()} for “{query.trim()}”{/if}
+      {#if loading} · updating…{/if}
+    </p>
+
+    {#if error}
+      <ErrorNotice message={error} onretry={() => load(false)} />
+    {/if}
+
+    {#if results.length === 0}
+      <EmptyState title="No beatmapsets found" hint="Try another search or clear the ruleset and status filters.">
+        <Button variant="secondary" size="sm" onclick={clearSearch}>Clear filters</Button>
+      </EmptyState>
+    {:else}
+      <div class={`ui-list${loading ? ' is-loading' : ''}`} aria-busy={loading}>
+        {#each results as set (set.id)}
+          <BeatmapCard {set} variant="row" maxDifficulties={4} showSource />
+        {/each}
+      </div>
+
+      {#if nextOffset !== null}
+        <div class="more-row">
+          <Button variant="secondary" disabled={loading} onclick={showMore}>
+            {loading ? 'Loading…' : 'Show more beatmapsets'}
+          </Button>
+        </div>
+      {/if}
+    {/if}
   {/if}
-{:else}
-  <p class="muted">Loading…</p>
-{/if}
+</ListingLayout>
 
 <style>
-  .search {
-    max-width: 560px;
-    margin-bottom: 16px;
-  }
-
-  .search-row {
+  .beatmaps-toolbar {
     display: flex;
-    gap: 8px;
-  }
-
-  .search-row input {
-    flex: 1;
-  }
-
-  .set-list {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .set-list li {
-    padding: 10px 0;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .set-list li:last-child {
-    border-bottom: 0;
-  }
-
-  .set-title {
-    font-weight: 700;
-  }
-
-  .difficulties {
-    display: flex;
+    align-items: flex-end;
     flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 6px;
+    gap: 12px;
   }
 
-  .difficulty {
-    padding: 1px 7px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface-alt);
-    font-size: 12px;
+  .beatmaps-toolbar__search {
+    flex: 1 1 300px;
+    min-width: 0;
   }
 
-  .pager {
-    margin-top: 12px;
+  .beatmaps-toolbar__filter {
+    flex: 0 1 170px;
+    min-width: 120px;
+  }
+
+  .result-line {
+    margin: 0 0 8px;
+  }
+
+  .is-loading {
+    opacity: 0.6;
+  }
+
+  .more-row {
+    display: flex;
+    justify-content: center;
+    padding: 16px 0 4px;
+  }
+
+  @media (max-width: 640px) {
+    .beatmaps-toolbar__filter {
+      flex: 1 1 140px;
+    }
   }
 </style>

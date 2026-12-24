@@ -2,6 +2,8 @@
   import { goto } from '$app/navigation';
   import { api, ApiError } from '$lib/api';
   import { refreshSession } from '$lib/auth';
+  import AuthPanel from '$lib/ui/layouts/AuthPanel.svelte';
+  import Button from '$lib/ui/controls/Button.svelte';
 
   let username = $state('');
   let password = $state('');
@@ -11,28 +13,37 @@
 
   async function submit() {
     error = null;
-    if (password !== confirm) {
-      error = 'passwords do not match';
+    if (username.trim().length < 2) {
+      error = 'Username must be at least 2 characters.';
       return;
     }
     if (password.length < 8) {
-      error = 'password must be at least 8 characters';
+      error = 'Password must be at least 8 characters.';
+      return;
+    }
+    if (password !== confirm) {
+      error = 'Passwords do not match.';
       return;
     }
     busy = true;
+    let registered = false;
     try {
-      await api.register(username, password);
+      await api.register(username.trim(), password);
+      registered = true;
       // Registration succeeds → log straight in (cookie session).
-      await api.webLogin(username, password);
+      await api.webLogin(username.trim(), password);
       await refreshSession();
       await goto('/');
     } catch (err) {
-      error =
+      const message =
         err instanceof ApiError
           ? err.message
           : err instanceof Error
             ? err.message
             : 'registration failed';
+      error = registered
+        ? `Account created, but automatic login failed (${message}). Please log in manually.`
+        : message;
     } finally {
       busy = false;
     }
@@ -43,16 +54,12 @@
   <title>Register — Nagoya</title>
 </svelte:head>
 
-<div class="auth-panel panel">
-  <span class="label">Account</span>
-  <h1>Register</h1>
-  <p class="muted small">
-    Create a Nagoya account. Registered accounts log in here and in the osu!lazer client;
-    osu!stable login uses operator-provisioned credentials (ADR-0005 credential kinds).
-  </p>
-
+<AuthPanel
+  title="Register"
+  description="Create a Nagoya account. Registered accounts can log in here and in the osu!lazer client; osu!stable uses operator-provisioned credentials."
+>
   {#if error}
-    <p class="notice error" role="alert">{error}</p>
+    <p class="notice notice-error" role="alert">{error}</p>
   {/if}
 
   <form
@@ -71,10 +78,13 @@
         minlength="2"
         maxlength="32"
         autocomplete="username"
+        autocapitalize="none"
+        spellcheck="false"
       />
+      <p class="field-hint">2–32 characters. Shown on profiles and rankings.</p>
     </div>
     <div class="field">
-      <label for="register-password">Password (min. 8 characters)</label>
+      <label for="register-password">Password</label>
       <input
         id="register-password"
         type="password"
@@ -83,6 +93,7 @@
         minlength="8"
         autocomplete="new-password"
       />
+      <p class="field-hint">At least 8 characters.</p>
     </div>
     <div class="field">
       <label for="register-confirm">Repeat password</label>
@@ -95,21 +106,22 @@
         autocomplete="new-password"
       />
     </div>
-    <button type="submit" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}</button>
+    <Button type="submit" variant="primary" disabled={busy}>
+      {busy ? 'Creating account…' : 'Create account'}
+    </Button>
   </form>
 
-  <p class="muted small alt">
+  {#snippet footer()}
     Already registered? <a href="/login">Log in</a>.
-  </p>
-</div>
+    <span class="footer-note">Sessions use secure HttpOnly cookies.</span>
+  {/snippet}
+</AuthPanel>
 
 <style>
-  .auth-panel {
-    max-width: 420px;
-    margin: 32px auto;
-  }
-
-  .alt {
-    margin: 16px 0 0;
+  .footer-note {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 12px;
   }
 </style>

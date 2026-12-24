@@ -4,6 +4,58 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — Web UI overhaul
+
+Complete visual and interaction overhaul of the first-party SvelteKit
+web frontend, informed by independent research of osu!web
+(`docs/research/web-ui.md`). Evidence:
+`docs/verification/web-ui-overhaul.md`.
+
+### Changed
+
+- **Component-first Nagoya UI system** — new `web/src/lib/ui/`
+  library (foundation, navigation, controls, community, gameplay,
+  layouts) with section-aware themes: home violet, beatmaps sky,
+  players rose, rankings mint, multiplayer indigo, news amber,
+  settings/admin neutral and status teal. Shared components inherit
+  all surface/text/accent/hover/selected tokens; gameplay difficulty,
+  grade and ruleset colors stay meaningful across themes. Moderate
+  typography (LINE Seed JP / sans with DIN-style numerals), restrained
+  radii and borders, subdued fallbacks when artwork is unavailable,
+  reduced-motion support and removal of legacy conflicting CSS.
+- **Development component gallery** (`/dev/ui`, dev-only) — renders
+  every shared component with synthetic fixtures across all eight
+  section themes and default/selected/disabled/open states, including
+  missing artwork, long content and responsive layouts.
+- **Community-hub homepage** — immediate content-first layout with
+  news, beatmap discovery from the real search endpoint, recent
+  community plays, online presence, top players and multiplayer rooms;
+  server version, storage, uptime and probes live only on `/status`.
+- **All player-facing pages rebuilt with shared components** —
+  rankings (players list, country filter, pagination), profiles
+  (cover/header, compact statistics line, score listings, ruleset
+  history), beatmap browser/details (shared beatmap cards,
+  difficulty selector/indicators, statistics, leaderboard), news index
+  (new) + article layout, multiplayer browser + room detail (new),
+  global search dialog + `/search`, settings and moderation.
+- **Moderation workspace** — redesigned with inline report resolution,
+  audit log and a real user-action panel (no browser prompts),
+  remaining isolated from player-facing navigation.
+- **Read-only web session cookie support** — `GET /api/v2/beatmaps/{id}/scores`
+  and public room read endpoints accept the HttpOnly `nagoya_session`
+  cookie alongside bearer tokens (`web_auth::resolve_optional_session` /
+  `authenticate_read`). No mutation auth was weakened; bearer
+  precedence and CSRF protections are unchanged.
+- **Markdown news rendering** — safe client-side AST renderer (no raw
+  HTML) with clean list previews.
+
+### Fixed
+
+- Navigation active-state/toast layout gutters (`.container.page`
+  padding override) and mobile menu outside-click handling when the
+  toggle icon swaps.
+- Mobile score tables retain pp and hide lower-priority columns.
+
 ## [Unreleased] — `fix/v0.9.1` — "Verification & Reliability"
 
 v0.9.1 is a verification and defect-correction milestone on top of

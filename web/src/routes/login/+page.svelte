@@ -2,6 +2,8 @@
   import { goto } from '$app/navigation';
   import { api, ApiError } from '$lib/api';
   import { refreshSession } from '$lib/auth';
+  import AuthPanel from '$lib/ui/layouts/AuthPanel.svelte';
+  import Button from '$lib/ui/controls/Button.svelte';
 
   let username = $state('');
   let password = $state('');
@@ -12,7 +14,7 @@
     error = null;
     busy = true;
     try {
-      await api.webLogin(username, password);
+      await api.webLogin(username.trim(), password);
       await refreshSession();
       await goto('/');
     } catch (err) {
@@ -32,16 +34,12 @@
   <title>Log in — Nagoya</title>
 </svelte:head>
 
-<div class="auth-panel panel">
-  <span class="label">Account</span>
-  <h1>Log in</h1>
-  <p class="muted small">
-    Use your Nagoya account. The same credentials work for the osu!lazer client (OAuth2
-    password grant). Sessions use secure HttpOnly cookies.
-  </p>
-
+<AuthPanel
+  title="Log in"
+  description="Use your Nagoya account. The same credentials work for osu!lazer through the OAuth password grant."
+>
   {#if error}
-    <p class="notice error" role="alert">{error}</p>
+    <p class="notice notice-error" role="alert">{error}</p>
   {/if}
 
   <form
@@ -52,7 +50,15 @@
   >
     <div class="field">
       <label for="login-username">Username</label>
-      <input id="login-username" type="text" bind:value={username} required autocomplete="username" />
+      <input
+        id="login-username"
+        type="text"
+        bind:value={username}
+        required
+        autocomplete="username"
+        autocapitalize="none"
+        spellcheck="false"
+      />
     </div>
     <div class="field">
       <label for="login-password">Password</label>
@@ -64,21 +70,22 @@
         autocomplete="current-password"
       />
     </div>
-    <button type="submit" disabled={busy}>{busy ? 'Logging in…' : 'Log in'}</button>
+    <Button type="submit" variant="primary" disabled={busy}>
+      {busy ? 'Logging in…' : 'Log in'}
+    </Button>
   </form>
 
-  <p class="muted small alt">
-    No account yet? <a href="/register">Register</a>.
-  </p>
-</div>
+  {#snippet footer()}
+    No account yet? <a href="/register">Create one</a>.
+    <span class="footer-note">Sessions use secure HttpOnly cookies.</span>
+  {/snippet}
+</AuthPanel>
 
 <style>
-  .auth-panel {
-    max-width: 420px;
-    margin: 32px auto;
-  }
-
-  .alt {
-    margin: 16px 0 0;
+  .footer-note {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 12px;
   }
 </style>

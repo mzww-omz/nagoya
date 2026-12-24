@@ -1,5 +1,5 @@
 /**
- * Typed client for the Nagoya server API (v0.9.0).
+ * Typed client for the Nagoya server API.
  *
  * The web platform talks to the Rust backend exclusively through this
  * module — no mock data, no duplicated business logic. In production
@@ -7,10 +7,10 @@
  * the Vite server proxies /api and /oauth to the backend
  * (NAGOYA_API_TARGET). VITE_NAGOYA_API_BASE overrides the base URL.
  *
- * Authentication (v0.9.0): HttpOnly session cookies
- * (`credentials: 'include'`). State-changing requests echo the CSRF
- * double-submit token from the `nagoya_csrf` cookie in the
- * `X-CSRF-Token` header. No tokens in localStorage.
+ * Authentication: HttpOnly session cookies (`credentials: 'include'`).
+ * State-changing requests echo the CSRF double-submit token from the
+ * `nagoya_csrf` cookie in the `X-CSRF-Token` header. No tokens in
+ * localStorage.
  *
  * Response types mirror the field subsets the server actually emits
  * (unset fields are omitted server-side, never fabricated); optional
@@ -20,6 +20,9 @@
 import { getCsrfToken } from './auth';
 
 const BASE: string = (import.meta.env.VITE_NAGOYA_API_BASE as string | undefined) ?? '';
+
+/** The score API version the current score shape requires. */
+const SCORE_API_VERSION = '20220705';
 
 /** Error raised for non-2xx API responses. */
 export class ApiError extends Error {
@@ -64,10 +67,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await response.json()) as T;
 }
 
-function query(params: Record<string, string | number | undefined>): string {
+function query(params: Record<string, string | number | undefined | null>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined) search.set(key, String(value));
+    if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
   }
   const encoded = search.toString();
   return encoded ? `?${encoded}` : '';
@@ -94,13 +97,15 @@ export interface NewsPost {
   content_markdown?: string;
 }
 
+export interface NewsSidebar {
+  current_year: number;
+  news_posts: NewsPost[];
+  years: number[];
+}
+
 export interface NewsListing {
   news_posts: NewsPost[];
-  news_sidebar: {
-    current_year: number;
-    news_posts: NewsPost[];
-    years: number[];
-  };
+  news_sidebar: NewsSidebar;
   cursor: { published_at: number; id: number } | null;
   search?: { limit: number; sort: string };
 }
@@ -140,7 +145,13 @@ export interface UserProfile extends UserCompact {
   scores_pinned_count?: number;
 }
 
+export interface UserSearchResponse {
+  total: number;
+  user: { data: UserCompact[]; total: number };
+}
+
 export interface RankingEntry extends UserStatistics {
+  country_rank?: number;
   user?: UserCompact;
 }
 
@@ -152,9 +163,9 @@ export interface RankingsResponse {
 
 export interface Score {
   id: number;
-  user_id: number;
+  user_id?: number;
   beatmap_id: number;
-  ruleset_id: number;
+  ruleset_id?: number;
   accuracy: number;
   max_combo: number;
   total_score: number;
@@ -163,8 +174,12 @@ export interface Score {
   passed: boolean;
   ranked: boolean;
   has_replay: boolean;
-  started_at: string;
+  started_at?: string;
+  ended_at?: string;
+  position?: number | null;
   mods?: { acronym: string }[];
+  statistics?: Record<string, number>;
+  current_user_attributes?: { pin?: boolean | null };
   user?: UserCompact;
   beatmap?: Beatmap;
   beatmapset?: Beatmapset;
@@ -174,6 +189,7 @@ export interface Beatmap {
   id: number;
   beatmapset_id: number;
   mode: string;
+  mode_int?: number;
   status: string;
   version: string;
   difficulty_rating: number;
@@ -184,20 +200,37 @@ export interface Beatmap {
   bpm?: number;
   hit_length?: number;
   total_length?: number;
+  count_circles?: number;
+  count_sliders?: number;
+  count_spinners?: number;
+  checksum?: string;
+  is_scoreable?: boolean;
+  user_id?: number;
+  url?: string;
+  last_updated?: string;
+  beatmapset?: Beatmapset;
 }
 
 export interface Beatmapset {
   id: number;
   title: string;
+  title_unicode?: string;
   artist: string;
+  artist_unicode?: string;
   creator: string;
   status: string;
+  ranked?: number;
   bpm: number;
   source?: string;
   tags?: string;
   favourite_count?: number;
   has_favourited?: boolean;
   play_count?: number;
+  is_scoreable?: boolean;
+  user_id?: number;
+  submitted_date?: string;
+  ranked_date?: string | null;
+  last_updated?: string | null;
   beatmaps?: Beatmap[];
 }
 
@@ -207,12 +240,82 @@ export interface BeatmapsetSearchResponse {
   cursor: { offset?: number } | null;
 }
 
+export interface BeatmapScoresResponse {
+  scores: Score[];
+  score_count?: number;
+  user_score?: { position: number | null; score: Score };
+}
+
+export interface BeatmapsBatchResponse {
+  beatmaps: Beatmap[];
+}
+
+export interface RoomHost {
+  id: number;
+  username: string;
+}
+
+export interface RoomPlaylistItem {
+  id: number;
+  room_id: number;
+  beatmap_id: number;
+  ruleset_id: number;
+  allowed_mods: string[];
+  required_mods: string[];
+  freestyle: boolean;
+  expired: boolean;
+  owner_id: number;
+  playlist_order: number;
+  played_at?: string | null;
+  owner_name?: string;
+}
+
+export interface Room {
+  id: number;
+  name: string;
+  description?: string | null;
+  has_password: boolean;
+  host: RoomHost;
+  category: string;
+  duration?: number;
+  starts_at: string;
+  ends_at?: string | null;
+  max_attempts?: number | null;
+  max_participants: number;
+  participant_count: number;
+  type: string;
+  queue_mode: string;
+  status: string;
+  active: boolean;
+  channel_id?: number | null;
+  playlist: RoomPlaylistItem[];
+  pinned: boolean;
+  auto_skip: boolean;
+}
+
+export interface RoomLeaderboardEntry {
+  accuracy: number;
+  attempts: number;
+  completed: number;
+  pp: number;
+  room_id: number;
+  total_score: number;
+  user_id: number;
+  position: number;
+  user?: UserCompact;
+}
+
+export interface RoomLeaderboardResponse {
+  leaderboard: RoomLeaderboardEntry[];
+  user_score: RoomLeaderboardEntry | null;
+}
+
 export interface RegisterResponse {
   id: number;
   username: string;
 }
 
-// --- Web session types (v0.9.0) ---------------------------------------
+// --- Web session types -----------------------------------------------
 
 export interface WebLoginResponse {
   id: number;
@@ -247,7 +350,7 @@ export interface SessionListResponse {
   sessions: SessionEntry[];
 }
 
-// --- Moderation types (v0.9.0) ------------------------------------------
+// --- Moderation types ------------------------------------------------
 
 export interface ModReport {
   id: number;
@@ -283,16 +386,37 @@ export interface ModOverview {
 export type RulesetMode = 'osu' | 'taiko' | 'fruits' | 'mania';
 export type RankingType = 'performance' | 'score';
 export type ScoreListingType = 'best' | 'recent' | 'firsts' | 'pinned';
+export type BeatmapSearchStatus =
+  | 'any'
+  | 'ranked'
+  | 'leaderboard'
+  | 'qualified'
+  | 'loved'
+  | 'pending'
+  | 'wip'
+  | 'graveyard'
+  | 'favourites';
 
 // --- Endpoint functions ----------------------------------------------
 
 export const api = {
-  /** Public server status (v0.8.0). */
+  /** Public server status. */
   status: () => request<StatusResponse>('/api/v2/status'),
 
   /** News listing (limit defaults server-side to 12, max 21). */
-  news: (limit = 12, year?: number) =>
-    request<NewsListing>(`/api/v2/news${query({ limit, year })}`),
+  news: (
+    limit = 12,
+    year?: number,
+    cursor?: { published_at: number; id: number } | null
+  ) =>
+    request<NewsListing>(
+      `/api/v2/news${query({
+        limit,
+        year,
+        'cursor[published_at]': cursor?.published_at,
+        'cursor[id]': cursor?.id
+      })}`
+    ),
 
   /** Single news post with its markdown body. */
   newsPost: (id: number) => request<NewsPost>(`/api/v2/news/${id}`),
@@ -300,7 +424,7 @@ export const api = {
   /** Global rankings (performance or score) for a ruleset. */
   rankings: (mode: RulesetMode, type: RankingType, page = 1, country?: string) =>
     request<RankingsResponse>(
-      `/api/v2/rankings/${mode}/${type}${query({ page, country })}`
+      `/api/v2/rankings/${mode}/${type}${query({ page, country: country?.toUpperCase() })}`
     ),
 
   /** Public user profile by ID or username. */
@@ -308,28 +432,87 @@ export const api = {
     request<UserProfile>(`/api/v2/users/${encodeURIComponent(lookup)}${mode ? `/${mode}` : ''}`),
 
   /** Per-user score listing (best/recent/firsts/pinned). */
-  userScores: (lookup: string, type: ScoreListingType, offset = 0, limit = 20, mode?: RulesetMode) =>
+  userScores: (
+    lookup: string,
+    type: ScoreListingType,
+    offset = 0,
+    limit = 20,
+    mode?: RulesetMode
+  ) =>
     request<Score[]>(
-      `/api/v2/users/${encodeURIComponent(lookup)}/scores/${type}${query({ offset, limit, mode })}`
+      `/api/v2/users/${encodeURIComponent(lookup)}/scores/${type}${query({
+        offset,
+        limit,
+        mode
+      })}`
     ),
 
+  /** User search (only the user mode is honored by the server). */
+  searchUsers: (q: string, page = 1) =>
+    request<UserSearchResponse>(`/api/v2/search${query({ mode: 'user', query: q, page })}`),
+
   /** Beatmapset search (provider-backed; 404 when unconfigured). */
-  searchBeatmapsets: (q: string, offset = 0) =>
+  searchBeatmapsets: (
+    q: string,
+    offset = 0,
+    options: { mode?: number; status?: BeatmapSearchStatus } = {}
+  ) =>
     request<BeatmapsetSearchResponse>(
-      `/api/v2/beatmapsets/search${query({ q, 'cursor[offset]': offset || undefined })}`
+      `/api/v2/beatmapsets/search${query({
+        q,
+        m: options.mode,
+        s: options.status && options.status !== 'any' ? options.status : undefined,
+        'cursor[offset]': offset || undefined
+      })}`
     ),
 
   /** Beatmapset details. */
   beatmapset: (id: number) => request<Beatmapset>(`/api/v2/beatmapsets/${id}`),
 
-  /** Self-service registration (v0.8.0, Nagoya-defined contract). */
+  /** Batch beatmap metadata lookup (up to 50 IDs). */
+  beatmapsBatch: (ids: number[]) => {
+    const search = new URLSearchParams();
+    for (const id of ids.slice(0, 50)) search.append('ids[]', String(id));
+    return request<BeatmapsBatchResponse>(`/api/v2/beatmaps?${search.toString()}`);
+  },
+
+  /** Beatmap leaderboard (+ the viewer's best score when signed in). */
+  beatmapScores: (beatmapId: number, limit = 50, mode?: RulesetMode) =>
+    request<BeatmapScoresResponse>(
+      `/api/v2/beatmaps/${beatmapId}/scores${query({ limit, mode })}`,
+      { headers: { 'X-API-Version': SCORE_API_VERSION } }
+    ),
+
+  /** Active multiplayer rooms (public; optional viewer). */
+  rooms: (
+    options: {
+      typeGroup?: 'playlists' | 'realtime';
+      status?: 'idle' | 'playing';
+      limit?: number;
+    } = {}
+  ) =>
+    request<Room[]>(
+      `/api/v2/rooms${query({
+        type_group: options.typeGroup,
+        status: options.status,
+        limit: options.limit
+      })}`
+    ),
+
+  /** Room details with playlist. */
+  room: (id: number) => request<Room>(`/api/v2/rooms/${id}`),
+
+  /** Room aggregate leaderboard. */
+  roomLeaderboard: (id: number) => request<RoomLeaderboardResponse>(`/api/v2/rooms/${id}/leaderboard`),
+
+  /** Self-service registration (Nagoya-defined contract). */
   register: (username: string, password: string) =>
     request<RegisterResponse>('/api/v2/users', {
       method: 'POST',
       body: JSON.stringify({ username, password })
     }),
 
-  // --- Web session (v0.9.0: HttpOnly cookie auth) -----------------------
+  // --- Web session (HttpOnly cookie auth) ------------------------------
 
   /** Web login — sets HttpOnly session + CSRF cookies. */
   webLogin: (username: string, password: string) =>
@@ -339,12 +522,10 @@ export const api = {
     }),
 
   /** Web logout — revokes the current session, clears cookies. */
-  webLogout: () =>
-    request<{ logged_out: boolean }>('/api/v2/auth/logout', { method: 'POST' }),
+  webLogout: () => request<{ logged_out: boolean }>('/api/v2/auth/logout', { method: 'POST' }),
 
   /** Logout all — revokes every session of the current user. */
-  webLogoutAll: () =>
-    request<{ revoked: number }>('/api/v2/auth/logout-all', { method: 'POST' }),
+  webLogoutAll: () => request<{ revoked: number }>('/api/v2/auth/logout-all', { method: 'POST' }),
 
   /** Current web identity (cookie or bearer). */
   webMe: () => request<WebMeResponse>('/api/v2/auth/me'),
@@ -373,7 +554,7 @@ export const api = {
       body: JSON.stringify({ country_code: countryCode })
     }),
 
-  // --- Moderation (v0.9.0, moderator-gated) ------------------------------
+  // --- Moderation (moderator-gated) ------------------------------------
 
   /** List reports (moderator only). */
   modReports: (status?: string, limit = 50) =>
@@ -424,7 +605,7 @@ export const api = {
       body: JSON.stringify({ reason })
     }),
 
-  /** Grant or revoke moderator (administrator only, v0.9.1). */
+  /** Grant or revoke moderator (administrator only). */
   modSetModerator: (userId: number, grant: boolean, reason: string) =>
     request<ModAction>(`/api/v2/mod/users/${userId}/moderator`, {
       method: 'POST',
