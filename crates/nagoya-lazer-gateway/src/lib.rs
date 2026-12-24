@@ -38,6 +38,7 @@ mod rooms;
 pub mod scores;
 pub mod signalr;
 mod users;
+mod web;
 
 pub use clients::{ClientAuthError, ClientConfigError, ClientRegistry, OAuthClient, OAuthGrant};
 pub use oauth::LazerGatewayState;
@@ -110,7 +111,13 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // `users?ids[]=…`.
         .route("/api/v2/users/lookup", get(users::lookup_users))
         .route("/api/v2/users/lookup/", get(users::lookup_users))
-        .route("/api/v2/users", get(users::lookup_users))
+        // `GET` batch-looks up users by `ids[]`; `POST` is the v0.8.0
+        // self-service registration endpoint (Nagoya-defined contract,
+        // docs/protocol/lazer.md) — disjoint methods on one path.
+        .route(
+            "/api/v2/users",
+            get(users::lookup_users).post(web::register),
+        )
         .route("/api/v2/users/", get(users::lookup_users))
         // User profiles, search and per-user score listings (v0.5.0).
         // Contracts per ppy/osu @ 88a1332 GetUserRequest /
@@ -308,6 +315,10 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // ReportsController@store + ppy/osu ChatReportRequest /
         // UserReportRequest (docs/protocol/lazer.md).
         .route("/api/v2/reports", post(chat::file_report))
+        // First-party web platform endpoint (v0.8.0): public server
+        // status (Nagoya-defined contract; docs/protocol/lazer.md +
+        // /api/v2/openapi.json).
+        .route("/api/v2/status", get(web::status))
         .merge(signalr::router())
         .with_state(state)
 }

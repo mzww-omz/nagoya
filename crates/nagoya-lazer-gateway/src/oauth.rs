@@ -37,6 +37,12 @@ use tracing::{debug, info, warn};
 
 use crate::clients::{ClientAuthError, ClientRegistry, OAuthGrant};
 
+/// Registration rate limit (v0.8.0): burst capacity per client IP,
+/// sustained refill rate, and a bounded key map (one bucket per IP).
+const REGISTRATION_LIMIT_CAPACITY: u32 = 5;
+const REGISTRATION_LIMIT_REFILL_PER_SEC: f64 = 0.05; // 1 per 20 s sustained
+const REGISTRATION_LIMIT_MAX_KEYS: usize = 4096;
+
 /// Shared state for the lazer gateway.
 pub struct LazerGatewayState {
     pub accounts: Arc<AccountService>,
@@ -85,6 +91,17 @@ pub struct LazerGatewayState {
     /// endpoints (they respond 404). All room rules live in
     /// `nagoya-multiplayer` — this gateway only translates HTTP.
     pub multiplayer: Option<Arc<nagoya_multiplayer::MultiplayerService>>,
+    /// Server start instant for the status endpoint's uptime (v0.8.0).
+    pub started_at: std::time::Instant,
+    /// Storage backend label reported by the status endpoint (v0.8.0);
+    /// `None` omits the field.
+    pub storage_kind: Option<String>,
+    /// Registration rate limiter for `POST /api/v2/users` (v0.8.0),
+    /// keyed by client IP.
+    pub registration_limiter: nagoya_auth::RateLimiter,
+    /// Whether public self-service registration is enabled (v0.8.0);
+    /// operators can disable it with `NAGOYA_REGISTRATION_ENABLED=false`.
+    pub registration_enabled: bool,
 }
 
 impl LazerGatewayState {
@@ -116,6 +133,14 @@ impl LazerGatewayState {
             replays: None,
             favourites: None,
             multiplayer: None,
+            started_at: std::time::Instant::now(),
+            storage_kind: None,
+            registration_limiter: nagoya_auth::RateLimiter::new(
+                REGISTRATION_LIMIT_CAPACITY,
+                REGISTRATION_LIMIT_REFILL_PER_SEC,
+                REGISTRATION_LIMIT_MAX_KEYS,
+            ),
+            registration_enabled: true,
         }
     }
 
@@ -181,6 +206,20 @@ impl LazerGatewayState {
     /// (enables the notifications/chat socket contract).
     pub fn with_notifications_ws_url(mut self, url: String) -> Self {
         self.notifications_ws_url = Some(url);
+        self
+    }
+
+    /// Label the storage backend reported by `GET /api/v2/status`
+    /// (v0.8.0), e.g. `"postgresql"` or `"memory"`.
+    pub fn with_storage_kind(mut self, kind: &str) -> Self {
+        self.storage_kind = Some(kind.to_owned());
+        self
+    }
+
+    /// Enable or disable public self-service registration
+    /// (`POST /api/v2/users`, v0.8.0). Enabled by default.
+    pub fn with_registration_enabled(mut self, enabled: bool) -> Self {
+        self.registration_enabled = enabled;
         self
     }
 

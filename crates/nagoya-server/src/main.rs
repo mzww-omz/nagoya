@@ -24,6 +24,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::response::IntoResponse;
 use clap::{Parser, Subcommand};
 use nagoya_bancho_gateway::{router as bancho_router, BanchoGatewayConfig, BanchoGatewayState};
 use nagoya_beatmaps::{
@@ -368,6 +369,16 @@ impl Storage {
         match self {
             Self::Memory(_) => Arc::new(MemoryBeatmapCache::new()),
             Self::Postgres(s) => s.clone(),
+        }
+    }
+
+    /// Storage reachability for the readiness probe (v0.8.0). The
+    /// in-memory adapter is always ready; PostgreSQL answers a real
+    /// `SELECT 1`.
+    async fn ping(&self) -> bool {
+        match self {
+            Self::Memory(_) => true,
+            Self::Postgres(s) => s.ping().await.is_ok(),
         }
     }
 }
@@ -1431,15 +1442,25 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         // Public URL of the notifications WebSocket advertised to lazer
         // clients as `notification_endpoint` (their realtime chat
         // socket). Unset = field omitted from the bundle.
-        match std::env::var("NAGOYA_NOTIFICATIONS_WS_URL") {
+        let state = match std::env::var("NAGOYA_NOTIFICATIONS_WS_URL") {
             Ok(url) => state.with_notifications_ws_url(url),
+            Err(_) => state,
+        };
+        // v0.8.0: status endpoint storage label + registration toggle.
+        let state = state.with_storage_kind(match &storage {
+            Storage::Memory(_) => "memory",
+            Storage::Postgres(_) => "postgresql",
+        });
+        match std::env::var("NAGOYA_REGISTRATION_ENABLED") {
+            Ok(value) => state.with_registration_enabled(value != "false" && value != "0"),
             Err(_) => state,
         }
     };
 
     let app = axum::Router::new()
         .merge(bancho_router(bancho_state))
-        .merge(lazer_router(Arc::new(lazer_state)));
+        .merge(lazer_router(Arc::new(lazer_state)))
+        .merge(operational_router(storage));
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     info!(%args.bind, "nagoya server listening (bancho + lazer gateways)");
 
@@ -1529,6 +1550,42 @@ async fn admin_recalculate_rankings(args: RecalculateRankingsArgs) -> anyhow::Re
     }
     println!("recalculated {recalculated} bucket(s)");
     Ok(())
+}
+
+/// Operational endpoints (v0.8.0): liveness and readiness probes for
+/// container orchestrators and reverse proxies. Plain-text responses
+/// keep the server's dependency surface minimal; the JSON status
+/// document for humans and the web platform is served by the lazer
+/// gateway at `GET /api/v2/status`.
+///
+/// - `GET /health` — liveness: the process is up and serving HTTP.
+///   Always 200 while the server runs.
+/// - `GET /ready` — readiness: the storage backend answers a real
+///   ping. 200 when ready, 503 when the database is unreachable (the
+///   process stays alive so orchestrators can observe the transition).
+fn operational_router(storage: Storage) -> axum::Router {
+    async fn health() -> &'static str {
+        "ok\n"
+    }
+
+    async fn ready(
+        axum::extract::State(storage): axum::extract::State<Arc<Storage>>,
+    ) -> axum::response::Response {
+        if storage.ping().await {
+            (axum::http::StatusCode::OK, "ready\n").into_response()
+        } else {
+            (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                "not ready: storage unreachable\n",
+            )
+                .into_response()
+        }
+    }
+
+    axum::Router::new()
+        .route("/health", axum::routing::get(health))
+        .route("/ready", axum::routing::get(ready))
+        .with_state(Arc::new(storage))
 }
 
 async fn shutdown_signal() {
