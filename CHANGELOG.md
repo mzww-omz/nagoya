@@ -13,6 +13,14 @@ contract was modified. Full evidence:
 
 ### Fixed
 
+- **Compose deployment with PostgreSQL 18** — `compose.example.yaml`
+  mounted the database volume at the legacy `/var/lib/postgresql/data`
+  path, which PostgreSQL 18+ images refuse to start with (data now
+  lives in major-version-specific subdirectories, docker-library/
+  postgres PR #1259). The mount moved to `/var/lib/postgresql`.
+  Found during v0.9.1 deployment verification; fixed and verified
+  end-to-end via `docker compose up` (db healthy, migrations applied,
+  register/login, data preserved across db restart).
 - **Migration test regression (PR #20 CI failure)** — the migration
   upgrade test hardcoded expected versions `1..=17` and broke when
   migration 0018 landed; it now derives expectations from the

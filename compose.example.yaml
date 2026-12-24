@@ -13,7 +13,12 @@ services:
       POSTGRES_PASSWORD: change-me
       POSTGRES_DB: nagoya
     volumes:
-      - nagoya-db:/var/lib/postgresql/data
+      # PostgreSQL 18+ images store data in a major-version-specific
+      # subdirectory (e.g. /var/lib/postgresql/18/docker) and refuse to
+      # start when a volume is mounted at the legacy /var/lib/postgresql/data
+      # path — mount the parent directory instead (docker-library/postgres
+      # PR #1259).
+      - nagoya-db:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
