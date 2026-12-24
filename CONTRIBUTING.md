@@ -4,6 +4,11 @@ Thank you for considering a contribution. Nagoya is an independent
 interoperability server for osu!stable and osu!lazer. This document
 explains how to contribute effectively and what the project expects.
 
+Nagoya is a backend-only repository (ADR-0019). Contributions should stay
+within the server/backend, protocol compatibility, multiplayer and social
+services, APIs, operational tooling, and future web-platform work;
+standalone game-client implementation is out of scope here.
+
 ## Ground rules
 
 - **Honest compatibility claims.** Never claim a client operation is

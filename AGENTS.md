@@ -27,13 +27,16 @@ technical detail and this file wins for conduct.
 ## 1. Project principles
 
 Nagoya is an independent, fully open-source (AGPL-3.0-only) interoperability
-server for osu!stable and osu!lazer, and the foundation for the independent
-nagoya! rhythm game client and ecosystem. It is a long-lived,
-community-maintained project. Prioritize correctness, maintainability, interoperability, security,
-performance, and community continuity — in that order of conflict resolution.
-Preserve architectural independence from proprietary services wherever
-possible. Never sacrifice long-term maintainability for short-term
-implementation speed.
+server for osu!stable and osu!lazer and a **backend-only** project: server
+infrastructure, multiplayer and social services, protocol compatibility,
+APIs, operational tooling, and future web-platform development. Standalone
+game-client development is explicitly out of scope for this repository
+(ADR-0019); it continues independently in a separate project. Nagoya is a
+long-lived, community-maintained project. Prioritize correctness,
+maintainability, interoperability, security, performance, and community
+continuity — in that order of conflict resolution. Preserve architectural
+independence from proprietary services wherever possible. Never sacrifice
+long-term maintainability for short-term implementation speed.
 
 ## 2. Git discipline
 
@@ -84,10 +87,10 @@ Follow the cycle: **Observe → Collect evidence → Implement → Regression-te
   validation, encryption, or certificate checks to make a client continue.
 - Document assumptions and evidence sources next to the behavior they justify.
 
-### Permitted reverse engineering and client research
+### Permitted reverse engineering and interoperability research
 
 - Lawful, authorized reverse engineering is explicitly permitted for
-  interoperability, technical investigation, and independent client research.
+  interoperability, technical investigation, and protocol research.
   This includes black-box behavioral analysis, performance benchmarking,
   format and protocol investigation, and static or dynamic inspection (including
   ILSpy) where permitted by applicable law and applicable licenses or terms.
@@ -101,8 +104,9 @@ Follow the cycle: **Observe → Collect evidence → Implement → Regression-te
 - Research must not circumvent access controls, anti-cheat, DRM, authentication,
   integrity checks, or other security protections. Do not extract proprietary
   code or UI implementations for reproduction, or reproduce a specific existing
-  game or its distinctive visual design and assets. The nagoya! client must have
-  independently designed architecture, gameplay presentation, and resources.
+  game or its distinctive visual design and assets. Nagoya does not contain or
+  develop a standalone game client; research must not reproduce proprietary
+  code, artwork, or assets.
 - When authorization or legal scope is uncertain, limit the investigation to
   public documentation, appropriately licensed sources, and permitted external
   observations until the uncertainty is resolved.
@@ -217,6 +221,8 @@ runs the codec golden/malformed/property suites in
 - No unexplained TODOs in critical execution paths.
 - No inflated compatibility claims (evidence levels are per-feature, ADR-0006).
 - Delete obsolete code when its replacement is verified.
+- Do not reintroduce standalone game-client code into this repository; client
+  development is out of scope here (ADR-0019).
 - Prefer straightforward code another maintainer can understand.
 
 ## 10. Documentation

@@ -4,6 +4,12 @@
 osu!stable and osu!lazer — the server engine of the **oss!** project.
 Nagoya is an interoperability server, not a replacement for the game client.
 
+Nagoya is maintained as a **backend-only repository** (ADR-0019). Its scope is
+server infrastructure, multiplayer and social services, protocol
+compatibility, REST/WebSocket APIs, operational tooling, and future web
+platform development. Standalone game-client development is out of scope
+here and continues independently in a separate project.
+
 - Status: **v0.5.0 verification branch (`verify/v0.5.0`) — Lazer In-App
   Experience** (2026-12-21; based on `feat/v0.5.0-in-app`): actual
   osu!lazer verified dashboard/online presence, own/empty/ruleset
@@ -31,9 +37,6 @@ Nagoya is an interoperability server, not a replacement for the game client.
   were actual-client verified (Stable 235/236/239; Lazer 237/238),
   two simultaneous actual clients, shared presence/chat/read state,
   user lookup, restart recovery and legacy-provider failure/recovery.
-  Original diagnostic skin fixture comparison is in
-  [client-skin-conformance.md](docs/verification/client-skin-conformance.md)
-  (audio F05 BLOCKED/NOT TESTED; mania F06 actual gameplay NOT TESTED).
   Rust-first-not-Rust-only policy is recorded in AGENTS.md §5 / ADR-0005
   with ADRs 0013–0014.
 - Previous status: **v0.4.2 — macOS Stable laboratory & interoperability**
@@ -75,6 +78,8 @@ Nagoya is an interoperability server, not a replacement for the game client.
 - Official beatmap identifiers and ranking statuses.
 - Independent player accounts, scores, replays and rankings.
 - Low resource consumption and straightforward self-hosting.
+- Future web-platform and API development on top of the shared backend,
+  with continued focus on performance, reliability and maintainability.
 
 ## Repository layout
 

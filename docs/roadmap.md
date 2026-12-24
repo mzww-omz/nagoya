@@ -305,10 +305,8 @@ download/playback (score 238 in `ReplayPlayer`), simultaneous actual
 Stable+Lazer presence/chat/read state (`labstable Online`, message 15
 read marker), server restart recovery, and legacy-provider
 failure/recovery (503 → 200) are verified; see
-`docs/verification/actual-client-report.md` final v0.4.3 section and
-`docs/verification/client-skin-conformance.md` for original skin
-fixtures (F05 audio BLOCKED/NOT TESTED; F06 mania actual gameplay NOT
-TESTED). Honest limits: audible audio NOT TESTED, Stable-triggered
+`docs/verification/actual-client-report.md` final v0.4.3 section.
+Honest limits: audible audio NOT TESTED, Stable-triggered
 mark-as-read not observed, live spectating out of scope, multi-hour/VPS
 soak follow-up.
 
@@ -345,11 +343,10 @@ soak follow-up.
       failure/recovery tests; graceful shutdown observed; measurements
       recorded in the verification report. Long-duration multi-hour soak
       and Ubuntu VPS execution remain follow-up runs.
-- [x] Research branch integration: `origin/research/client` is already
-      merged to `main` (`5c74893`); v0.4.3 verification followed
-      `docs/research/client/skinning.md`, `skin-compatibility.md`,
-      `gameplay-verification.md` and produced the original skin fixture
-      conformance report (`docs/verification/client-skin-conformance.md`).
+- [x] Research branch integration: client-only research and standalone
+      client development were removed during the 2026-12-24 backend-only
+      restructuring (ADR-0019); backend multiplayer and actual-client
+      verification research remain under `docs/research/`.
 - [x] Documentation updates: compatibility matrix, protocol specs,
       ADRs 0005/0013/0014, roadmap, CHANGELOG, README, security,
       development, verification report; quality gates green.

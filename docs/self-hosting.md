@@ -219,7 +219,5 @@ Summarized here; the authoritative matrix with evidence levels is
   automatic eviction yet); `lzma-rs` LZMA is valid but literal-only.
 - Audible audio remains NOT TESTED (manual listening/calibrated loopback
   required); `osu-markasread.php` is integration-tested and shares read
-  state with Lazer, but a Stable-triggered call was not observed; original
-  skin fixture F05 audio is BLOCKED/NOT TESTED and F06 mania actual
-  gameplay is NOT TESTED. See `docs/verification/actual-client-report.md`
-  final v0.4.3 section and `docs/verification/client-skin-conformance.md`.
+  state with Lazer, but a Stable-triggered call was not observed. See
+  `docs/verification/actual-client-report.md` final v0.4.3 section.

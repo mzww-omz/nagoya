@@ -4,6 +4,12 @@ Nagoya is a **modular monolith**: one deployable server binary built from a
 Cargo workspace of focused library crates (ADR-0001). No microservices, no
 mandatory Redis or external workers.
 
+Nagoya is maintained as a **backend-only repository** (ADR-0019): the server,
+protocol gateways, shared services, storage adapters, interoperability
+tooling, and future web-platform/API development are in scope. Standalone
+game-client development is out of scope and its historical code and assets
+have been removed from this repository and its retained history.
+
 ## Crate map
 
 ```text
@@ -139,3 +145,4 @@ lazer consumes the same event stream merged with history
 | [0014](adr/0014-spectator-replay-transport.md) | Lazer spectator replay upload transport and operations hardening (v0.4.3) |
 | [0016](adr/0016-multiplayer-semantics.md) | Multiplayer semantics, state machines and evidence model (v0.6.0) |
 | [0018](adr/0018-lazer-multiplayer-hub.md) | Lazer realtime multiplayer hub on the shared service (v0.7.0) |
+| [0019](adr/0019-backend-only-repository.md) | Backend-only repository scope and removal of standalone client development |

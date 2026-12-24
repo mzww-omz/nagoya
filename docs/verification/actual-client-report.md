@@ -14,6 +14,12 @@ compatibility fix `443cabe`, lab helpers `a6a2b9b`/`97f3eef`/`a81aa53`).
 **The detailed v0.5.0 capability matrix, evidence and gaps are in
 [v0.5.0-in-app.md](v0.5.0-in-app.md).**
 
+> **Archival note (2026-12-24):** standalone client development was removed
+> from this repository and its Git history (ADR-0019). Historical commit
+> hashes, branch names, test counts, and removed client-specific research
+> references in this report describe the original verification runs and are
+> retained for evidence traceability only.
+
 ## v0.5.0 final verification — `verify/v0.5.0` (2026-12-21 UTC)
 
 Reused the existing native macOS Apple M5 laboratory (PostgreSQL `55433`,
@@ -68,15 +74,13 @@ Full matrix, evidence file names, reproduction commands and limitations:
 ## v0.4.3 final verification — `verify/v0.4.3` (2026-12-20/21 UTC)
 
 Branch `verify/v0.4.3` based on latest `origin/main` (`5c74893`, which
-already contains the merged `feat/v0.4.3` feature work and the separate
-`research/client` merge). Verification/fix commits on this branch:
-`4ab8f45` (stable replay download, stable mark-as-read, shared channel
-read state), `ebd9c8e` (lab login panel settling), `1a4b44b` (Lazer
-stable-presence bridge + user lookup endpoint), `73f2280` (macOS Lazer
-lab helper), `524c120` (lab focus/login OCR robustness), `0fe13c8`
-(user lookup integration test), `ac81099` (original skin fixture
-generator), plus documentation. **No client implementation crate was
-modified.** The lab-patched Lazer build is pinned ppy/osu @ `88a1332`
+already contains the merged `feat/v0.4.3` feature work). Verification/fix
+commits on this branch: `4ab8f45` (stable replay download, stable
+mark-as-read, shared channel read state), `ebd9c8e` (lab login panel
+settling), `1a4b44b` (Lazer stable-presence bridge + user lookup endpoint),
+`73f2280` (macOS Lazer lab helper), `524c120` (lab focus/login OCR
+robustness), `0fe13c8` (user lookup integration test), plus
+documentation. The lab-patched Lazer build is pinned ppy/osu @ `88a1332`
 plus lab-test-only development-endpoint and process-local lab-CA commits
 in the git-ignored `tools/client-lab/work/macos/lazer-src` tree; normal
 TLS chain/hostname validation remains enforced. Host: MacBook Air Apple
@@ -97,8 +101,6 @@ server on 127.0.0.1:8080. Test accounts only (`labstable`,
 | Two simultaneous actual clients (Stable + Lazer) | **PASS** | `labstable` (Stable) and `lablazer` (Lazer) were online at the same time. After the presence defect fix (`1a4b44b`): shared `PresenceService` broadcasts bridge into the Lazer metadata hub, and `GET /api/v2/users/lookup/?ids[]=…` + `GET /api/v2/users/?ids[]=…` resolve online users. Lazer dashboard rendered `labstable Online` from `GET /api/v2/users/lookup/?ids[]=3&ruleset_id=0`; Stable polling received Lazer `USER_PRESENCE`/`USER_STATS` at 12:22:04Z and a Lazer-authored chat message at 12:39:22Z (`SEND_MESSAGE`, sender `lablazer`, DB message id 15 text `v０４３ーぁぜ２sたbぇー１`, `channel_members.last_read_message_id=15`). Before `1a4b44b`, Lazer “Currently online” was empty despite Stable online. |
 | Server restart with both actual clients connected | **PASS** | Nagoya restarted at ~12:35 UTC while both clients were connected. Stable stayed alive, re-polled and completed PING/PONG cycles; Lazer metadata/spectator/notifications connections re-established; after reconnect the Lazer dashboard again showed `labstable Online` and Stable polling received the subsequent Lazer message 15. |
 | Legacy cipher provider failure and recovery (live server) | **PASS** | Using live server + captured actual Stable request fixture `fe291e00a0cb.json` (3456 B, multipart boundary `-----------------------------28947758029299`): helper missing → HTTP **503**; helper restored → HTTP **200** `error: no` (duplicate, decrypt succeeded, fresh helper pid spawned); live helper killed → HTTP **503**; next request spawned a fresh helper → HTTP **200** `error: no`; helper binary restored; PostgreSQL still had the single stable 92011 row (no duplicate side effect). |
-| Skin interoperability research | **PASS** (separate report; audio/mania gaps) | Original fixture generator + actual Stable/Lazer marker captures are recorded in `docs/verification/client-skin-conformance.md` with fixture `.osk` SHA-256 hashes and per-fixture PASS/FAIL/BLOCKED/NOT TESTED. Actual outcomes include SD/HD selection evidence, animation gap prefix stop (frame 3 unused) in both clients, transparent suppression in both, malformed fallback/no crash in both, future version loads, duplicate combo-color divergence and decimal `AnimationFramerate` rejection difference; F05 audio is BLOCKED/NOT TESTED and F06 mania actual gameplay is NOT TESTED. |
-| Research policy | **PASS** | Original deterministic PNG/WAV fixtures only (`tools/client-lab/scripts/make-skin-fixtures.py`); no extracted/redistributed proprietary assets or client UI reproduction; client binaries/screenshots stay git-ignored. |
 
 ### Defects found and fixed during final verification
 
@@ -210,7 +212,7 @@ committed.
 | Restart recovery | Integration **PASS**; actual v0.4.3 **NOT TESTED** | `restart_recovery.rs` and storage suites pass; soak reconnect upload PASS; previous actual Stable (v0.4.2) and actual Lazer (v0.4.1) restart recovery remains historical; no new actual-client restart run due host blocker |
 | Social and moderation operations | Integration **PASS** (regression) | `cargo test --workspace --all-features`: 466 passed / 52 suites; PostgreSQL-gated: 76 passed / 9 suites (disposable `nagoya_test_v043`); Python macOS lab tests 42 passed |
 | Operational hardening | **PASS** (measured) | Two reproducible soak runs (below); provider failure/recovery test; SIGTERM graceful exit 0 |
-| Research branch inspection | **PASS** (reviewed, nothing merged) | Published `origin/research/client` (b189272; separately merged to `origin/main` in d4d8d33) inspected: `docs/research/client/stable-behavioral-study.md` contains no verified finding contradicting/needing adoption for this milestone. Requested `research/stable-protocol` branch was not present at `git ls-remote`. Nothing from research branches was merged. |
+| Research branch inspection | **Archived** | Client-only research branches were removed in the 2026-12-24 backend-only restructuring (ADR-0019); backend multiplayer research remains under `docs/research/multiplayer/`. |
 
 ### Stable score submission evidence detail
 
@@ -328,9 +330,6 @@ soak), single host/loopback, shared DB, no VPS execution yet.
   two-actual-client verification not tested on this host.
 - Live spectating remains out of scope; `lzma-rs` encoder literal-only;
   long-duration soak/VPS run is a follow-up using the portable script.
-- Research branch requested as `research/stable-protocol` was not
-  published at verification time; only `research/client` was present and
-  was reviewed without merging.
 
 ---
 

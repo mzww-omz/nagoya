@@ -1,6 +1,4 @@
 # Individually reviewed historical false positives (Gitleaks 8.24.3).
-# Synthetic skin fixture description, no credential.
-cb756c1b5757ef8f727454269568f0ba117b9166:docs/research/client/skinning.md:generic-api-key:652
 # Synthetic password redaction unit fixtures.
 72d8d15cfc68033fd06c51f36f70358bf122739c:tools/osu-stable-opener-macos/src/eventlog.rs:generic-api-key:241
 14c84be90b4161b68b578eb0fc2a4a2e089b07c9:tools/client-lab/macos/tests/test_lab.py:generic-api-key:21

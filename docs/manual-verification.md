@@ -267,14 +267,3 @@ have unique ids, duplicate race returns one id, replay files/growth are
 consistent with downloads, expired token → 404, reconnect upload succeeds,
 SIGTERM exits 0 and logs `nagoya server stopped`. The same script is the
 portable server-side test to run on the Ubuntu VPS.
-
-### Skin diagnostic fixtures (v0.4.3)
-
-Generate the original deterministic PNG/WAV packages with
-`python3 tools/client-lab/scripts/make-skin-fixtures.py` (writes
-`.osk` archives and `MANIFEST.json` under the git-ignored lab root).
-Import the same hashes into actual osu!stable and osu!lazer through
-their normal skin import/selection paths, capture marker frames during
-map 9201 gameplay, and record per-fixture PASS/FAIL/BLOCKED/NOT TESTED
-in `docs/verification/client-skin-conformance.md`. Keep captures,
-binaries, credentials and prefixes git-ignored.

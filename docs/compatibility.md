@@ -59,10 +59,7 @@ Evidence sources: **primary** (ppy repositories), **community-verified**
 > Stable-replay download, shared presence bridge into the Lazer metadata
 > hub + authenticated user lookup (`/api/v2/users/lookup`), and live
 > legacy-provider failure/recovery (503 → restored/restarted helper 200)
-> are **actual-client verified**. Original skin fixture conformance is
-> recorded separately in
-> [client-skin-conformance.md](verification/client-skin-conformance.md)
-> (F05 audio BLOCKED/NOT TESTED; F06 mania actual gameplay NOT TESTED).
+> are **actual-client verified**.
 > Remaining disclosed gaps: audible audio **NOT TESTED** (manual
 > listening required); Stable-triggered `osu-markasread.php` **NOT
 > TESTED** (endpoint integration-tested; shared read marker observed

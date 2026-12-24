@@ -4,6 +4,35 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — Backend-only repository restructuring (2026-12-24)
+
+Nagoya is now maintained as a backend-only repository (ADR-0019).
+Standalone game-client development continues independently outside this
+repository.
+
+### Removed
+
+- Standalone client crates and workspaces (`crates/nagoya-client-*`),
+  including client rendering, gameplay, audio, input, motion, skin,
+  replay, resources, UI, benchmarks, tests, and embedded assets.
+- Client-specific documentation, ADRs, verification reports, implementation
+  journals, and skin-research laboratory scripts/fixtures.
+- Client-only local/remote branches and worktrees, client system-dependency
+  CI setup, and workspace/lockfile entries.
+- Client-only commits pruned during the history rewrite; backend changes
+  from mixed backend/client commits were preserved.
+
+### Changed
+
+- Repository history rewritten with `git-filter-repo` so no standalone
+  client implementation paths remain reachable from retained branches or
+  tags (ADR-0019); backend workspaces, migrations, protocol compatibility,
+  actual-client verification tooling, and deployment infrastructure are
+  preserved.
+- Project documentation updated to backend-only scope, with future web
+  platform, API, performance, reliability, and maintainability work in
+  scope.
+
 ## [Unreleased] — `feat/v0.7.0` — "Multiplayer Maturity & Compatibility"
 
 v0.7.0 matures the v0.6.0 multiplayer foundation: 16 audited stable
@@ -401,15 +430,9 @@ provider-chain checks — with honest gaps for pin/unpin UI and
   `/api/v2/users/?ids[]=…` for actual Lazer “Currently online” display.
   Actual Stable + Lazer coexistence showed `labstable Online`, bilateral
   presence/chat/read state, and restart recovery.
-- **Original skin fixture research** (`ac81099`): deterministic
-  `tools/client-lab/scripts/make-skin-fixtures.py` generating 12
-  synthesized `.osk` packages (PNG/WAV markers); actual Stable/Lazer
-  comparison recorded in `docs/verification/client-skin-conformance.md`
-  (F05 audio BLOCKED/NOT TESTED; F06 mania actual gameplay NOT TESTED).
 - **macOS lab update**: `lab.py` enables the legacy provider and replay
-  store, classifies persisted stable submissions, raises target windows
-  on focus and moves skinned cursors off login OCR; `lazer_lab.py` added
-  for the lab-built Lazer client.
+  store, classifies persisted stable submissions, and raises target windows
+  on focus; `lazer_lab.py` added for the lab-built Lazer client.
 
 ### Verification / quality gates (v0.4.3)
 
@@ -427,10 +450,6 @@ provider-chain checks — with honest gaps for pin/unpin UI and
   loopback required); stable client-triggered `/web/osu-markasread.php`
   was not observed (integration-tested; Lazer shared auto-read marker
   observed); `lastfm.php`/`osu-rate.php` remain honest 404s.
-- Skin F05 hitsound audibility/identity is **BLOCKED/NOT TESTED**; F06
-  mania actual-client gameplay is **NOT TESTED**; skin fixture
-  `hitcircle@2x` color isolation was occluded by the diagnostic
-  approachcircle marker. See `docs/verification/client-skin-conformance.md`.
 - Live spectating remains out of scope; `lzma-rs` encoder is literal-only
   (compatible LZMA with modest compression); long-duration multi-hour
   soak and Ubuntu VPS execution remain follow-up runs (script is portable).
