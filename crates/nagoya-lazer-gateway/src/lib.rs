@@ -30,6 +30,7 @@ mod clients;
 mod me;
 mod misc;
 mod models;
+mod moderation;
 mod notifications_ws;
 mod oauth;
 mod openapi;
@@ -337,6 +338,42 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         )
         .route("/api/v2/auth/password", post(web_auth::change_password))
         .route("/api/v2/auth/me", get(web_auth::web_me))
+        // Moderation & administration API (v0.9.0): first-party
+        // moderation dashboard endpoints backed by the shared social
+        // service. All authorization enforced server-side
+        // (require_moderator). Nagoya-defined contracts.
+        .route("/api/v2/mod/reports", get(moderation::list_reports))
+        .route("/api/v2/mod/reports/{report_id}", get(moderation::get_report))
+        .route(
+            "/api/v2/mod/reports/{report_id}/resolve",
+            post(moderation::resolve_report),
+        )
+        .route(
+            "/api/v2/mod/users/{user_id}/restrict",
+            post(moderation::restrict_user),
+        )
+        .route(
+            "/api/v2/mod/users/{user_id}/unrestrict",
+            post(moderation::unrestrict_user),
+        )
+        .route(
+            "/api/v2/mod/users/{user_id}/silence",
+            post(moderation::silence_user),
+        )
+        .route(
+            "/api/v2/mod/users/{user_id}/unsilence",
+            post(moderation::unsilence_user),
+        )
+        .route(
+            "/api/v2/mod/users/{user_id}/sessions/revoke",
+            post(moderation::revoke_user_sessions),
+        )
+        .route(
+            "/api/v2/mod/users/{user_id}/moderator",
+            post(moderation::set_moderator),
+        )
+        .route("/api/v2/mod/actions", get(moderation::list_moderation_actions))
+        .route("/api/v2/mod/overview", get(moderation::moderation_overview))
         // Curated OpenAPI document for the web platform surface
         // (v0.8.0).
         .route("/api/v2/openapi.json", get(openapi::openapi))

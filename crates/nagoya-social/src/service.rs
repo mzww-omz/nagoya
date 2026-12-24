@@ -1145,6 +1145,20 @@ impl SocialService {
         Ok(self.repo.list_reports(status, limit.clamp(1, 100)).await?)
     }
 
+    /// Find a single report by ID (moderator only, v0.9.0: moderation
+    /// dashboard report detail view).
+    pub async fn find_report(
+        &self,
+        moderator_id: UserId,
+        report_id: ReportId,
+    ) -> Result<Report, SocialError> {
+        self.require_moderator(moderator_id).await?;
+        self.repo
+            .find_report(report_id)
+            .await?
+            .ok_or(SocialError::NotFound)
+    }
+
     /// Resolve or dismiss a report (moderator only).
     pub async fn resolve_report(
         &self,
