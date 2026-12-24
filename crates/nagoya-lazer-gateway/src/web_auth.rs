@@ -478,9 +478,15 @@ pub async fn revoke_session(
     let target = SessionId(session_id);
 
     // Authorization boundary: users may only revoke their own sessions.
-    // Verify ownership before revoking.
-    let sessions = match state.sessions.list_by_user(auth.user_id, 100).await {
-        Ok(sessions) => sessions,
+    // Verify ownership directly by ID — not via the bounded session
+    // list, so sessions beyond the newest page remain revocable
+    // (v0.9.1 fix).
+    match state.sessions.find_by_id(target).await {
+        Ok(Some(session)) if session.user_id == auth.user_id => {}
+        Ok(_) => {
+            // Don't reveal whether the session exists for another user.
+            return error_response(StatusCode::NOT_FOUND, "session not found");
+        }
         Err(err) => {
             warn!(%err, "session lookup failed");
             return error_response(
@@ -488,10 +494,6 @@ pub async fn revoke_session(
                 "failed to revoke session",
             );
         }
-    };
-    if !sessions.iter().any(|s| s.id == target) {
-        // Don't reveal whether the session exists for another user.
-        return error_response(StatusCode::NOT_FOUND, "session not found");
     }
 
     match state.sessions.revoke(target).await {
@@ -549,8 +551,19 @@ pub async fn change_password(
     {
         Ok(()) => {
             // Revoke all other sessions (keep the current one) — a
-            // password change must not leave old sessions valid.
-            let _ = revoke_other_sessions(&state, auth.user_id, auth.session_id).await;
+            // password change must not leave old sessions valid. Done
+            // in one storage operation so every session is invalidated,
+            // not only the newest page of the list (v0.9.1 fix).
+            match state
+                .sessions
+                .revoke_all_for_user_except(auth.user_id, auth.session_id)
+                .await
+            {
+                Ok(_) => {}
+                Err(err) => {
+                    warn!(%err, "post-password-change session revocation failed");
+                }
+            }
             (StatusCode::OK, axum::Json(json!({ "changed": true }))).into_response()
         }
         Err(nagoya_core::AuthError::InvalidCredentials) => {
@@ -568,25 +581,6 @@ pub async fn change_password(
             )
         }
     }
-}
-
-/// Revoke all sessions of a user except the given one.
-async fn revoke_other_sessions(
-    state: &LazerGatewayState,
-    user_id: UserId,
-    keep: SessionId,
-) -> Result<(), ()> {
-    let sessions = state
-        .sessions
-        .list_by_user(user_id, 100)
-        .await
-        .map_err(|_| ())?;
-    for session in sessions {
-        if session.id != keep {
-            let _ = state.sessions.revoke(session.id).await;
-        }
-    }
-    Ok(())
 }
 
 /// `GET /api/v2/auth/me` — the current authenticated web user (v0.9.0).

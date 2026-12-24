@@ -444,4 +444,39 @@ impl SessionRepository for PostgresStorage {
         .map_err(|e| StorageError::Other(e.to_string()))?;
         Ok(result.rows_affected())
     }
+
+    async fn find_session_by_id(
+        &self,
+        id: SessionId,
+    ) -> Result<Option<PlayerSession>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id, user_id, client_kind, client_version, state, created_at, last_seen_at, expires_at \
+             FROM sessions WHERE id = $1",
+        )
+        .bind(id.0 as i64)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        row.as_ref()
+            .map(map_session_row)
+            .transpose()
+            .map_err(StorageError::from)
+    }
+
+    async fn revoke_all_user_sessions_except(
+        &self,
+        user_id: UserId,
+        keep: SessionId,
+    ) -> Result<u64, StorageError> {
+        let result = sqlx::query(
+            "UPDATE sessions SET state = 'revoked' \
+             WHERE user_id = $1 AND state = 'active' AND id <> $2",
+        )
+        .bind(user_id.get() as i64)
+        .bind(keep.0 as i64)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(result.rows_affected())
+    }
 }

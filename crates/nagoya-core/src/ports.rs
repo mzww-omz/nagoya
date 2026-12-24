@@ -162,6 +162,22 @@ pub trait SessionRepository: Send + Sync {
     /// Revoke all active sessions of a user. Returns the number revoked
     /// (v0.9.0: logout-all / admin session revocation).
     async fn revoke_all_user_sessions(&self, user_id: UserId) -> Result<u64, StorageError>;
+
+    /// Find a session by its ID (v0.9.1: ownership-checked session
+    /// revocation without scanning the user's session list).
+    async fn find_session_by_id(
+        &self,
+        id: SessionId,
+    ) -> Result<Option<PlayerSession>, StorageError>;
+
+    /// Revoke all active sessions of a user except `keep`. Returns the
+    /// number revoked (v0.9.1: password change must invalidate every
+    /// other session, not just the newest page of the session list).
+    async fn revoke_all_user_sessions_except(
+        &self,
+        user_id: UserId,
+        keep: SessionId,
+    ) -> Result<u64, StorageError>;
 }
 
 /// The statistics effects of a recorded score, applied in the same

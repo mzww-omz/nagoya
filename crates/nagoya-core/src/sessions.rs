@@ -232,4 +232,23 @@ impl SessionService {
     pub async fn revoke_all_for_user(&self, user_id: UserId) -> Result<u64, SessionError> {
         Ok(self.sessions.revoke_all_user_sessions(user_id).await?)
     }
+
+    /// Find a session by ID (v0.9.1: ownership-checked revocation).
+    pub async fn find_by_id(&self, id: SessionId) -> Result<Option<PlayerSession>, SessionError> {
+        Ok(self.sessions.find_session_by_id(id).await?)
+    }
+
+    /// Revoke every active session of a user except `keep` (v0.9.1:
+    /// password change invalidates all other sessions, not just the
+    /// newest page of the session list). Returns the number revoked.
+    pub async fn revoke_all_for_user_except(
+        &self,
+        user_id: UserId,
+        keep: SessionId,
+    ) -> Result<u64, SessionError> {
+        Ok(self
+            .sessions
+            .revoke_all_user_sessions_except(user_id, keep)
+            .await?)
+    }
 }

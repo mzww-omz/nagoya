@@ -474,6 +474,42 @@ impl SessionRepository for MemoryStorage {
         }
         Ok(count)
     }
+
+    async fn find_session_by_id(
+        &self,
+        id: SessionId,
+    ) -> Result<Option<PlayerSession>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner
+            .sessions_by_id
+            .get(&id.0)
+            .map(|row| row.session.clone()))
+    }
+
+    async fn revoke_all_user_sessions_except(
+        &self,
+        user_id: UserId,
+        keep: SessionId,
+    ) -> Result<u64, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let ids: Vec<u64> = inner
+            .sessions_by_id
+            .values()
+            .filter(|row| {
+                row.session.user_id == user_id
+                    && row.session.state == SessionState::Active
+                    && row.session.id != keep
+            })
+            .map(|row| row.session.id.0)
+            .collect();
+        let count = ids.len() as u64;
+        for id in ids {
+            if let Some(row) = inner.sessions_by_id.get_mut(&id) {
+                row.session.state = SessionState::Revoked;
+            }
+        }
+        Ok(count)
+    }
 }
 
 #[async_trait]

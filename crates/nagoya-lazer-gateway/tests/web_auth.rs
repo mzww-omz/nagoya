@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nagoya_core::{AccountService, AuthRateLimit, PresenceService, SessionService};
+use nagoya_domain::ClientKind;
 use nagoya_lazer_gateway::{router, LazerGatewayState};
 use nagoya_storage::MemoryStorage;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -16,6 +17,7 @@ use tokio::net::{TcpListener, TcpStream};
 struct TestServer {
     addr: std::net::SocketAddr,
     shutdown: tokio::sync::oneshot::Sender<()>,
+    sessions: Arc<SessionService>,
 }
 
 struct RawResponse {
@@ -69,7 +71,7 @@ impl TestServer {
         let presence = Arc::new(PresenceService::new());
         let state = configure(LazerGatewayState::new(
             accounts,
-            sessions,
+            sessions.clone(),
             presence,
             Duration::from_secs(3600),
         ));
@@ -89,7 +91,11 @@ impl TestServer {
             .await
             .unwrap();
         });
-        Self { addr, shutdown: tx }
+        Self {
+            addr,
+            shutdown: tx,
+            sessions,
+        }
     }
 
     async fn request(
@@ -766,4 +772,153 @@ async fn secure_cookie_attribute_when_enabled() {
             "cookie must carry Secure attribute when enabled: {cookie}"
         );
     }
+}
+
+/// v0.9.1 regression test: a password change must revoke EVERY other
+/// session, including ones beyond the newest page of the bounded
+/// session listing (the v0.9.0 implementation only revoked the first
+/// 100 listed sessions).
+#[tokio::test]
+async fn password_change_revokes_sessions_beyond_the_listing_page() {
+    let server = TestServer::start(|s| s.with_cookie_secure(false)).await;
+    let (session_cookie, csrf_token, user_id) =
+        server.register_and_login("manyuser", "old-password-1").await;
+    let uid = nagoya_domain::UserId::new(user_id as i32).unwrap();
+
+    // Create 105 additional sessions directly through the service (the
+    // HTTP listing is bounded at 100, so these push the earliest
+    // sessions beyond the first page).
+    let mut extra_tokens = Vec::new();
+    for _ in 0..105 {
+        let (_session, token) = server
+            .sessions
+            .login(
+                uid,
+                ClientKind::Lazer {
+                    version: "web".to_owned(),
+                },
+            )
+            .await
+            .unwrap();
+        extra_tokens.push(token.reveal().to_owned());
+    }
+
+    // Change the password authenticating with the OLDEST session (the
+    // web login above); every other session must be revoked.
+    let cookie_header = format!("nagoya_session={session_cookie}; nagoya_csrf={csrf_token}");
+    let ok = server
+        .request(
+            "POST",
+            "/api/v2/auth/password",
+            &[
+                ("Cookie", &cookie_header),
+                ("X-CSRF-Token", &csrf_token),
+                ("Content-Type", "application/json"),
+            ],
+            r#"{"current_password": "old-password-1", "new_password": "new-password-2"}"#,
+        )
+        .await;
+    assert_eq!(ok.status, 200, "body: {:?}", ok.json());
+
+    // The kept session still works.
+    let me_kept = server
+        .request(
+            "GET",
+            "/api/v2/auth/me",
+            &[("Cookie", &format!("nagoya_session={session_cookie}"))],
+            "",
+        )
+        .await;
+    assert_eq!(me_kept.status, 200, "current session kept");
+
+    // Every other session — including the ones beyond the newest 100
+    // in the listing — is revoked. Check the earliest extra sessions
+    // (they fall outside the newest-100 page when the kept session is
+    // the oldest).
+    for token in extra_tokens.iter().take(10) {
+        let me = server
+            .request(
+                "GET",
+                "/api/v2/auth/me",
+                &[("Cookie", &format!("nagoya_session={token}"))],
+                "",
+            )
+            .await;
+        assert_eq!(
+            me.status, 401,
+            "session beyond the listing page must be revoked after password change"
+        );
+    }
+}
+
+/// v0.9.1 regression test: a user can revoke their own session by ID
+/// even when it falls beyond the newest page of the bounded session
+/// listing (the v0.9.0 ownership check scanned only the first 100
+/// listed sessions and returned 404 for older ones).
+#[tokio::test]
+async fn revoke_session_beyond_the_listing_page() {
+    let server = TestServer::start(|s| s.with_cookie_secure(false)).await;
+    let (session_cookie, csrf_token, user_id) =
+        server.register_and_login("olduser", "correct-horse-9").await;
+    let uid = nagoya_domain::UserId::new(user_id as i32).unwrap();
+
+    // Create 105 additional sessions; remember the ID of the second
+    // session created (it will fall beyond the newest-100 page).
+    let mut old_session_id = None;
+    for i in 0..105 {
+        let (session, _token) = server
+            .sessions
+            .login(
+                uid,
+                ClientKind::Lazer {
+                    version: "web".to_owned(),
+                },
+            )
+            .await
+            .unwrap();
+        if i == 0 {
+            old_session_id = Some(session.id.0);
+        }
+    }
+    let old_session_id = old_session_id.expect("recorded session id");
+
+    // Sanity: the bounded listing does not include the old session.
+    let listing = server
+        .request(
+            "GET",
+            "/api/v2/auth/sessions",
+            &[("Cookie", &format!("nagoya_session={session_cookie}"))],
+            "",
+        )
+        .await;
+    assert_eq!(listing.status, 200);
+    let listed: Vec<i64> = listing.json()["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_i64().unwrap())
+        .collect();
+    assert!(
+        !listed.contains(&(old_session_id as i64)),
+        "test setup: old session must be beyond the listing page"
+    );
+
+    // Revoking it by ID must succeed (ownership verified directly).
+    let cookie_header = format!("nagoya_session={session_cookie}; nagoya_csrf={csrf_token}");
+    let response = server
+        .request(
+            "DELETE",
+            &format!("/api/v2/auth/sessions/{old_session_id}"),
+            &[
+                ("Cookie", &cookie_header),
+                ("X-CSRF-Token", &csrf_token),
+            ],
+            "",
+        )
+        .await;
+    assert_eq!(
+        response.status, 200,
+        "own session beyond the listing page must be revocable: {:?}",
+        response.json()
+    );
 }
