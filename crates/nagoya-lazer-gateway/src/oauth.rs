@@ -270,6 +270,15 @@ pub async fn token_endpoint(
     State(state): State<Arc<LazerGatewayState>>,
     request: axum::extract::Request,
 ) -> Response {
+    // Resolve the client IP before the body is consumed: the account
+    // service rate-limits authentication attempts per (IP, username)
+    // pair, so the password grant must pass the real peer address
+    // instead of a constant (v0.8.0 fix; previously every lazer login
+    // shared the single "lazer" bucket).
+    let client_ip = crate::client_ip(
+        request.headers(),
+        crate::connect_info_addr(request.extensions()),
+    );
     let content_type = request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -365,12 +374,16 @@ pub async fn token_endpoint(
     }
 
     match grant {
-        OAuthGrant::Password => password_grant(state, request).await,
+        OAuthGrant::Password => password_grant(state, request, &client_ip).await,
         OAuthGrant::RefreshToken => refresh_grant(state, request).await,
     }
 }
 
-async fn password_grant(state: Arc<LazerGatewayState>, request: TokenRequest) -> Response {
+async fn password_grant(
+    state: Arc<LazerGatewayState>,
+    request: TokenRequest,
+    client_ip: &str,
+) -> Response {
     let (Some(username), Some(password)) = (request.username, request.password) else {
         return oauth_error(
             StatusCode::BAD_REQUEST,
@@ -380,12 +393,11 @@ async fn password_grant(state: Arc<LazerGatewayState>, request: TokenRequest) ->
         );
     };
 
-    // Client IP is not available at this layer in v0.1.0; the account
-    // service still rate-limits per username (documented limitation,
-    // docs/security.md).
+    // Rate-limit key: the real client IP (v0.8.0) together with the
+    // username, so both per-account and per-IP pressure are bounded.
     let user = match state
         .accounts
-        .authenticate(&username, &password, CredentialKind::RawPassword, "lazer")
+        .authenticate(&username, &password, CredentialKind::RawPassword, client_ip)
         .await
     {
         Ok(user) => user,

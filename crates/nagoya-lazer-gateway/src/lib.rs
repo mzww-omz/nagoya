@@ -44,11 +44,47 @@ pub use oauth::LazerGatewayState;
 pub use scores::ScoreServices;
 pub use signalr::SignalrState;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
+use axum::extract::ConnectInfo;
+use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::Router;
 use tracing::warn;
+
+/// Resolve the client IP for rate-limiting keys.
+///
+/// Mirrors `nagoya_bancho_gateway::handler::client_ip`: the direct peer
+/// address (installed as a request extension by
+/// `into_make_service_with_connect_info`) is authoritative when
+/// available; `X-Forwarded-For` is the fallback for deployments where
+/// connection info is absent. Returns `"unknown"` when neither exists
+/// (in-process tests), which still leaves per-username limiting intact.
+pub(crate) fn client_ip(headers: &HeaderMap, connect_info: Option<SocketAddr>) -> String {
+    if let Some(addr) = connect_info {
+        return addr.ip().to_string();
+    }
+    if let Some(value) = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+    {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    "unknown".to_owned()
+}
+
+/// Extract the peer address installed by
+/// `into_make_service_with_connect_info`, if present.
+pub(crate) fn connect_info_addr(extensions: &axum::http::Extensions) -> Option<SocketAddr> {
+    extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| *addr)
+}
 
 /// Build the lazer gateway router.
 pub fn router(state: Arc<LazerGatewayState>) -> Router {
