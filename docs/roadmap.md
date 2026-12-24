@@ -597,9 +597,9 @@ work; see the milestone entry in `CHANGELOG.md`.
       compose.example.yaml; fail-fast config validation; bounded
       shutdown drain (`NAGOYA_SHUTDOWN_GRACE_SECS`); self-hosting and
       development docs updated.
-- [ ] Country rankings — still not supported (no country data model;
-      rankings fail closed with honest 404/400). Requires a
-      country-code data model decision first.
+- [x] Country rankings — supported since v0.9.0 (optional
+      user-controlled country codes); storage-level filter pushdown
+      with correct pagination/positions in v0.9.1 (Milestone 17).
 - [ ] Actual-client re-verification of the news listing with real
       posts (the empty-listing shape is actual-client verified;
       populated listings are integration-tested only).
@@ -663,6 +663,47 @@ Actual-client re-verification remains NOT TESTED (no lab run).
       cookie auth, session listing, country set/clear + validation,
       CSRF accept/reject, moderation authz (401/403), rankings country
       filter, logout. 16/16 checks pass.
+
+## Milestone 17 — Verification & Reliability (v0.9.1 branch `fix/v0.9.1`)
+
+Status: **verification milestone on `fix/v0.9.1`** (branched from
+`feat/v0.9.0`; v0.9.0 not yet merged). Full evidence in
+`docs/verification/v0.9.1-verification.md`. Release readiness is
+**not established** — actual-client gaps remain (see below).
+
+- [x] Phase 0 baseline: `fix/v0.9.1` created from `origin/feat/v0.9.0`;
+      PR #20 CI failure diagnosed as the migration-test regression
+      fixed in `6629278`.
+- [x] Phase 1 PostgreSQL verification (P0): migration 0018 verified
+      against real PostgreSQL 16 (fresh init, 0017→0018 upgrade, NULL
+      preservation, CHECK constraint rejection, index); full
+      PostgreSQL integration suite green; memory/PostgreSQL adapter
+      parity tested for new storage ports.
+- [x] Phase 2 security review (P0): defects fixed —
+      `TrustedProxies::resolve_client_ip` fail-closed on malformed XFF
+      (`0fb6868`); session revocation completeness (password change
+      revokes ALL other sessions; per-session revoke by direct ID
+      lookup, `c8554d9`); administrator tier with rank-checked
+      moderation (`55711ff`). Live-server evidence for trusted-proxy
+      buckets, secure-cookie toggle, admin bootstrap. Known accepted
+      limitation documented: login CSRF.
+- [x] Phase 3 country rankings optimization (P1): filter pushed into
+      storage queries (`9e52fa9`); correct pagination/positions,
+      `country_rank`, memory/PostgreSQL parity, global path unchanged.
+- [~] Phase 4 actual-client verification (P0): **lazer PASS** for
+      login, session persistence, notifications WS, presence, public
+      chat, news, rankings, beatmap metadata, full score-submission
+      chain, disconnect/reconnect, multiplayer hub connection.
+      NOT TESTED: DMs, multiplayer room lifecycle/host migration,
+      stable client (Wine, historically BLOCKED).
+- [x] Phase 5 web E2E (P0): 19/19 PASS in headless Chromium against
+      live backend + PostgreSQL (registration, sessions, password
+      change, country, rankings, beatmaps, news, moderation dashboard,
+      permission-denied, mobile layout, console/network clean).
+- [~] Phase 6 Docker/operational: see verification report for current
+      status.
+- [~] Phase 7 full quality gate: fmt/clippy/tests/build status in
+      verification report; cargo-deny/gitleaks where available.
 
 ## Later milestones (not part of v0.4.2)
 

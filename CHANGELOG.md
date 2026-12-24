@@ -4,6 +4,61 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — `fix/v0.9.1` — "Verification & Reliability"
+
+v0.9.1 is a verification and defect-correction milestone on top of
+v0.9.0 (`feat/v0.9.0`, not yet merged). No client-facing game protocol
+contract was modified. Full evidence:
+[docs/verification/v0.9.1-verification.md](docs/verification/v0.9.1-verification.md).
+
+### Fixed
+
+- **Migration test regression (PR #20 CI failure)** — the migration
+  upgrade test hardcoded expected versions `1..=17` and broke when
+  migration 0018 landed; it now derives expectations from the
+  migrations directory and asserts the 0018 column/constraint
+  (`6629278`).
+- **Trusted-proxy fail-closed** — `TrustedProxies::resolve_client_ip`
+  previously dropped malformed `X-Forwarded-For` entries and continued
+  (contradicting its documentation); it now fails closed to the peer
+  address on ANY malformed entry, preventing spoofed client identity
+  via mixed valid/garbage chains (`0fb6868`).
+- **Session revocation completeness** — password change previously
+  revoked only the newest 100 other sessions; it now revokes ALL other
+  sessions. Per-session revocation (`DELETE /auth/sessions/{id}`) now
+  resolves ownership by direct ID lookup instead of a bounded listing
+  (`c8554d9`).
+- **Moderation privilege escalation** — moderator management was
+  available to any moderator (self-escalation path); a new
+  administrator tier (`ClientPrivileges::is_admin`, CLI
+  `create-user --admin`) now gates `set_moderator`, and all
+  moderation actions enforce actor-rank ≥ target-rank so moderators
+  cannot act on protected/administrator accounts (`55711ff`).
+
+### Changed
+
+- **Country rankings filter pushdown** — `?country=XX` filtering moved
+  from the gateway layer into storage queries
+  (`ScoreRepository::global_ranking_sorted_in_country`, memory +
+  PostgreSQL adapters): correct pagination after filtering, accurate
+  positions, per-entry `country_rank`, total = filtered count,
+  restricted users excluded. Global (unfiltered) rankings unchanged
+  (`9e52fa9`).
+
+### Verification
+
+- Migration 0018 verified against real PostgreSQL 16 (fresh init,
+  0017→0018 upgrade, NULL preservation, CHECK constraint, index).
+- Actual osu!lazer client lab run: login, session persistence,
+  notifications WebSocket, presence, public chat, news, rankings,
+  beatmap metadata, full score-submission chain, disconnect/reconnect
+  — PASS. DMs, multiplayer match lifecycle, and the stable client
+  remain NOT TESTED.
+- Web E2E: 19/19 scenarios PASS in headless Chromium against the live
+  backend with PostgreSQL.
+- Release readiness is **not established**: actual-client gaps remain
+  (see the verification report).
+
 ## [Unreleased] — `feat/v0.9.0` — "Online Services & Web Hardening"
 
 v0.9.0 hardens the web platform's authentication architecture (HttpOnly
