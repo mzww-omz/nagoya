@@ -4,6 +4,96 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — `feat/v0.8.0` — "Backend & Web Foundation" (2026-12-24)
+
+v0.8.0 completes the backend gaps found by the phase-0 audit and
+establishes the first-party web platform: new web API foundation
+endpoints (server status, health/readiness probes, self-service
+registration, operator-published news, a curated OpenAPI document), a
+reports wire endpoint, and a SvelteKit web frontend (`web/`) that talks
+to the Rust backend exclusively through its documented API. All new
+behavior is integration-tested (synthetic clients over real HTTP +
+live PostgreSQL 18); the web frontend is verified in a real headless
+Chromium against the live backend (pages render real API data;
+register → auto-login flow passes; zero console/page errors).
+Actual game-client behavior is unchanged and remains at its previous
+evidence levels.
+
+### Added
+
+- **`GET /api/v2/status`** — public server status document (version,
+  online player count from shared presence, uptime, server time,
+  optional storage backend label).
+- **`GET /health` / `GET /ready`** — plain-text liveness and readiness
+  probes; readiness pings the storage backend (real `SELECT 1` on
+  PostgreSQL) and answers 503 when unreachable while the process stays
+  alive.
+- **`POST /api/v2/users`** — self-service registration (Nagoya-defined
+  contract; disjoint method from the existing GET batch lookup).
+  RawPassword credential kind per ADR-0005 (web + lazer OAuth login;
+  stable login keeps requiring operator-provisioned stable-MD5
+  accounts). Validated input, consistent `{"error": ...}` responses,
+  per-IP rate limiting (bounded bucket map), minimum password length
+  8, operator toggle `NAGOYA_REGISTRATION_ENABLED=false`.
+- **News system** — migration 0017 `news_posts`, `NewsRepository` port
+  (memory + PostgreSQL adapters), `NewsService`, and `nagoya
+  publish-news` / `nagoya list-news` CLI commands (publish requires an
+  acting moderator). `GET /api/v2/news` now serves real posts in the
+  pinned client's `GetNewsResponse` shape (documented deviations:
+  Nagoya-defined `(published_at, id)` cursor object, markdown
+  `content_markdown` include, omitted `edit_url`/`first_image`,
+  preview derived from the body); `GET /api/v2/news/{id}` serves a
+  single post. Without a service the pre-v0.8.0 honest empty listing
+  is preserved.
+- **`GET /api/v2/openapi.json`** — curated OpenAPI 3.0.3 document for
+  the web platform surface, built from typed Rust data at request time.
+- **`POST /api/v2/reports`** — user and chat-message reports per
+  osu-web `ReportsController@store` (ppy/osu-web @ 110e9d0) and ppy/osu
+  @ 88a1332 `ChatReportRequest`/`UserReportRequest`; resolves message
+  authors via a new `find_message_by_id` storage port; resolves
+  compatibility limitation #21 (reports previously had no wire
+  endpoint).
+- **Web frontend** (`web/`) — SvelteKit 2 + Svelte 5 (runes) +
+  TypeScript static SPA: home, rankings, user profiles with score
+  listings, beatmap browser + set details, news, server status, login
+  and registration. Original Swiss/Metro design (see `web/README.md`).
+- **Container deployment** — multi-stage `Dockerfile` (unprivileged
+  runtime user, curl liveness healthcheck), `.dockerignore`, and
+  `compose.example.yaml` (PostgreSQL + server + optional nginx web).
+- **Fail-fast configuration validation** — numeric `NAGOYA_*`
+  settings abort startup with clear errors on malformed values
+  (previously silent fallback to defaults); unknown
+  `NAGOYA_BEATMAP_PROVIDER` values are rejected.
+- **Bounded shutdown drain** — `NAGOYA_SHUTDOWN_GRACE_SECS` (default
+  10) bounds the graceful-shutdown connection drain.
+
+### Fixed
+
+- **OAuth password grant rate limiting** now keys the shared account
+  limiter by the real client IP (peer address with `X-Forwarded-For`
+  fallback, mirroring the Bancho gateway) instead of the constant
+  `"lazer"`, matching the per-IP+username policy already documented in
+  `docs/security.md`.
+- Stale metadata-hub comments claiming Nagoya has no multiplayer rooms
+  (rooms exist since v0.6.0; the honest empty per-playlist-item stats
+  array is retained with a corrected rationale).
+
+### Verification
+
+- Workspace suite green; new integration suites: reports (7
+  scenarios), web platform/status/registration/OpenAPI (9), news (5),
+  plus PostgreSQL adapter tests for news and message lookup against a
+  real PostgreSQL 18 (migration 0017 applies cleanly; the 0014→0017
+  upgrade test updated).
+- Live binary smoke tests: health/ready/status/register/login
+  round-trip; CLI publish-news → API listing/show against PostgreSQL;
+  config validation failures; SIGTERM drain (~124 ms).
+- Web frontend: `svelte-check` 0 errors / 0 warnings; production build
+  succeeds; real headless-Chromium run against the live backend
+  (home/rankings/profile/status/news render real API data;
+  register → auto-login → session flow passes; zero console/page
+  errors).
+
 ## [Unreleased] — Backend-only repository restructuring (2026-12-24)
 
 Nagoya is now maintained as a backend-only repository (ADR-0019).

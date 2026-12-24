@@ -43,6 +43,17 @@ All configuration is via environment variables or CLI flags
 | `NAGOYA_BEATMAP_PROVIDERS` | unset | v0.5.0: comma-separated priority-ordered provider chain (`local`, `official`, `mock`; first = highest priority). Unset = legacy single-provider `NAGOYA_BEATMAP_PROVIDER` mode |
 | `NAGOYA_BEATMAP_PROVIDER_TIMEOUT_SECS` | `10` | v0.5.0: per-attempt timeout for each chain member |
 | `NAGOYA_BEATMAP_MAX_ARCHIVE_BYTES` | `67108864` | v0.5.0: .osz download bound enforced by the chain (64 MiB) |
+| `NAGOYA_REGISTRATION_ENABLED` | `true` | v0.8.0: self-service registration (`POST /api/v2/users`); `false`/`0` disables it (403) |
+| `NAGOYA_SHUTDOWN_GRACE_SECS` | `10` | v0.8.0: bounded graceful-shutdown connection drain after SIGTERM/Ctrl+C |
+| `NAGOYA_WELCOME_MESSAGE` | `Welcome to Nagoya.` | Bancho login welcome notification text |
+| `NAGOYA_CHAT_PM_FRIENDS_ONLY` | `true` | v0.3.0: direct messages require friendship |
+| `NAGOYA_CHAT_MESSAGE_MAX_LEN` / `NAGOYA_CHAT_HISTORY_LIMIT` | service defaults | Chat message length / history retention bounds |
+| `NAGOYA_MULTIPLAYER_MAX_ROOMS` / `NAGOYA_MULTIPLAYER_COUNTDOWN_SECS` / `NAGOYA_MULTIPLAYER_TICK_SECS` | `256` / `5` / `1` | Multiplayer room bound, match countdown, countdown sweeper interval |
+| `NAGOYA_AVATARS_DIR` | unset | Operator-provided avatar files served on the avatar host; unset = honest 404 |
+
+Numeric settings are **validated at startup** (v0.8.0): malformed
+values abort with a clear error instead of silently falling back to
+defaults, and unknown `NAGOYA_BEATMAP_PROVIDER` values are rejected.
 
 ### Beatmap provider chain (v0.5.0)
 
@@ -213,11 +224,95 @@ Summarized here; the authoritative matrix with evidence levels is
   error/404). Simultaneous actual Stable + Lazer presence/chat/read
   state and server restart recovery are verified.
 - lazer user presence works over the SignalR metadata hub (shared
-  presence bridge + authenticated `/api/v2/users/lookup`); multiplayer
-  and referee hubs remain honest 404s.
+  presence bridge + authenticated `/api/v2/users/lookup`); the
+  multiplayer hub (`/signalr/multiplayer`) is implemented since v0.7.0
+  (core room methods; matchmaking/ranked/referee remain unsupported
+  with explicit errors) and the referee hub remains an honest 404.
 - Replay growth is operator-managed (monitor `NAGOYA_REPLAY_DIR`; no
   automatic eviction yet); `lzma-rs` LZMA is valid but literal-only.
 - Audible audio remains NOT TESTED (manual listening/calibrated loopback
   required); `osu-markasread.php` is integration-tested and shares read
   state with Lazer, but a Stable-triggered call was not observed. See
   `docs/verification/actual-client-report.md` final v0.4.3 section.
+
+## Health, readiness and status (v0.8.0)
+
+- `GET /health` — liveness: `200 ok` while the process serves HTTP.
+- `GET /ready` — readiness: pings the storage backend (real `SELECT 1`
+  on PostgreSQL); `200 ready` or `503 not ready: storage unreachable`.
+  The process stays alive on 503 so orchestrators can observe the
+  transition. Point your container/orchestrator health checks here.
+- `GET /api/v2/status` — JSON status document for humans and the web
+  platform: version, online player count, uptime, server time, storage
+  backend label.
+- `GET /api/v2/openapi.json` — curated OpenAPI document for the web
+  platform API surface.
+
+## Web platform (v0.8.0, ADR-0020)
+
+The first-party web frontend lives in `web/` (SvelteKit 2 + Svelte 5 +
+TypeScript, static SPA). It talks to the API only — no second backend.
+
+```sh
+cd web
+npm ci
+npm run build        # static output → web/build
+```
+
+Serve `web/build/` from the **same origin** as the API so browser
+calls to `/api/...` need no CORS. Example nginx:
+
+```nginx
+location /api/   { proxy_pass http://127.0.0.1:8080; }
+location /oauth/ { proxy_pass http://127.0.0.1:8080; }
+location /health { proxy_pass http://127.0.0.1:8080; }
+location /ready  { proxy_pass http://127.0.0.1:8080; }
+location /       { root /srv/nagoya/web/build; try_files $uri /index.html; }
+```
+
+Game-client traffic (Bancho `POST /`, SignalR/WebSocket upgrades)
+must keep proxying to the backend with Upgrade support, as before.
+See `web/README.md` for development (`npm run dev` proxies to
+`NAGOYA_API_TARGET`) and build-time configuration.
+
+Self-service registration (`POST /api/v2/users`) is enabled by
+default; set `NAGOYA_REGISTRATION_ENABLED=false` to disable it.
+Registered accounts use the raw-password credential kind (web +
+lazer OAuth login); osu!stable login requires operator-provisioned
+stable-MD5 accounts (ADR-0005).
+
+## News and announcements (v0.8.0)
+
+```sh
+# Publish (requires an acting moderator account):
+./target/release/nagoya publish-news --moderator admin \
+    --title "Scheduled maintenance" --body "…markdown…"
+
+# List:
+./target/release/nagoya list-news
+```
+
+Posts are served by `GET /api/v2/news` (lazer client contract shape)
+and the web platform. Bodies are markdown, emitted verbatim as
+`content_markdown`; see `docs/protocol/lazer.md` §8 for the documented
+deviations from osu-web.
+
+## Container deployment (v0.8.0)
+
+A multi-stage `Dockerfile` (unprivileged runtime user, curl liveness
+healthcheck against `/health`) and `compose.example.yaml`
+(PostgreSQL 18 + server, optional nginx for the web build) are
+provided:
+
+```sh
+docker build -t nagoya:latest .
+docker compose -f compose.example.yaml up -d
+```
+
+The image contains only the `nagoya` binary; mount operator data
+(replays, avatars, beatmap content, OAuth client registry, and the
+optional legacy cipher helper for stable score submission) as
+volumes and set the corresponding `NAGOYA_*` variables. The example
+compose file binds to localhost — terminate TLS on your reverse
+proxy as described in the production checklist. Change all example
+credentials before any real deployment.

@@ -295,6 +295,33 @@ file descriptors and PostgreSQL connections and prints JSON. The existing
 `tools/client-lab/scripts/load_test.py` remains the high-throughput REST
 load generator.
 
+## Web platform development (v0.8.0)
+
+The first-party web frontend lives in `web/` (SvelteKit 2 + Svelte 5 +
+TypeScript, static SPA; ADR-0020). It consumes the backend API only.
+
+```sh
+cd web
+npm ci
+npm run dev        # Vite dev server on :5173; proxies /api, /oauth,
+                   # /health, /ready to NAGOYA_API_TARGET
+                   # (default http://127.0.0.1:8080 — start the backend first)
+npm run check      # svelte-kit sync + svelte-check (TypeScript; must be clean)
+npm run build      # static production build → web/build
+```
+
+Build-time configuration: `VITE_NAGOYA_API_BASE` (API base override),
+`VITE_NAGOYA_OAUTH_CLIENT_ID` / `VITE_NAGOYA_OAUTH_CLIENT_SECRET`
+(password-grant client identity; register a public client for
+production). Serving the build in production is documented in
+`docs/self-hosting.md` (same-origin static serving + API proxy).
+
+New v0.8.0 backend endpoints useful during development:
+`GET /api/v2/status`, `GET /health`, `GET /ready`,
+`POST /api/v2/users` (registration; `NAGOYA_REGISTRATION_ENABLED=false`
+disables), `GET /api/v2/news` (publish with `nagoya publish-news`),
+`GET /api/v2/openapi.json`, `POST /api/v2/reports`.
+
 ## Reference repositories
 
 Protocol evidence comes from the pinned checkouts in `references/`

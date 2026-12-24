@@ -70,6 +70,21 @@ Evidence sources: **primary** (ppy repositories), **community-verified**
 > [verification/actual-client-report.md](verification/actual-client-report.md)
 > and [verification/macos-stable-environment.md](verification/macos-stable-environment.md).
 
+> **Honest status (v0.8.0, `feat/v0.8.0`, 2026-12-24):** the web
+> platform foundation added Nagoya-defined endpoints (`GET
+> /api/v2/status`, `POST /api/v2/users` registration, `GET
+> /api/v2/openapi.json`), server-level `GET /health` + `GET /ready`
+> probes, a real news system behind `GET /api/v2/news` (listing shape
+> unchanged; populated listings integration-tested, actual-client
+> NOT TESTED), and `POST /api/v2/reports` (osu-web contract,
+> integration-tested; actual-client NOT TESTED). The OAuth password
+> grant now rate-limits by real client IP. A SvelteKit web frontend
+> (`web/`, ADR-0020) was added and verified in a real headless
+> Chromium against the live backend. **No game-client-facing contract
+> changed**; all previous actual-client evidence levels below remain
+> valid. Country rankings remain unsupported (no country data model;
+> fail closed).
+
 ## osu!stable (Bancho)
 
 All stable-protocol evidence is **community-verified** (bancho.py @
@@ -130,7 +145,7 @@ ppy/osu-server-spectator @ `69129dd`).
 | Beatmap discovery / search / set details / .osz download | primary | **Actual-client verified** | v0.4.0 (`aa85d57`): actual client browsed, selected and played a served set; search filters honored honestly (`7316156`); tags space-joined (`fc92354`); non-nullable fields omitted not nulled (`4d912b7`) |
 | Beatmap difficulty attributes + dates in API JSON | primary | **Actual-client verified** | v0.4.0 (`1213b80`): drain/cs/accuracy/ar + submitted/ranked dates; set panel previously rendered 0s / "vor 2027 Jahren", now correct |
 | Beatmap content statistics in API JSON | primary | **Actual-client verified** | v0.4.0 (`15b0478`): bpm/hit_length/total_length/object counts derived from the .osu body; set page previously rendered 00:00/0 |
-| `GET /api/v2/news` | primary | **Actual-client verified** | v0.4.0 (`ad43383`): honest empty listing; News overlay previously showed "An unobserved error has occurred" on 404 |
+| `GET /api/v2/news` | primary | **Actual-client verified (empty listing, v0.4.0); populated listings integration-tested (v0.8.0), actual-client NOT TESTED** | v0.4.0 (`ad43383`): honest empty listing. v0.8.0: real operator-published posts (migration 0017, `nagoya publish-news`) in the same `GetNewsResponse` shape; documented deviations (Nagoya-defined cursor object, markdown `content_markdown`, omitted `edit_url`/`first_image`, derived preview) in `docs/protocol/lazer.md` §8 |
 | Leaderboards / personal bests / global ranking / statistics | community (bancho.py formulas) | **Actual-client verified** (lazer solo) | v0.4.0: actual client retrieved its PB panel and the global leaderboard after submitting; per (ruleset, category, partition); deterministic ordering; paginated |
 | Relax/Autopilot categories | community | Integration-tested | v0.2.0: separate partitions, score-ordered (no pp model exists); actual-client finding 2026-12-20: the client's Autopilot (ReplayPlayer) never submits scores |
 | Stable/Lazer ranking partitions | — (policy, ADR-0007) | Integration-tested | v0.2.0: separate until semantics are demonstrably comparable |
@@ -145,6 +160,7 @@ ppy/osu-server-spectator @ `69129dd`).
 | Chat realtime transport | primary | **Actual-client verified** | v0.3.1: notifications WebSocket at `/api/v2/notifications/ws` (URL advertised via `GET /api/v2/notifications` → `notification_endpoint`); client sends `chat.start`/`chat.end`, receives `chat.message.new` (with mandatory `users` sender array), `chat.channel.join`/`chat.channel.part`; verified bidirectionally with the actual lazer client 2026-12-19 (docs/verification/actual-client-report.md). REST remains the history/catch-up path |
 | Channel show (`GET …/channels/{id}`) | primary | **Actual-client verified** | v0.3.1 fix: response is `GetChannelResponse` `{"channel":…,"users":[…]}`, 404 for non-members (osu-web `ChannelsController@show`); bare-object shape crashed the actual client (NRE) before the fix |
 | Chat ack heartbeat (`POST /api/v2/chat/ack`) | primary | **Actual-client verified** | v0.3.1: `ChatAckRequest`/`ChatAckResponse` (`{silences:[]}`); re-affirms shared presence; multipart params accepted; silences not implemented (client default: none) |
+| Reports (`POST /api/v2/reports`) | primary | Integration-tested (v0.8.0); actual-client NOT TESTED | osu-web `ReportsController@store` + ppy/osu `ChatReportRequest`/`UserReportRequest`: `user` and `message` reportable types, 204/404/422/403 semantics, per-reporter rate limit; message authors resolved via the `find_message_by_id` port; deviation: comments appended to the reason text (docs/protocol/lazer.md §8) |
 | Mark-as-read (`PUT …/channels/{id}/mark-as-read/{msg}`) + shared read state | primary | Implemented + live-verified via REST (v0.4.1); shared state **actual-client verified** (v0.4.3) | `37df6bc`, migration 0010: persists `channel_members.last_read_message_id`; 204; path user must be caller. v0.4.3 `4ab8f45`: chat JSON exposes top-level `last_read_id`/`last_message_id` and `current_user_attributes.last_read_id`; sending marks sender read; live Lazer message 15 auto-marked user 5 `last_read_message_id=15`; Stable `/web/osu-markasread.php` writes shared state (integration-tested). Actual-client-triggered Lazer `PUT mark-as-read` not separately observed (sender auto-read covers) |
 | Remaining API v2 surface | primary | Investigated | Not implemented |
 | SignalR metadata hub (`/signalr/metadata`) + stable-presence bridge | primary | **Actual-client verified** (connection v0.4.0; cross-client presence display v0.4.3) | v0.4.0 (`b351675`/`0ae9b3f`/`38f92fc`): `nagoya-signalr` crate (MessagePack hub protocol, JSON handshake, VarInt framing, WebSocket transport, negotiate tokens). v0.4.3 `1a4b44b`: shared `PresenceService` events bridge into the metadata hub with lag resync; actual Lazer dashboard resolved `labstable Online` via `GET /api/v2/users/lookup/?ids[]=3&ruleset_id=0`; Stable polling received Lazer `USER_PRESENCE`/`USER_STATS`; both clients reconnected after server restart |
@@ -287,9 +303,12 @@ ppy/osu-server-spectator @ `69129dd`).
 20. Lazer response JSON emits the field subset Nagoya can honor;
     unset fields default client-side. `relation_type` is lowercase
     (osu-web shape; the client reads case-insensitively).
-21. Reports have no client wire endpoint (filed via the
-    service/CLI; osu-web exposes `ChatReportRequest` — a future
-    endpoint can map onto the same service method).
+21. ~~Reports have no client wire endpoint~~ **Resolved in v0.8.0**:
+    `POST /api/v2/reports` implements the osu-web
+    `ReportsController@store` contract for `user` and `message`
+    reportable types (integration-tested; actual-client NOT TESTED).
+    Documented deviation: comments are appended to the single stored
+    reason text.
 22. ~~Mark-as-read is not implemented~~ **Resolved in v0.4.1**
     (`37df6bc`, migration 0010): `PUT …/mark-as-read/{msg}` → 204 +
     persisted per-channel read state; ownership enforced. The
