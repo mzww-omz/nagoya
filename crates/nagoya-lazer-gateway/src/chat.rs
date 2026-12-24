@@ -989,3 +989,96 @@ pub async fn remove_block(
         Err(err) => social_error_response(&err),
     }
 }
+
+/// `POST /api/v2/reports` — file a report (v0.8.0).
+///
+/// Contract per ppy/osu-web @ `110e9d0` `ReportsController@store`
+/// (route `POST /api/v2/reports` inside the api/v2 group, authentication
+/// required, 204 No Content on success, 404 for unknown reportable
+/// types) and ppy/osu @ `88a1332` `ChatReportRequest` /
+/// `UserReportRequest` (parameters `reportable_type`, `reportable_id`,
+/// `reason`, `comments`; sent as POST body parameters via osu.Framework
+/// `WebRequest.AddParameter`).
+///
+/// Supported reportable types: `user` (the report target is the given
+/// user ID) and `message` (the target is the message's author and the
+/// message ID is recorded on the report). Any other type answers an
+/// honest 404, mirroring osu-web's MorphMap rejection.
+///
+/// Documented deviation: Nagoya's report model stores a single reason
+/// text (`migrations/0005_social.sql`), so a non-empty `comments`
+/// parameter is appended to the reason separated by a blank line
+/// instead of a separate column (osu-web stores both separately).
+/// Rate limiting is enforced per reporter by the shared social service.
+pub async fn file_report(
+    State(state): State<Arc<LazerGatewayState>>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let social = social_or_404!(state);
+    let session = match authenticate(&state, &headers).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let params = merged_params(&query, &headers, body).await;
+
+    let missing = |field: &str| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            axum::Json(json!({"error": format!("missing {field} parameter")})),
+        )
+            .into_response()
+    };
+    let Some(reportable_type) = params.get("reportable_type") else {
+        return missing("reportable_type");
+    };
+    let Some(reportable_id_raw) = params.get("reportable_id") else {
+        return missing("reportable_id");
+    };
+    let Some(reason) = params.get("reason") else {
+        return missing("reason");
+    };
+    let Ok(reportable_id) = reportable_id_raw.parse::<u64>() else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            axum::Json(json!({"error": "reportable_id must be an integer"})),
+        )
+            .into_response();
+    };
+
+    // Compose the single stored reason text (see the deviation note
+    // above); the service validates the combined length.
+    let reason_text = match params.get("comments") {
+        Some(comments) if !comments.trim().is_empty() => {
+            format!("{}\n\n{}", reason.trim(), comments.trim())
+        }
+        _ => reason.trim().to_owned(),
+    };
+
+    let result = match reportable_type.as_str() {
+        "user" => {
+            let Ok(raw) = i32::try_from(reportable_id) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            let Some(target) = UserId::new(raw) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            social
+                .report(session.user_id, target, &reason_text, None)
+                .await
+        }
+        "message" => {
+            social
+                .report_message(session.user_id, MessageId(reportable_id), &reason_text)
+                .await
+        }
+        // osu-web aborts 404 for reportable types outside its morph map.
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+
+    match result {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => social_error_response(&err),
+    }
+}

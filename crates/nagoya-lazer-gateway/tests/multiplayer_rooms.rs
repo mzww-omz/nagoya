@@ -1220,6 +1220,13 @@ impl nagoya_social::SocialRepository for FailingNotificationReads {
             .await
     }
 
+    async fn find_message_by_id(
+        &self,
+        id: nagoya_social::MessageId,
+    ) -> Result<Option<nagoya_social::ChatMessage>, nagoya_core::StorageError> {
+        self.inner.find_message_by_id(id).await
+    }
+
     async fn channel_messages(
         &self,
         channel_id: nagoya_social::ChannelId,

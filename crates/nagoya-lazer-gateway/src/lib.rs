@@ -304,6 +304,10 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/blocks/{user_id}",
             axum::routing::delete(chat::remove_block),
         )
+        // User and chat-message reports (v0.8.0): osu-web
+        // ReportsController@store + ppy/osu ChatReportRequest /
+        // UserReportRequest (docs/protocol/lazer.md).
+        .route("/api/v2/reports", post(chat::file_report))
         .merge(signalr::router())
         .with_state(state)
 }

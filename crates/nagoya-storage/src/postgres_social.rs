@@ -592,6 +592,18 @@ impl SocialRepository for PostgresStorage {
         row.as_ref().map(map_message_row).transpose()
     }
 
+    async fn find_message_by_id(&self, id: MessageId) -> Result<Option<ChatMessage>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id, channel_id, sender_id, content, is_action, client_uuid, sent_at \
+             FROM messages WHERE id = $1",
+        )
+        .bind(i64::try_from(id.0).map_err(err)?)
+        .fetch_optional(self.pool())
+        .await
+        .map_err(err)?;
+        row.as_ref().map(map_message_row).transpose()
+    }
+
     async fn channel_messages(
         &self,
         channel_id: ChannelId,

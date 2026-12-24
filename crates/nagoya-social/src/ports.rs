@@ -252,6 +252,14 @@ pub trait SocialRepository: Send + Sync {
         uuid: &str,
     ) -> Result<Option<ChatMessage>, StorageError>;
 
+    /// Find a message by its global ID (used to resolve the author of a
+    /// reported message, osu-web `ReportsController@store` with
+    /// `reportable_type=message`).
+    async fn find_message_by_id(
+        &self,
+        id: crate::types::MessageId,
+    ) -> Result<Option<ChatMessage>, StorageError>;
+
     /// Messages of a channel, ordered by ID ascending. `since` excludes
     /// the given ID (messages after it); `until` excludes it (messages
     /// before it). `limit` caps the result count.
