@@ -240,18 +240,32 @@ score submission contract (ADR-0005/ADR-0013).
   at every login; previous tokens are never reused.
 - **Safe password change**: `POST /api/v2/auth/password` verifies the
   current password before replacing it and revokes all *other*
-  sessions on success (the current session is kept). Only
-  `RawPassword` accounts can change passwords through this flow
-  (stable-MD5 accounts are operator-provisioned per ADR-0005).
+  sessions on success (the current session is kept) — since v0.9.1 via
+  a single storage operation (`revoke_all_user_sessions_except`), so
+  every other session is invalidated, not only the newest page of the
+  bounded session listing. Only `RawPassword` accounts can change
+  passwords through this flow (stable-MD5 accounts are
+  operator-provisioned per ADR-0005).
 - **Session management**: users can list (`GET /api/v2/auth/sessions`)
   and revoke (`DELETE /api/v2/auth/sessions/{id}`) their own sessions;
-  ownership is verified server-side (no cross-user enumeration —
-  foreign session IDs answer 404). `POST /api/v2/auth/logout-all`
-  revokes every session of the current user.
+  ownership is verified server-side by direct ID lookup (v0.9.1 — not
+  via the bounded session listing, so sessions beyond the newest page
+  remain revocable; no cross-user enumeration — foreign session IDs
+  answer 404). `POST /api/v2/auth/logout-all` revokes every session
+  of the current user.
 - **Account enumeration resistance**: web login errors do not
   distinguish "unknown user" from "wrong password" (same 401 shape);
   the shared account service burns a dummy-hash verification on
   unknown users for timing equalization.
+- **Known limitation (v0.9.1 review):** `POST /api/v2/auth/login` is
+  itself not CSRF-protected (login CSRF — an attacker site cannot read
+  responses but may be able to set the session cookie via a cross-site
+  POST in browsers without third-party cookie blocking). Mitigations:
+  `SameSite=Lax` on both cookies, no CORS headers are emitted anywhere
+  (cross-origin reads fail closed), and the CSRF double-submit
+  protects every authenticated state-changing endpoint. Tracked as an
+  accepted risk for v0.9.1; a pre-auth CSRF token rotation would be
+  the follow-up hardening.
 
 ## Trusted reverse proxies (v0.9.0)
 
@@ -263,18 +277,38 @@ score submission contract (ADR-0005/ADR-0013).
   hops, and the first untrusted address is the client IP. When the
   peer is not trusted, forwarding headers are ignored entirely so
   clients cannot spoof their IP to evade rate limits or bans.
+- Malformed forwarding chains fail closed (v0.9.1): if **any** entry
+  in the chain fails to parse, the header is ignored wholesale and
+  the direct peer address is used — a partially-parsed chain is never
+  walked (the v0.9.0 implementation silently dropped malformed
+  entries and kept walking, contradicting this contract).
 - When unset, no proxy is trusted and the direct peer address is
   always authoritative.
 - Documented deployment configurations (Caddy, Cloudflare) are in
   `docs/self-hosting.md`.
 
-## Moderation authorization (v0.9.0)
+## Moderation authorization (v0.9.0, tier model v0.9.1)
 
 - All moderation endpoints (`/api/v2/mod/*`) enforce the moderator
   privilege **server-side** via `nagoya-social`'s `require_moderator`
   check against the stored user record. The gateway translates HTTP
   only; permission logic is never duplicated in the gateway or the
   frontend. Hidden UI elements are not a security boundary.
+- **Privilege tiers (v0.9.1):** staff authorization distinguishes
+  moderators from administrators (OWNER/DEVELOPER). Administrators
+  pass every moderator check (`ClientPrivileges::is_moderator` =
+  moderator bit or admin tier). Granting or revoking the moderator
+  privilege is an **administrator-only** action
+  (`SocialService::set_moderator` requires the admin tier) — moderators
+  cannot escalate privileges by minting new moderators. The first
+  administrator is provisioned on the server host with
+  `nagoya create-user --admin` (operator-trust bootstrap).
+- **Protected accounts (v0.9.1):** moderation actions (restrict,
+  silence, unsilence, kick, session revocation, moderator grants)
+  require the actor's staff rank to be at least the target's
+  (`ClientPrivileges::staff_rank`: 0 none, 1 moderator,
+  2 administrator) — insufficiently privileged actors cannot modify
+  protected (higher-tier) accounts.
 - Every moderation action (restrict, silence, kick, grant/revoke
   moderator, session revocation, report resolution) is recorded in the
   append-only moderation audit log with the acting moderator, target,

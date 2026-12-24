@@ -125,6 +125,16 @@ Account kinds: `raw-password` (lazer/OAuth password grant) and
 `stable-md5-hex` (stable clients send the MD5 hex of the password —
 treat these hashes as reusable authentication secrets, ADR-0005).
 
+Staff provisioning (v0.9.1 tier model): bootstrap the first
+**administrator** with `nagoya create-user --username admin --admin`
+(operator-trust provisioning on the server host). Administrators pass
+every moderator check; granting/revoking the moderator privilege
+(`add-moderator`, `POST /api/v2/mod/users/{id}/moderator`) requires an
+acting administrator, and moderation actions cannot target accounts
+of a higher staff tier than the actor. See `docs/security.md`
+("Moderation authorization") and `docs/development.md`
+("Administrative CLI").
+
 ## Production checklist
 
 1. **TLS everywhere.** Put Nagoya behind a reverse proxy that
