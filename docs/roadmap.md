@@ -700,10 +700,15 @@ Status: **verification milestone on `fix/v0.9.1`** (branched from
       live backend + PostgreSQL (registration, sessions, password
       change, country, rankings, beatmaps, news, moderation dashboard,
       permission-denied, mobile layout, console/network clean).
-- [~] Phase 6 Docker/operational: see verification report for current
-      status.
-- [~] Phase 7 full quality gate: fmt/clippy/tests/build status in
-      verification report; cargo-deny/gitleaks where available.
+- [x] Phase 6 Docker/operational: image build, fresh install,
+      v0.8.0→v0.9.1 upgrade path, fail-fast config validation,
+      health/readiness, DB failure+recovery, graceful shutdown,
+      restart persistence, bounded soak (1980 req, 0 errors) — all
+      PASS (details in the verification report §7).
+- [x] Phase 7 full quality gate: fmt, clippy (-D warnings), full
+      workspace tests (with real PostgreSQL), release build,
+      svelte-check, web production build, Python suites, cargo-deny,
+      gitleaks — all PASS (details in the verification report §8).
 
 ## Later milestones (not part of v0.4.2)
 
