@@ -106,8 +106,8 @@ Observations:
   actually returns (`top_ranks`, `historical`) without inventing rank
   history, medals or level charts.
 
-Adopted for Nagoya: identity header with generated monogram avatar
-(no external avatar service), ruleset switcher, one integrated
+Adopted for Nagoya: identity header with a subdued placeholder
+avatar fallback (no external avatar service), ruleset switcher, one integrated
 statistics block with clear primary/secondary hierarchy, dense
 performance rows with grade/pp/accuracy/mod/date, listing tabs with
 real counts and "show more" pagination, honest empty/absent states.
@@ -196,12 +196,13 @@ Observations:
   content without navigating away.
 - The reference uses real cover images. Nagoya has no cover-image
   contract or authorized image set, so Nagoya must not hotlink
-  third-party art. A generated monogram/geometric tile with
-  deterministic cool-tone colour is the honest original substitute.
+  third-party art. A subdued neutral placeholder tile with a small
+  waveform mark is the honest original substitute; it accepts an
+  optional `src` for future authorized artwork.
 
 Adopted for Nagoya: dense beatmap list with search, ruleset and
 status filters backed by real search parameters (`q`, `m`, `s`),
-generated cover tiles, difficulty chips, detail page with selectable
+subdued placeholder cover tiles, difficulty chips, detail page with selectable
 difficulty, stats grid, tags, and a real leaderboard loaded from
 `GET /api/v2/beatmaps/{id}/scores` (web session supported read-only).
 Favourites/audio preview/ratings are omitted because the API does not
@@ -302,23 +303,97 @@ workspace and server-enforced role checks.
 ## 11. Nagoya design translation
 
 Nagoya keeps the **information hierarchy and density** learned above
-but uses an original identity:
+but uses an original, section-aware identity:
 
-- Dark-first, cool neutral slate surfaces (`#0d1117` family) with one
-  arctic cyan accent; no osu! pink, no official marks, no gradients or
-  decorative illustrations.
-- `LINE Seed JP` first in the UI stack for Japanese glyph coverage,
-  `DIN`-style system stacks for tabular statistics, and
-  `system-ui`/sans-serif fallbacks. No font binaries are vendored; the
-  stacks degrade cleanly when fonts are not installed.
-- Sharp data surfaces (1–4px radii), thin rules, restrained sections
-  instead of card grids, functional inline SVG icons only.
-- Original generated monogram avatars and geometric beatmap tiles
-  (derived from real IDs/names) replace unavailable third-party art.
+- **Section theme architecture:** each major area inherits a hue token
+  and derives canvas, surface, raised surface, interactive surface,
+  border, text hierarchy, accent, hover and selected tokens from the
+  same HSL family — home violet, beatmaps sky blue, players rose,
+  rankings mint, multiplayer indigo, news amber, settings muted
+  neutral, status teal. Shared components automatically adapt.
+- **Gameplay semantics stay constant:** difficulty, grade, ruleset
+  and status colours are semantic tokens independent of section hue,
+  so a score row or difficulty badge keeps its meaning everywhere.
+- **Restrained typography:** `LINE Seed JP` first for Japanese
+  coverage, clean sans fallbacks, DIN-style system stacks for tabular
+  numbers; moderate weights and normal sentence-case labels (no
+  uppercase letter-spaced eyebrows).
+- **Connected composition:** consistent page width and headers,
+  connected list/table surfaces with row dividers, and cards only for
+  genuinely independent grouped content; no per-section decorative
+  gradients or heavy shadows.
+- **Honest fallbacks:** because the API exposes no authorized cover or
+  avatar URLs through the web contract, subdued consistent placeholder
+  tiles/avatars are used; the components accept image `src` for future
+  authorized assets. No official artwork or oversized initials.
+- **Component-first:** all pages consume `web/src/lib/ui/` components;
+  a development-only gallery at `/dev/ui` demonstrates themes, states,
+  variants and responsive layouts.
 - Every displayed figure comes from a real API response; loading,
   empty, unauthenticated and error states are explicit.
 
-## 12. Licence considerations
+## 12. Follow-up research: warmth, friendliness and community feel
+
+A second inspection pass focused on why osu!web feels approachable
+rather than administrative:
+
+- **Shape language:** interactive buttons and panels use generously
+  rounded corners and pill-shaped badges/toggles (`btn-osu-big` has
+  rounded variants; `multiplayer-room`, covers and cards round to
+  10–20px). Data tables sit inside softly rounded row bands rather
+  than hard grid boxes.
+- **Colour as identity, not decoration:** each ruleset, grade,
+  difficulty and beatmap status has a recognisable colour role.
+  Difficulty stars and difficulty chips are colourful at a glance;
+  grade markers (SS/S/A/B/C/D) are visually distinct; cover tiles add
+  splashes of colour to browsing pages.
+- **People and content first:** avatars, player names, beatmaps and
+  news are the visual anchors. Infrastructure metrics are not part
+  of the community home; server/technical information lives on
+  status/operations surfaces.
+- **Soft layering and motion:** raised panels use subtle contrast
+  shifts and gentle shadows; hover transitions are short (about
+  100–150 ms) and tactile (slight lift, brighter border, softened
+  surface), not abrupt or noisy.
+- **Friendly typography:** headings are strong but not oversized
+  marketing statements; labels are short and human; Japanese text
+  relies on a broad CJK-capable stack with rounded/system fallbacks.
+- **Cover-heavy browsing:** beatmap panels pair artwork with a
+  compact title/artist/mapper line and difficulty chips; profiles
+  use a banner/cover area with an overlapping avatar rather than a
+  flat table header.
+
+### Nagoya translation for this direction
+
+- **Palette:** section-hue-derived low-saturation dark surfaces with
+  more expressive section accents (violet sky rose mint indigo amber,
+  muted neutral settings/status); gameplay data colours stay
+  meaningful across every theme.
+- **Shape:** modest 6–12px radii, pill status/difficulty indicators,
+  flat surface hierarchy, thin dividers, restrained interactive
+  transitions; no arbitrary page-specific gradients/shadows.
+- **Artwork honesty:** Nagoya's API and local beatmap provider do not
+  serve third-party cover art or uploaded avatar URLs through the web
+  contract. The frontend uses subdued consistent placeholders with an
+  optional `src` hook for authorized artwork, never artificial album
+  covers or oversized initials.
+- **Homepage:** immediate content-first composition — news, beatmap
+  discovery, recent plays, online presence, top players and rooms;
+  server version, storage, uptime and probes live only on `/status`.
+- **Motion:** short functional hover/focus transitions and reduced
+  motion support; no decorative animation.
+
+## 13. Component research and library
+
+See [osu-web-components.md](osu-web-components.md) for the dedicated
+source-level component research (beatmap cards, ranking rows, score
+rows, page headers, navigation, tabs, pagination, buttons, difficulty/
+ruleset/grade indicators, avatars, flags, profile elements, article
+layouts, tooltips and dropdowns) and its mapping to
+`web/src/lib/ui/`. The development-only gallery at `/dev/ui` proves the
+library and theme inheritance before page integration.
+
+## 14. Licence considerations
 
 `ppy/osu-web` is AGPL-3.0-or-later. Nagoya is AGPL-3.0-only. Because
 this work only uses independently written Svelte components informed
