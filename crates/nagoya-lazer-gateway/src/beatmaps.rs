@@ -791,7 +791,7 @@ pub async fn get_beatmap_scores(
     Query(params): Query<ScoresParams>,
     headers: HeaderMap,
 ) -> Response {
-    let user_id = match crate::scores::authenticate(&state, &headers).await {
+    let user_id = match crate::scores::authenticate_read(&state, &headers).await {
         Ok(user_id) => user_id,
         Err(response) => return response,
     };

@@ -119,6 +119,21 @@ pub(crate) async fn authenticate(
     }
 }
 
+/// Authenticate a read-only API request from either a bearer token
+/// (lazer OAuth) or the browser's HttpOnly session cookie. Used by
+/// public-with-viewer read endpoints (such as beatmap leaderboards);
+/// state-changing endpoints keep requiring `authenticate`.
+pub(crate) async fn authenticate_read(
+    state: &LazerGatewayState,
+    headers: &HeaderMap,
+) -> Result<UserId, Response> {
+    match crate::web_auth::resolve_auth(state, headers).await {
+        Ok(Some(auth)) => Ok(auth.user_id),
+        Ok(None) => Err(unauthorized()),
+        Err(status) => Err(status.into_response()),
+    }
+}
+
 fn unauthorized() -> Response {
     (
         StatusCode::UNAUTHORIZED,

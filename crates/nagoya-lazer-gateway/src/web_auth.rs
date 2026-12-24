@@ -38,7 +38,7 @@ use axum::extract::{FromRequest, Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use nagoya_auth::SessionToken;
-use nagoya_domain::{ClientKind, CredentialKind, SessionId, UserId};
+use nagoya_domain::{ClientKind, CredentialKind, PlayerSession, SessionId, UserId};
 use serde::Deserialize;
 use serde_json::json;
 use tracing::warn;
@@ -176,6 +176,47 @@ pub async fn resolve_auth(
                 method: AuthMethod::Cookie,
             })),
             Ok(None) => Ok(None),
+            Err(err) => {
+                warn!(%err, "session resolution failed");
+                Err(StatusCode::INTERNAL_SERVER_ERROR)
+            }
+        };
+    }
+    Ok(None)
+}
+
+/// Resolve an optional player session from either the `Authorization`
+/// bearer header or the `nagoya_session` cookie.
+///
+/// Read-only client-contract endpoints that are public with optional
+/// viewer personalization (beatmap leaderboards, room discovery and
+/// room leaderboards) use this helper so the browser's cookie session
+/// is honored without changing bearer-token precedence or requiring a
+/// token in JavaScript-readable storage. Invalid credentials resolve
+/// to `None` (anonymous), never an error response.
+pub async fn resolve_optional_session(
+    state: &LazerGatewayState,
+    headers: &HeaderMap,
+) -> Result<Option<PlayerSession>, StatusCode> {
+    if let Some(token) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .and_then(SessionToken::parse)
+    {
+        return match state.sessions.resolve(&token).await {
+            Ok(session) => Ok(session),
+            Err(err) => {
+                warn!(%err, "session resolution failed");
+                Err(StatusCode::INTERNAL_SERVER_ERROR)
+            }
+        };
+    }
+    if let Some(token) =
+        cookie_value(headers, SESSION_COOKIE).and_then(|raw| SessionToken::parse(&raw))
+    {
+        return match state.sessions.resolve(&token).await {
+            Ok(session) => Ok(session),
             Err(err) => {
                 warn!(%err, "session resolution failed");
                 Err(StatusCode::INTERNAL_SERVER_ERROR)
