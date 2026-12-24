@@ -824,9 +824,7 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
                 // Country filter + restricted exclusion (ADR-0008),
                 // resolved against the stored user record.
                 match inner.users_by_id.get(&stats.user_id.get()) {
-                    Some(row) => {
-                        !row.user.restricted && row.user.country_code == Some(country)
-                    }
+                    Some(row) => !row.user.restricted && row.user.country_code == Some(country),
                     None => false,
                 }
             })

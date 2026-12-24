@@ -464,7 +464,8 @@ async fn moderator_cannot_grant_or_revoke_moderator() {
         )
         .await;
     assert_eq!(
-        response.status, 403,
+        response.status,
+        403,
         "moderators must not grant moderator: {:?}",
         response.json()
     );
@@ -478,7 +479,8 @@ async fn moderator_cannot_grant_or_revoke_moderator() {
         )
         .await;
     assert_eq!(
-        response.status, 403,
+        response.status,
+        403,
         "moderators must not revoke moderator: {:?}",
         response.json()
     );
@@ -558,7 +560,8 @@ async fn moderator_cannot_moderate_protected_accounts() {
             )
             .await;
         assert_eq!(
-            response.status, 403,
+            response.status,
+            403,
             "moderator must not {path} an administrator: {:?}",
             response.json()
         );
@@ -579,7 +582,8 @@ async fn moderator_cannot_moderate_protected_accounts() {
         )
         .await;
     assert_eq!(
-        response.status, 200,
+        response.status,
+        200,
         "administrator must be able to moderate a moderator: {:?}",
         response.json()
     );

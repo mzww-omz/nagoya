@@ -781,8 +781,9 @@ async fn secure_cookie_attribute_when_enabled() {
 #[tokio::test]
 async fn password_change_revokes_sessions_beyond_the_listing_page() {
     let server = TestServer::start(|s| s.with_cookie_secure(false)).await;
-    let (session_cookie, csrf_token, user_id) =
-        server.register_and_login("manyuser", "old-password-1").await;
+    let (session_cookie, csrf_token, user_id) = server
+        .register_and_login("manyuser", "old-password-1")
+        .await;
     let uid = nagoya_domain::UserId::new(user_id as i32).unwrap();
 
     // Create 105 additional sessions directly through the service (the
@@ -858,8 +859,9 @@ async fn password_change_revokes_sessions_beyond_the_listing_page() {
 #[tokio::test]
 async fn revoke_session_beyond_the_listing_page() {
     let server = TestServer::start(|s| s.with_cookie_secure(false)).await;
-    let (session_cookie, csrf_token, user_id) =
-        server.register_and_login("olduser", "correct-horse-9").await;
+    let (session_cookie, csrf_token, user_id) = server
+        .register_and_login("olduser", "correct-horse-9")
+        .await;
     let uid = nagoya_domain::UserId::new(user_id as i32).unwrap();
 
     // Create 105 additional sessions; remember the ID of the second
@@ -909,15 +911,13 @@ async fn revoke_session_beyond_the_listing_page() {
         .request(
             "DELETE",
             &format!("/api/v2/auth/sessions/{old_session_id}"),
-            &[
-                ("Cookie", &cookie_header),
-                ("X-CSRF-Token", &csrf_token),
-            ],
+            &[("Cookie", &cookie_header), ("X-CSRF-Token", &csrf_token)],
             "",
         )
         .await;
     assert_eq!(
-        response.status, 200,
+        response.status,
+        200,
         "own session beyond the listing page must be revocable: {:?}",
         response.json()
     );
