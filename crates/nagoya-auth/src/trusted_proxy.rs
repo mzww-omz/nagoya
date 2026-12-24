@@ -47,7 +47,11 @@ impl IpRange {
                         return None;
                     }
                     let bits = u32::from(v4);
-                    let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix) };
+                    let mask = if prefix == 0 {
+                        0
+                    } else {
+                        u32::MAX << (32 - prefix)
+                    };
                     Some(Self::V4 {
                         network: bits & mask,
                         prefix,
@@ -58,7 +62,11 @@ impl IpRange {
                         return None;
                     }
                     let bits = u128::from(v6);
-                    let mask = if prefix == 0 { 0 } else { u128::MAX << (128 - prefix) };
+                    let mask = if prefix == 0 {
+                        0
+                    } else {
+                        u128::MAX << (128 - prefix)
+                    };
                     Some(Self::V6 {
                         network: bits & mask,
                         prefix,
@@ -84,12 +92,20 @@ impl IpRange {
         match (self, ip) {
             (Self::V4 { network, prefix }, IpAddr::V4(v4)) => {
                 let bits = u32::from(v4);
-                let mask = if *prefix == 0 { 0 } else { u32::MAX << (32 - prefix) };
+                let mask = if *prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - prefix)
+                };
                 bits & mask == *network
             }
             (Self::V6 { network, prefix }, IpAddr::V6(v6)) => {
                 let bits = u128::from(v6);
-                let mask = if *prefix == 0 { 0 } else { u128::MAX << (128 - prefix) };
+                let mask = if *prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - prefix)
+                };
                 bits & mask == *network
             }
             _ => false,
@@ -275,7 +291,10 @@ mod tests {
             ip("10.0.0.1")
         );
         assert_eq!(tp.resolve_client_ip(ip("10.0.0.1"), None), ip("10.0.0.1"));
-        assert_eq!(tp.resolve_client_ip(ip("10.0.0.1"), Some("")), ip("10.0.0.1"));
+        assert_eq!(
+            tp.resolve_client_ip(ip("10.0.0.1"), Some("")),
+            ip("10.0.0.1")
+        );
     }
 
     #[test]

@@ -8,14 +8,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use nagoya_core::{
-    AccountService, AuthRateLimit, PresenceService, SessionService, UserRepository,
-};
+use nagoya_core::{AccountService, AuthRateLimit, PresenceService, SessionService, UserRepository};
 use nagoya_domain::ClientPrivileges;
 use nagoya_lazer_gateway::{router, LazerGatewayState};
-use nagoya_social::{
-    MessageRouter, SocialConfig, SocialRepository, SocialService,
-};
+use nagoya_social::{MessageRouter, SocialConfig, SocialRepository, SocialService};
 use nagoya_storage::MemoryStorage;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -70,14 +66,9 @@ impl TestServer {
             Arc::new(MessageRouter::new()),
             SocialConfig::default(),
         ));
-        let state = LazerGatewayState::new(
-            accounts,
-            sessions,
-            presence,
-            Duration::from_secs(3600),
-        )
-        .with_social(social)
-        .with_cookie_secure(false);
+        let state = LazerGatewayState::new(accounts, sessions, presence, Duration::from_secs(3600))
+            .with_social(social)
+            .with_cookie_secure(false);
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -134,7 +125,9 @@ impl TestServer {
             )
             .await;
         assert_eq!(login.status, 200, "login: {:?}", login.json());
-        let session = login.cookie_value("nagoya_session").expect("session cookie");
+        let session = login
+            .cookie_value("nagoya_session")
+            .expect("session cookie");
         let csrf = login.json()["csrf_token"].as_str().unwrap().to_owned();
         (session, csrf, user_id)
     }
@@ -149,8 +142,7 @@ impl TestServer {
             .await
             .unwrap()
             .expect("user exists");
-        let privileges =
-            ClientPrivileges(stored.user.privileges.0 | ClientPrivileges::MODERATOR);
+        let privileges = ClientPrivileges(stored.user.privileges.0 | ClientPrivileges::MODERATOR);
         self.storage
             .set_user_privileges(uid, privileges)
             .await
@@ -289,7 +281,9 @@ async fn moderation_endpoints_reject_non_moderators() {
 #[tokio::test]
 async fn moderator_can_list_reports_and_overview() {
     let server = TestServer::start().await;
-    let (_, _, mod_id) = server.register_and_login("moduser", "correct-horse-9").await;
+    let (_, _, mod_id) = server
+        .register_and_login("moduser", "correct-horse-9")
+        .await;
     server.make_moderator(mod_id).await;
     let token = server.oauth_token("moduser", "correct-horse-9").await;
     let auth = TestServer::bearer(&token);
@@ -316,9 +310,13 @@ async fn moderator_can_list_reports_and_overview() {
 #[tokio::test]
 async fn moderator_can_restrict_and_unrestrict_users() {
     let server = TestServer::start().await;
-    let (_, _, mod_id) = server.register_and_login("moduser", "correct-horse-9").await;
+    let (_, _, mod_id) = server
+        .register_and_login("moduser", "correct-horse-9")
+        .await;
     server.make_moderator(mod_id).await;
-    let (_, _, target_id) = server.register_and_login("targetuser", "correct-horse-9").await;
+    let (_, _, target_id) = server
+        .register_and_login("targetuser", "correct-horse-9")
+        .await;
     let token = server.oauth_token("moduser", "correct-horse-9").await;
     let auth = TestServer::bearer(&token);
     let ct = ("Content-Type".to_owned(), "application/json".to_owned());
@@ -353,9 +351,13 @@ async fn moderator_can_restrict_and_unrestrict_users() {
 #[tokio::test]
 async fn moderator_can_silence_and_unsilence_users() {
     let server = TestServer::start().await;
-    let (_, _, mod_id) = server.register_and_login("moduser", "correct-horse-9").await;
+    let (_, _, mod_id) = server
+        .register_and_login("moduser", "correct-horse-9")
+        .await;
     server.make_moderator(mod_id).await;
-    let (_, _, target_id) = server.register_and_login("targetuser", "correct-horse-9").await;
+    let (_, _, target_id) = server
+        .register_and_login("targetuser", "correct-horse-9")
+        .await;
     let token = server.oauth_token("moduser", "correct-horse-9").await;
     let auth = TestServer::bearer(&token);
     let ct = ("Content-Type".to_owned(), "application/json".to_owned());
@@ -391,9 +393,13 @@ async fn moderator_can_silence_and_unsilence_users() {
 #[tokio::test]
 async fn silence_rejects_non_positive_duration() {
     let server = TestServer::start().await;
-    let (_, _, mod_id) = server.register_and_login("moduser", "correct-horse-9").await;
+    let (_, _, mod_id) = server
+        .register_and_login("moduser", "correct-horse-9")
+        .await;
     server.make_moderator(mod_id).await;
-    let (_, _, target_id) = server.register_and_login("targetuser", "correct-horse-9").await;
+    let (_, _, target_id) = server
+        .register_and_login("targetuser", "correct-horse-9")
+        .await;
     let token = server.oauth_token("moduser", "correct-horse-9").await;
     let auth = TestServer::bearer(&token);
     let ct = ("Content-Type".to_owned(), "application/json".to_owned());
@@ -414,9 +420,13 @@ async fn silence_rejects_non_positive_duration() {
 #[tokio::test]
 async fn moderator_can_grant_and_revoke_moderator() {
     let server = TestServer::start().await;
-    let (_, _, mod_id) = server.register_and_login("moduser", "correct-horse-9").await;
+    let (_, _, mod_id) = server
+        .register_and_login("moduser", "correct-horse-9")
+        .await;
     server.make_moderator(mod_id).await;
-    let (_, _, target_id) = server.register_and_login("targetuser", "correct-horse-9").await;
+    let (_, _, target_id) = server
+        .register_and_login("targetuser", "correct-horse-9")
+        .await;
     let token = server.oauth_token("moduser", "correct-horse-9").await;
     let auth = TestServer::bearer(&token);
     let ct = ("Content-Type".to_owned(), "application/json".to_owned());
@@ -451,9 +461,13 @@ async fn moderator_can_grant_and_revoke_moderator() {
 #[tokio::test]
 async fn moderation_audit_log_records_actions() {
     let server = TestServer::start().await;
-    let (_, _, mod_id) = server.register_and_login("moduser", "correct-horse-9").await;
+    let (_, _, mod_id) = server
+        .register_and_login("moduser", "correct-horse-9")
+        .await;
     server.make_moderator(mod_id).await;
-    let (_, _, target_id) = server.register_and_login("targetuser", "correct-horse-9").await;
+    let (_, _, target_id) = server
+        .register_and_login("targetuser", "correct-horse-9")
+        .await;
     let token = server.oauth_token("moduser", "correct-horse-9").await;
     let auth = TestServer::bearer(&token);
     let ct = ("Content-Type".to_owned(), "application/json".to_owned());
@@ -479,17 +493,22 @@ async fn moderation_audit_log_records_actions() {
     assert_eq!(response.status, 200);
     let actions = response.json()["actions"].as_array().unwrap().clone();
     assert!(!actions.is_empty(), "audit log must record the action");
-    assert!(actions.iter().any(|a| a["kind"].as_str() == Some("restrict")
-        && a["reason"].as_str() == Some("audit test")));
+    assert!(actions
+        .iter()
+        .any(|a| a["kind"].as_str() == Some("restrict")
+            && a["reason"].as_str() == Some("audit test")));
 }
 
 #[tokio::test]
 async fn moderation_csrf_protection_on_cookie_auth() {
     let server = TestServer::start().await;
-    let (mod_session, mod_csrf, mod_id) =
-        server.register_and_login("moduser", "correct-horse-9").await;
+    let (mod_session, mod_csrf, mod_id) = server
+        .register_and_login("moduser", "correct-horse-9")
+        .await;
     server.make_moderator(mod_id).await;
-    let (_, _, target_id) = server.register_and_login("targetuser", "correct-horse-9").await;
+    let (_, _, target_id) = server
+        .register_and_login("targetuser", "correct-horse-9")
+        .await;
 
     let cookie = format!("nagoya_session={mod_session}; nagoya_csrf={mod_csrf}");
 
@@ -498,7 +517,10 @@ async fn moderation_csrf_protection_on_cookie_auth() {
         .request(
             "POST",
             &format!("/api/v2/mod/users/{target_id}/restrict"),
-            &[("Cookie", cookie.as_str()), ("Content-Type", "application/json")],
+            &[
+                ("Cookie", cookie.as_str()),
+                ("Content-Type", "application/json"),
+            ],
             r#"{"reason": "csrf test"}"#,
         )
         .await;
@@ -524,7 +546,9 @@ async fn moderation_csrf_protection_on_cookie_auth() {
 async fn non_moderator_cannot_escalate_privileges() {
     let server = TestServer::start().await;
     // Regular user tries to grant themselves moderator.
-    let (_, _, user_id) = server.register_and_login("eviluser", "correct-horse-9").await;
+    let (_, _, user_id) = server
+        .register_and_login("eviluser", "correct-horse-9")
+        .await;
     let token = server.oauth_token("eviluser", "correct-horse-9").await;
     let auth = TestServer::bearer(&token);
     let ct = ("Content-Type".to_owned(), "application/json".to_owned());
@@ -539,16 +563,22 @@ async fn non_moderator_cannot_escalate_privileges() {
             r#"{"grant": true, "reason": "self-escalation attempt"}"#,
         )
         .await;
-    assert_eq!(response.status, 403, "privilege escalation must be rejected");
+    assert_eq!(
+        response.status, 403,
+        "privilege escalation must be rejected"
+    );
 }
 
 #[tokio::test]
 async fn moderator_can_revoke_user_sessions() {
     let server = TestServer::start().await;
-    let (_, _, mod_id) = server.register_and_login("moduser", "correct-horse-9").await;
+    let (_, _, mod_id) = server
+        .register_and_login("moduser", "correct-horse-9")
+        .await;
     server.make_moderator(mod_id).await;
-    let (_target_session, _, target_id) =
-        server.register_and_login("targetuser", "correct-horse-9").await;
+    let (_target_session, _, target_id) = server
+        .register_and_login("targetuser", "correct-horse-9")
+        .await;
     let token = server.oauth_token("moduser", "correct-horse-9").await;
     let auth = TestServer::bearer(&token);
     let ct = ("Content-Type".to_owned(), "application/json".to_owned());

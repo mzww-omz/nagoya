@@ -240,10 +240,7 @@ pub async fn get_report(
         Ok(pair) => pair,
         Err(response) => return response,
     };
-    match social
-        .find_report(auth.user_id, ReportId(report_id))
-        .await
-    {
+    match social.find_report(auth.user_id, ReportId(report_id)).await {
         Ok(report) => (StatusCode::OK, axum::Json(report_json(&report))).into_response(),
         Err(err) => social_error_response(&err),
     }
@@ -338,10 +335,7 @@ async fn set_restricted_inner(
         }
     };
     if body.reason.trim().is_empty() {
-        return error_response(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "reason must not be empty",
-        );
+        return error_response(StatusCode::UNPROCESSABLE_ENTITY, "reason must not be empty");
     }
     let Some(target) = parse_user_id(user_id) else {
         return error_response(StatusCode::UNPROCESSABLE_ENTITY, "invalid user id");
@@ -387,21 +381,13 @@ pub async fn silence_user(
         );
     }
     if body.reason.trim().is_empty() {
-        return error_response(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "reason must not be empty",
-        );
+        return error_response(StatusCode::UNPROCESSABLE_ENTITY, "reason must not be empty");
     }
     let Some(target) = parse_user_id(user_id) else {
         return error_response(StatusCode::UNPROCESSABLE_ENTITY, "invalid user id");
     };
     match social
-        .silence_user(
-            auth.user_id,
-            target,
-            body.duration_secs,
-            body.reason.trim(),
-        )
+        .silence_user(auth.user_id, target, body.duration_secs, body.reason.trim())
         .await
     {
         Ok(action) => (StatusCode::OK, axum::Json(action_json(&action))).into_response(),
@@ -504,10 +490,7 @@ pub async fn set_moderator(
         }
     };
     if body.reason.trim().is_empty() {
-        return error_response(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "reason must not be empty",
-        );
+        return error_response(StatusCode::UNPROCESSABLE_ENTITY, "reason must not be empty");
     }
     let Some(target) = parse_user_id(user_id) else {
         return error_response(StatusCode::UNPROCESSABLE_ENTITY, "invalid user id");

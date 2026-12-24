@@ -461,7 +461,9 @@ impl SessionRepository for MemoryStorage {
         let ids: Vec<u64> = inner
             .sessions_by_id
             .values()
-            .filter(|row| row.session.user_id == user_id && row.session.state == SessionState::Active)
+            .filter(|row| {
+                row.session.user_id == user_id && row.session.state == SessionState::Active
+            })
             .map(|row| row.session.id.0)
             .collect();
         let count = ids.len() as u64;

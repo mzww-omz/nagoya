@@ -1526,10 +1526,9 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             Err(_) => state,
         };
         // v0.9.0: trusted proxies + cookie Secure attribute.
-        let state = state
-            .with_trusted_proxies(trusted_proxies.clone())
-            .with_cookie_secure(cookie_secure);
         state
+            .with_trusted_proxies(trusted_proxies.clone())
+            .with_cookie_secure(cookie_secure)
     };
 
     let app = axum::Router::new()

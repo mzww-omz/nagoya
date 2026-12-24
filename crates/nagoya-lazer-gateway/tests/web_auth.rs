@@ -109,11 +109,7 @@ impl TestServer {
 
     /// Register a user and log in via the web endpoint, returning the
     /// session cookie value, CSRF token, and user ID.
-    async fn register_and_login(
-        &self,
-        username: &str,
-        password: &str,
-    ) -> (String, String, i64) {
+    async fn register_and_login(&self, username: &str, password: &str) -> (String, String, i64) {
         let reg = self
             .post_json(
                 "/api/v2/users",
@@ -130,7 +126,9 @@ impl TestServer {
             )
             .await;
         assert_eq!(login.status, 200, "login: {:?}", login.json());
-        let session_cookie = login.cookie_value("nagoya_session").expect("session cookie");
+        let session_cookie = login
+            .cookie_value("nagoya_session")
+            .expect("session cookie");
         let csrf_token = login.json()["csrf_token"].as_str().unwrap().to_owned();
         (session_cookie, csrf_token, user_id)
     }
@@ -210,15 +208,25 @@ async fn web_login_sets_httponly_session_and_csrf_cookies() {
     assert_eq!(login.status, 200, "body: {:?}", login.json());
 
     let cookies = login.set_cookies();
-    assert_eq!(cookies.len(), 2, "expected session + CSRF cookies: {cookies:?}");
+    assert_eq!(
+        cookies.len(),
+        2,
+        "expected session + CSRF cookies: {cookies:?}"
+    );
 
     // Session cookie: HttpOnly, SameSite=Lax, Path=/
     let session = cookies
         .iter()
         .find(|c| c.starts_with("nagoya_session="))
         .expect("session cookie present");
-    assert!(session.contains("HttpOnly"), "session cookie must be HttpOnly: {session}");
-    assert!(session.contains("SameSite=Lax"), "session cookie SameSite: {session}");
+    assert!(
+        session.contains("HttpOnly"),
+        "session cookie must be HttpOnly: {session}"
+    );
+    assert!(
+        session.contains("SameSite=Lax"),
+        "session cookie SameSite: {session}"
+    );
     assert!(session.contains("Path=/"), "session cookie path: {session}");
 
     // CSRF cookie: NOT HttpOnly (JS must read it), SameSite=Lax
@@ -226,8 +234,14 @@ async fn web_login_sets_httponly_session_and_csrf_cookies() {
         .iter()
         .find(|c| c.starts_with("nagoya_csrf="))
         .expect("CSRF cookie present");
-    assert!(!csrf.contains("HttpOnly"), "CSRF cookie must be JS-readable: {csrf}");
-    assert!(csrf.contains("SameSite=Lax"), "CSRF cookie SameSite: {csrf}");
+    assert!(
+        !csrf.contains("HttpOnly"),
+        "CSRF cookie must be JS-readable: {csrf}"
+    );
+    assert!(
+        csrf.contains("SameSite=Lax"),
+        "CSRF cookie SameSite: {csrf}"
+    );
 
     // Body contains user info + CSRF token
     let json = login.json();
@@ -311,12 +325,19 @@ async fn web_me_rejects_missing_and_invalid_cookies() {
 #[tokio::test]
 async fn csrf_protection_rejects_state_changing_requests_without_token() {
     let server = TestServer::start(|s| s.with_cookie_secure(false)).await;
-    let (session_cookie, _csrf, _) = server.register_and_login("csrfuser", "correct-horse-9").await;
+    let (session_cookie, _csrf, _) = server
+        .register_and_login("csrfuser", "correct-horse-9")
+        .await;
     let cookie_header = format!("nagoya_session={session_cookie}");
 
     // Logout without CSRF header → 403.
     let no_csrf = server
-        .request("POST", "/api/v2/auth/logout", &[("Cookie", &cookie_header)], "")
+        .request(
+            "POST",
+            "/api/v2/auth/logout",
+            &[("Cookie", &cookie_header)],
+            "",
+        )
         .await;
     assert_eq!(no_csrf.status, 403, "body: {:?}", no_csrf.json());
 
@@ -338,7 +359,8 @@ async fn csrf_protection_rejects_state_changing_requests_without_token() {
 #[tokio::test]
 async fn csrf_protection_accepts_matching_double_submit() {
     let server = TestServer::start(|s| s.with_cookie_secure(false)).await;
-    let (session_cookie, csrf_token, _) = server.register_and_login("csrfok", "correct-horse-9").await;
+    let (session_cookie, csrf_token, _) =
+        server.register_and_login("csrfok", "correct-horse-9").await;
 
     // The CSRF cookie value must match the token returned at login.
     let cookie_header = format!("nagoya_session={session_cookie}; nagoya_csrf={csrf_token}");
@@ -346,10 +368,7 @@ async fn csrf_protection_accepts_matching_double_submit() {
         .request(
             "POST",
             "/api/v2/auth/logout",
-            &[
-                ("Cookie", &cookie_header),
-                ("X-CSRF-Token", &csrf_token),
-            ],
+            &[("Cookie", &cookie_header), ("X-CSRF-Token", &csrf_token)],
             "",
         )
         .await;
@@ -361,7 +380,10 @@ async fn csrf_protection_accepts_matching_double_submit() {
         .into_iter()
         .find(|c| c.starts_with("nagoya_session="))
         .expect("clear cookie present");
-    assert!(cleared.contains("Max-Age=0"), "session cookie cleared: {cleared}");
+    assert!(
+        cleared.contains("Max-Age=0"),
+        "session cookie cleared: {cleared}"
+    );
 
     // The old session cookie no longer authenticates.
     let me = server
@@ -413,7 +435,9 @@ async fn bearer_token_auth_is_exempt_from_csrf() {
 #[tokio::test]
 async fn list_sessions_shows_all_user_sessions_with_current_marker() {
     let server = TestServer::start(|s| s.with_cookie_secure(false)).await;
-    let (session_cookie, csrf_token, _) = server.register_and_login("sessuser", "correct-horse-9").await;
+    let (session_cookie, csrf_token, _) = server
+        .register_and_login("sessuser", "correct-horse-9")
+        .await;
 
     // Create a second session via OAuth.
     let oauth = server
@@ -428,19 +452,31 @@ async fn list_sessions_shows_all_user_sessions_with_current_marker() {
 
     let cookie_header = format!("nagoya_session={session_cookie}");
     let response = server
-        .request("GET", "/api/v2/auth/sessions", &[("Cookie", &cookie_header)], "")
+        .request(
+            "GET",
+            "/api/v2/auth/sessions",
+            &[("Cookie", &cookie_header)],
+            "",
+        )
         .await;
     assert_eq!(response.status, 200, "body: {:?}", response.json());
 
     let sessions = response.json()["sessions"].as_array().unwrap().clone();
-    assert_eq!(sessions.len(), 2, "expected web + OAuth sessions: {sessions:?}");
+    assert_eq!(
+        sessions.len(),
+        2,
+        "expected web + OAuth sessions: {sessions:?}"
+    );
 
     // Exactly one session is marked as current (the web cookie session).
     let current_count = sessions
         .iter()
         .filter(|s| s["current"].as_bool() == Some(true))
         .count();
-    assert_eq!(current_count, 1, "exactly one current session: {sessions:?}");
+    assert_eq!(
+        current_count, 1,
+        "exactly one current session: {sessions:?}"
+    );
 
     // The web session shows client "lazer/web".
     let web_session = sessions
@@ -494,10 +530,7 @@ async fn revoke_session_only_allows_own_sessions() {
         .request(
             "DELETE",
             &format!("/api/v2/auth/sessions/{other_session_id}"),
-            &[
-                ("Cookie", &cookie_a),
-                ("X-CSRF-Token", &csrf_a),
-            ],
+            &[("Cookie", &cookie_a), ("X-CSRF-Token", &csrf_a)],
             "",
         )
         .await;
@@ -510,10 +543,7 @@ async fn revoke_session_only_allows_own_sessions() {
         .request(
             "DELETE",
             "/api/v2/auth/sessions/999999",
-            &[
-                ("Cookie", &cookie_a),
-                ("X-CSRF-Token", &csrf_a),
-            ],
+            &[("Cookie", &cookie_a), ("X-CSRF-Token", &csrf_a)],
             "",
         )
         .await;
@@ -523,7 +553,8 @@ async fn revoke_session_only_allows_own_sessions() {
 #[tokio::test]
 async fn logout_all_revokes_every_session() {
     let server = TestServer::start(|s| s.with_cookie_secure(false)).await;
-    let (session_cookie, csrf_token, _) = server.register_and_login("allout", "correct-horse-9").await;
+    let (session_cookie, csrf_token, _) =
+        server.register_and_login("allout", "correct-horse-9").await;
 
     // Create a second session via OAuth.
     let oauth = server
@@ -542,10 +573,7 @@ async fn logout_all_revokes_every_session() {
         .request(
             "POST",
             "/api/v2/auth/logout-all",
-            &[
-                ("Cookie", &cookie_header),
-                ("X-CSRF-Token", &csrf_token),
-            ],
+            &[("Cookie", &cookie_header), ("X-CSRF-Token", &csrf_token)],
             "",
         )
         .await;
@@ -577,7 +605,8 @@ async fn logout_all_revokes_every_session() {
 #[tokio::test]
 async fn password_change_verifies_current_and_revokes_other_sessions() {
     let server = TestServer::start(|s| s.with_cookie_secure(false)).await;
-    let (session_cookie, csrf_token, _) = server.register_and_login("pwuser", "old-password-1").await;
+    let (session_cookie, csrf_token, _) =
+        server.register_and_login("pwuser", "old-password-1").await;
 
     // Create a second session (OAuth) that should be revoked on change.
     let oauth = server
@@ -646,7 +675,10 @@ async fn password_change_verifies_current_and_revokes_other_sessions() {
             "",
         )
         .await;
-    assert_eq!(me_web.status, 200, "current session kept after password change");
+    assert_eq!(
+        me_web.status, 200,
+        "current session kept after password change"
+    );
 
     let me_oauth = server
         .request(
@@ -656,7 +688,10 @@ async fn password_change_verifies_current_and_revokes_other_sessions() {
             "",
         )
         .await;
-    assert_eq!(me_oauth.status, 401, "other sessions revoked after password change");
+    assert_eq!(
+        me_oauth.status, 401,
+        "other sessions revoked after password change"
+    );
 
     // The old password no longer works; the new one does.
     let old_login = server
@@ -701,7 +736,10 @@ async fn session_fixation_prevented_fresh_token_per_login() {
 
     let token1 = login1.cookie_value("nagoya_session").unwrap();
     let token2 = login2.cookie_value("nagoya_session").unwrap();
-    assert_ne!(token1, token2, "each login must issue a fresh session token");
+    assert_ne!(
+        token1, token2,
+        "each login must issue a fresh session token"
+    );
 }
 
 #[tokio::test]

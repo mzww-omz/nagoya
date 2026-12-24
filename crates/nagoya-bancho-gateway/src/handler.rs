@@ -359,9 +359,7 @@ pub(crate) fn client_ip(
     let Some(addr) = connect_info else {
         return "unknown".to_owned();
     };
-    let xff = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok());
+    let xff = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
     trusted.resolve_client_ip(addr.ip(), xff).to_string()
 }
 

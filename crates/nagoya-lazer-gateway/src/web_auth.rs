@@ -57,9 +57,8 @@ pub const CSRF_HEADER: &str = "x-csrf-token";
 
 /// Build the `Set-Cookie` value for the session cookie.
 fn session_cookie(token: &str, max_age_secs: i64, secure: bool) -> String {
-    let mut cookie = format!(
-        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}"
-    );
+    let mut cookie =
+        format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}");
     if secure {
         cookie.push_str("; Secure");
     }
@@ -280,7 +279,12 @@ pub async fn web_login(
     // IP+username, timing-equalized, no account enumeration).
     let user = match state
         .accounts
-        .authenticate(username, &body.password, CredentialKind::RawPassword, &client_ip)
+        .authenticate(
+            username,
+            &body.password,
+            CredentialKind::RawPassword,
+            &client_ip,
+        )
         .await
     {
         Ok(user) => user,
@@ -296,9 +300,12 @@ pub async fn web_login(
     // Session fixation prevention: always a fresh token at login.
     let (session, token) = match state
         .sessions
-        .login(user.id, ClientKind::Lazer {
-            version: "web".to_owned(),
-        })
+        .login(
+            user.id,
+            ClientKind::Lazer {
+                version: "web".to_owned(),
+            },
+        )
         .await
     {
         Ok(pair) => pair,
@@ -386,11 +393,8 @@ pub async fn web_logout_all(
 
     match state.sessions.revoke_all_for_user(auth.user_id).await {
         Ok(count) => {
-            let mut response = (
-                StatusCode::OK,
-                axum::Json(json!({ "revoked": count })),
-            )
-                .into_response();
+            let mut response =
+                (StatusCode::OK, axum::Json(json!({ "revoked": count }))).into_response();
             append_clear_cookies(response.headers_mut(), state.cookie_secure);
             response
         }
@@ -448,10 +452,7 @@ pub async fn list_sessions(
         }
         Err(err) => {
             warn!(%err, "session listing failed");
-            error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "failed to list sessions",
-            )
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, "failed to list sessions")
         }
     }
 }
@@ -482,7 +483,10 @@ pub async fn revoke_session(
         Ok(sessions) => sessions,
         Err(err) => {
             warn!(%err, "session lookup failed");
-            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "failed to revoke session");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to revoke session",
+            );
         }
     };
     if !sessions.iter().any(|s| s.id == target) {
@@ -494,7 +498,10 @@ pub async fn revoke_session(
         Ok(()) => (StatusCode::OK, axum::Json(json!({ "revoked": true }))).into_response(),
         Err(err) => {
             warn!(%err, "session revocation failed");
-            error_response(StatusCode::INTERNAL_SERVER_ERROR, "failed to revoke session")
+            error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to revoke session",
+            )
         }
     }
 }
@@ -584,10 +591,7 @@ async fn revoke_other_sessions(
 
 /// `GET /api/v2/auth/me` — the current authenticated web user (v0.9.0).
 /// Accepts bearer or cookie authentication.
-pub async fn web_me(
-    State(state): State<Arc<LazerGatewayState>>,
-    headers: HeaderMap,
-) -> Response {
+pub async fn web_me(State(state): State<Arc<LazerGatewayState>>, headers: HeaderMap) -> Response {
     let auth = match resolve_auth(&state, &headers).await {
         Ok(Some(auth)) => auth,
         Ok(None) => return error_response(StatusCode::UNAUTHORIZED, "authentication required"),
@@ -645,19 +649,18 @@ pub async fn set_country(
         }
     };
 
-    let country = match body.country_code {
-        None => None,
-        Some(raw) if raw.trim().is_empty() => None,
-        Some(raw) => match nagoya_domain::CountryCode::parse(&raw) {
-            Some(code) => Some(code),
-            None => {
-                return error_response(
+    let country =
+        match body.country_code {
+            None => None,
+            Some(raw) if raw.trim().is_empty() => None,
+            Some(raw) => match nagoya_domain::CountryCode::parse(&raw) {
+                Some(code) => Some(code),
+                None => return error_response(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "invalid country code: expected a valid ISO 3166-1 alpha-2 code (e.g. \"US\")",
-                )
-            }
-        },
-    };
+                ),
+            },
+        };
 
     match state.accounts.set_country(auth.user_id, country).await {
         Ok(()) => (

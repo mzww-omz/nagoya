@@ -74,12 +74,8 @@ pub(crate) fn client_ip(
     let Some(addr) = connect_info else {
         return "unknown".to_owned();
     };
-    let xff = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok());
-    trusted
-        .resolve_client_ip(addr.ip(), xff)
-        .to_string()
+    let xff = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+    trusted.resolve_client_ip(addr.ip(), xff).to_string()
 }
 
 /// Extract the peer address installed by
@@ -347,7 +343,10 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // service. All authorization enforced server-side
         // (require_moderator). Nagoya-defined contracts.
         .route("/api/v2/mod/reports", get(moderation::list_reports))
-        .route("/api/v2/mod/reports/{report_id}", get(moderation::get_report))
+        .route(
+            "/api/v2/mod/reports/{report_id}",
+            get(moderation::get_report),
+        )
         .route(
             "/api/v2/mod/reports/{report_id}/resolve",
             post(moderation::resolve_report),
@@ -376,7 +375,10 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/mod/users/{user_id}/moderator",
             post(moderation::set_moderator),
         )
-        .route("/api/v2/mod/actions", get(moderation::list_moderation_actions))
+        .route(
+            "/api/v2/mod/actions",
+            get(moderation::list_moderation_actions),
+        )
         .route("/api/v2/mod/overview", get(moderation::moderation_overview))
         // Curated OpenAPI document for the web platform surface
         // (v0.8.0).
