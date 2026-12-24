@@ -205,6 +205,7 @@ impl UserRepository for MemoryStorage {
             credential_kind: new.credential_kind,
             privileges: ClientPrivileges::player(),
             restricted: false,
+            country_code: None,
             created_at: new.created_at,
         };
         let row = UserRow {
@@ -279,6 +280,19 @@ impl UserRepository for MemoryStorage {
             return Ok(false);
         };
         row.credential_hash = credential_hash.to_owned();
+        Ok(true)
+    }
+
+    async fn set_country(
+        &self,
+        user_id: UserId,
+        country: Option<nagoya_domain::CountryCode>,
+    ) -> Result<bool, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(row) = inner.users_by_id.get_mut(&user_id.get()) else {
+            return Ok(false);
+        };
+        row.user.country_code = country;
         Ok(true)
     }
 }

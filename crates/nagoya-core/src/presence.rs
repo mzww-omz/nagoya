@@ -250,6 +250,7 @@ mod tests {
             credential_kind: CredentialKind::StableMd5Hex,
             privileges: ClientPrivileges::player(),
             restricted: false,
+            country_code: None,
             created_at: Timestamp::now(),
         }
     }

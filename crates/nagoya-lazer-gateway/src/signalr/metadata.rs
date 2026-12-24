@@ -770,6 +770,7 @@ mod tests {
             credential_kind: nagoya_domain::CredentialKind::StableMd5Hex,
             privileges: nagoya_domain::ClientPrivileges::player(),
             restricted: false,
+            country_code: None,
             created_at: nagoya_domain::Timestamp::from_unix(1_700_000_000),
         };
         let stable_session = nagoya_domain::SessionId(99);

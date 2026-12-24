@@ -338,6 +338,10 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         )
         .route("/api/v2/auth/password", post(web_auth::change_password))
         .route("/api/v2/auth/me", get(web_auth::web_me))
+        .route(
+            "/api/v2/auth/country",
+            axum::routing::put(web_auth::set_country),
+        )
         // Moderation & administration API (v0.9.0): first-party
         // moderation dashboard endpoints backed by the shared social
         // service. All authorization enforced server-side

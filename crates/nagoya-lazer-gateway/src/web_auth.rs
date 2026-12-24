@@ -227,6 +227,13 @@ pub struct PasswordChangeRequest {
     new_password: String,
 }
 
+/// `PUT /api/v2/auth/country` request body (v0.9.0).
+#[derive(Debug, Deserialize)]
+pub struct CountryUpdateRequest {
+    /// ISO 3166-1 alpha-2 code (e.g. "US"), or null/empty to clear.
+    country_code: Option<String>,
+}
+
 /// Minimum password length for web password changes (matches
 /// registration policy, v0.8.0).
 const MIN_PASSWORD_LEN: usize = 8;
@@ -599,12 +606,74 @@ pub async fn web_me(
                     "restricted": user.restricted,
                     "is_moderator": user.privileges.contains(nagoya_domain::ClientPrivileges::MODERATOR),
                     "is_online": presence.is_some(),
+                    "country_code": user.country_code.map(|c| c.as_str().to_owned()),
                     "created_at": user.created_at.unix(),
                 })),
             )
                 .into_response()
         }
         _ => error_response(StatusCode::UNAUTHORIZED, "authentication required"),
+    }
+}
+
+/// `PUT /api/v2/auth/country` — set or clear the current user's country
+/// code (v0.9.0). Country is optional, user-controlled, and validated
+/// against ISO 3166-1 alpha-2. Never inferred from IP. CSRF-protected
+/// when cookie-authenticated.
+pub async fn set_country(
+    State(state): State<Arc<LazerGatewayState>>,
+    headers: HeaderMap,
+    request: axum::extract::Request,
+) -> Response {
+    let auth = match resolve_auth(&state, &headers).await {
+        Ok(Some(auth)) => auth,
+        Ok(None) => return error_response(StatusCode::UNAUTHORIZED, "authentication required"),
+        Err(status) => return status.into_response(),
+    };
+
+    if let Err(response) = verify_csrf(&headers, auth.method) {
+        return response;
+    }
+
+    let body = match axum::Json::<CountryUpdateRequest>::from_request(request, &state).await {
+        Ok(axum::Json(body)) => body,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "expected a JSON body with country_code",
+            )
+        }
+    };
+
+    let country = match body.country_code {
+        None => None,
+        Some(raw) if raw.trim().is_empty() => None,
+        Some(raw) => match nagoya_domain::CountryCode::parse(&raw) {
+            Some(code) => Some(code),
+            None => {
+                return error_response(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid country code: expected a valid ISO 3166-1 alpha-2 code (e.g. \"US\")",
+                )
+            }
+        },
+    };
+
+    match state.accounts.set_country(auth.user_id, country).await {
+        Ok(()) => (
+            StatusCode::OK,
+            axum::Json(json!({
+                "country_code": country.map(|c| c.as_str().to_owned()),
+            })),
+        )
+            .into_response(),
+        Err(err) => {
+            warn!(%err, "country update failed");
+            error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to update country",
+            )
+        }
     }
 }
 

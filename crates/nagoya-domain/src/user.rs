@@ -1,6 +1,7 @@
 //! Users, presence and per-user statistics.
 
 use crate::client::CredentialKind;
+use crate::country::CountryCode;
 use crate::ids::{UserId, Username};
 use crate::ruleset::Ruleset;
 use crate::time::Timestamp;
@@ -17,6 +18,9 @@ pub struct User {
     /// True when the account is restricted (restricted users see and are
     /// seen by nobody, mirroring the community "restricted" convention).
     pub restricted: bool,
+    /// Optional user-selected ISO 3166-1 alpha-2 country code (v0.9.0).
+    /// Never inferred from IP; user-controlled and optional.
+    pub country_code: Option<CountryCode>,
     pub created_at: Timestamp,
 }
 

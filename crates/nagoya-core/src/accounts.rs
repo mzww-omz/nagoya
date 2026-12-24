@@ -268,4 +268,19 @@ impl AccountService {
         }
         Ok(())
     }
+
+    /// Set a user's country code (v0.9.0: optional user-controlled
+    /// ISO 3166-1 alpha-2). `None` clears the country. Country is never
+    /// inferred from IP addresses.
+    pub async fn set_country(
+        &self,
+        user_id: nagoya_domain::UserId,
+        country: Option<nagoya_domain::CountryCode>,
+    ) -> Result<(), AuthError> {
+        let updated = self.users.set_country(user_id, country).await?;
+        if !updated {
+            return Err(AuthError::InvalidCredentials);
+        }
+        Ok(())
+    }
 }

@@ -12,6 +12,7 @@
 mod beatmap;
 mod channel;
 mod client;
+mod country;
 mod ids;
 mod judgement;
 mod mods;
@@ -26,6 +27,7 @@ mod user;
 pub use beatmap::{BeatmapIdentity, BeatmapMetadata, BeatmapSetMetadata, BeatmapStatus};
 pub use channel::{Channel, PrivateConversation};
 pub use client::{ClientKind, CredentialKind};
+pub use country::CountryCode;
 pub use ids::{
     BeatmapId, BeatmapsetId, RoomId, ScoreId, SessionId, UserId, Username, UsernameError,
 };

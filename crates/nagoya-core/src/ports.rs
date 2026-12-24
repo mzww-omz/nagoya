@@ -91,6 +91,15 @@ pub trait UserRepository: Send + Sync {
         user_id: UserId,
         credential_hash: &str,
     ) -> Result<bool, StorageError>;
+
+    /// Set a user's country code (v0.9.0: optional user-controlled
+    /// ISO 3166-1 alpha-2). `None` clears the country. Returns `Ok(false)`
+    /// when the user does not exist.
+    async fn set_country(
+        &self,
+        user_id: UserId,
+        country: Option<nagoya_domain::CountryCode>,
+    ) -> Result<bool, StorageError>;
 }
 
 /// Persistence port for player sessions.

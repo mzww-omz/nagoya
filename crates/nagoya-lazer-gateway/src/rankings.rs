@@ -1,5 +1,5 @@
 //! `GET /api/v2/rankings/{mode}/{type}` — the global player rankings
-//! (v0.5.0).
+//! (v0.5.0, country filter v0.9.0).
 //!
 //! Contract evidence:
 //! - ppy/osu @ `88a1332` `GetRankingsRequest.cs`
@@ -14,11 +14,14 @@
 //!
 //! Nagoya honors `performance` and `score` over real stored
 //! `PlayerStatistics` (the Lazer partition, Vanilla category — the same
-//! bucket the leaderboards use). `country` rankings are **not
-//! supported**: Nagoya stores no country data, so the type answers an
-//! honest 404 rather than a fabricated or misleading empty ranking.
-//! The `country` filter parameter and `filter=friends` likewise fail
-//! closed with 400 — Nagoya cannot evaluate them honestly.
+//! bucket the leaderboards use). Since v0.9.0 the `country` query
+//! parameter filters rankings to users who selected that ISO 3166-1
+//! alpha-2 country code (user-controlled, optional; never inferred
+//! from IP). The filter is applied at the gateway layer over the
+//! stored user records — a storage-level pushdown is a known
+//! performance follow-up for large datasets. `filter=friends` and
+//! `variant` likewise fail closed with 400 — Nagoya cannot evaluate
+//! them honestly.
 
 use std::sync::Arc;
 
@@ -41,6 +44,18 @@ fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
+/// Extract a query parameter value from the raw query string.
+fn query_param<'a>(raw_query: Option<&'a str>, name: &str) -> Option<&'a str> {
+    let raw = raw_query?;
+    for pair in raw.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if key == name {
+            return Some(value);
+        }
+    }
+    None
+}
+
 /// Extract the page number from the raw query string: the client sends
 /// `page` (ppy/osu `GetRankingsRequest`), osu-web also reads
 /// `cursor[page]`.
@@ -58,12 +73,13 @@ fn page_param(raw_query: Option<&str>) -> u32 {
 }
 
 /// Whether the raw query carries a filter Nagoya cannot evaluate
-/// honestly (`country`, `filter=friends`, `variant`).
+/// honestly (`filter=friends`, `variant`). The `country` filter IS
+/// supported since v0.9.0 (user-selected ISO country codes).
 fn unsupported_filter(raw_query: Option<&str>) -> bool {
     let Some(raw) = raw_query else { return false };
     raw.split('&').any(|pair| {
         let key = pair.split_once('=').map(|(k, _)| k).unwrap_or(pair);
-        matches!(key, "country" | "filter" | "variant")
+        matches!(key, "filter" | "variant")
     })
 }
 
@@ -82,8 +98,10 @@ pub async fn get_rankings(
         "performance" => GlobalRankingSort::Performance,
         "score" => GlobalRankingSort::Score,
         // `country` (and charts/kudosu/team) have no honest Nagoya
-        // representation: no country, spotlight, kudosu or team data
-        // is stored. 404, never a fabricated ranking.
+        // representation as a ranking *type*: no country-vs-country
+        // aggregation, spotlight, kudosu or team data is stored. 404,
+        // never a fabricated ranking. (The `country` *filter* on
+        // performance/score rankings IS supported since v0.9.0.)
         other => {
             debug!(%other, "unsupported rankings type");
             return error_response(StatusCode::NOT_FOUND, "invalid type specified");
@@ -92,11 +110,25 @@ pub async fn get_rankings(
     if unsupported_filter(raw_query.as_deref()) {
         return error_response(
             StatusCode::BAD_REQUEST,
-            "country, friend and variant ranking filters are not supported",
+            "friend and variant ranking filters are not supported",
         );
     }
     let Some(ranking) = state.ranking.as_ref() else {
         return error_response(StatusCode::NOT_FOUND, "rankings are not configured");
+    };
+
+    // v0.9.0: optional country filter (user-selected ISO 3166-1 alpha-2).
+    let country_filter = match query_param(raw_query.as_deref(), "country") {
+        Some(raw) => match nagoya_domain::CountryCode::parse(raw) {
+            Some(code) => Some(code),
+            None => {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid country filter: expected an ISO 3166-1 alpha-2 code",
+                )
+            }
+        },
+        None => None,
     };
 
     let page = page_param(raw_query.as_deref());
@@ -127,6 +159,13 @@ pub async fn get_rankings(
         let mut entry = crate::models::statistics_json(stats);
         if let Ok(Some(user)) = state.accounts.find_user(stats.user_id).await {
             if !user.restricted {
+                // Apply the country filter (v0.9.0): skip users whose
+                // selected country does not match the filter.
+                if let Some(filter) = country_filter {
+                    if user.country_code != Some(filter) {
+                        continue;
+                    }
+                }
                 entry["user"] = crate::models::user_compact_json(&state, &user);
             }
         }
