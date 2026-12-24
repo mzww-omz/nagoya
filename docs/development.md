@@ -54,6 +54,10 @@ Configuration (environment variables):
 | `NAGOYA_RIJNDAEL_PROVIDER` | unset | path to the isolated `nagoya-legacy-crypto-provider` binary (v0.4.3); unset = stable score submission disabled (honest 404), other features unaffected |
 | `NAGOYA_MAINTENANCE_INTERVAL_SECS` | `300` | periodic purge of expired sessions + score-token expiry transitions (v0.4.1); correctness never depends on it |
 | `NAGOYA_NOTIFICATIONS_WS_URL` | unset | public WebSocket URL advertised to lazer clients as `notification_endpoint` (realtime chat socket) |
+| `NAGOYA_REGISTRATION_ENABLED` | `true` | self-service registration (`POST /api/v2/users`); `false`/`0` disables |
+| `NAGOYA_SHUTDOWN_GRACE_SECS` | `10` | bounded graceful-shutdown connection drain |
+| `NAGOYA_TRUSTED_PROXIES` | unset | comma-separated trusted reverse-proxy IPs/CIDRs (e.g. `127.0.0.1,10.0.0.0/8`); `X-Forwarded-For` honored only from these peers (v0.9.0); malformed entries abort startup |
+| `NAGOYA_COOKIE_SECURE` | `true` | `Secure` attribute on web session cookies (v0.9.0); set `false` for local HTTP development |
 
 The server mounts both gateways on one port:
 

@@ -679,8 +679,20 @@ async fn rankings_are_paginated_and_sorted() {
     // Unsupported types and filters fail closed.
     let response = server.get("/api/v2/rankings/osu/country", None).await;
     assert_eq!(response.status, 404);
+    // v0.9.0: the `country` filter IS supported (user-selected ISO
+    // codes); it returns 200 with a (possibly filtered) ranking.
     let response = server
         .get("/api/v2/rankings/osu/performance?country=US", None)
+        .await;
+    assert_eq!(response.status, 200);
+    // Invalid country codes are rejected.
+    let response = server
+        .get("/api/v2/rankings/osu/performance?country=XX", None)
+        .await;
+    assert_eq!(response.status, 400);
+    // `filter` and `variant` remain unsupported (fail closed).
+    let response = server
+        .get("/api/v2/rankings/osu/performance?filter=friends", None)
         .await;
     assert_eq!(response.status, 400);
     let response = server

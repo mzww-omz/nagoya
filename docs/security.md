@@ -223,3 +223,61 @@ score submission contract (ADR-0005/ADR-0013).
 - Portable measurements: `tools/client-lab/scripts/soak_test.py`
   (concurrent submissions, duplicate-token race, replay upload/download,
   reconnect, token expiry, RSS/FD/DB connection sampling).
+
+## Web session security (v0.9.0)
+
+- **HttpOnly session cookies**: the web frontend authenticates with the
+  `nagoya_session` cookie (HttpOnly, SameSite=Lax, `Secure` when
+  `NAGOYA_COOKIE_SECURE` is enabled — default true). The session token
+  never touches JavaScript-readable storage; the v0.8.0 localStorage
+  bearer-token pattern is removed.
+- **CSRF protection**: state-changing requests authenticated via the
+  session cookie must echo the `nagoya_csrf` cookie value in the
+  `X-CSRF-Token` header (double-submit cookie pattern). Bearer-token
+  authentication is exempt (it is not ambient authority). The CSRF
+  cookie is JS-readable by design (the SPA must read it to echo it).
+- **Session fixation prevention**: a fresh session token is generated
+  at every login; previous tokens are never reused.
+- **Safe password change**: `POST /api/v2/auth/password` verifies the
+  current password before replacing it and revokes all *other*
+  sessions on success (the current session is kept). Only
+  `RawPassword` accounts can change passwords through this flow
+  (stable-MD5 accounts are operator-provisioned per ADR-0005).
+- **Session management**: users can list (`GET /api/v2/auth/sessions`)
+  and revoke (`DELETE /api/v2/auth/sessions/{id}`) their own sessions;
+  ownership is verified server-side (no cross-user enumeration —
+  foreign session IDs answer 404). `POST /api/v2/auth/logout-all`
+  revokes every session of the current user.
+- **Account enumeration resistance**: web login errors do not
+  distinguish "unknown user" from "wrong password" (same 401 shape);
+  the shared account service burns a dummy-hash verification on
+  unknown users for timing equalization.
+
+## Trusted reverse proxies (v0.9.0)
+
+- `NAGOYA_TRUSTED_PROXIES` declares trusted proxy addresses/ranges
+  (comma-separated IPs or CIDRs, e.g. `127.0.0.1,10.0.0.0/8,::1`).
+  Malformed entries abort startup (fail-fast).
+- `X-Forwarded-For` is honored **only** when the direct peer is a
+  trusted proxy: the chain is walked right-to-left, skipping trusted
+  hops, and the first untrusted address is the client IP. When the
+  peer is not trusted, forwarding headers are ignored entirely so
+  clients cannot spoof their IP to evade rate limits or bans.
+- When unset, no proxy is trusted and the direct peer address is
+  always authoritative.
+- Documented deployment configurations (Caddy, Cloudflare) are in
+  `docs/self-hosting.md`.
+
+## Moderation authorization (v0.9.0)
+
+- All moderation endpoints (`/api/v2/mod/*`) enforce the moderator
+  privilege **server-side** via `nagoya-social`'s `require_moderator`
+  check against the stored user record. The gateway translates HTTP
+  only; permission logic is never duplicated in the gateway or the
+  frontend. Hidden UI elements are not a security boundary.
+- Every moderation action (restrict, silence, kick, grant/revoke
+  moderator, session revocation, report resolution) is recorded in the
+  append-only moderation audit log with the acting moderator, target,
+  reason and timestamp.
+- State-changing moderation endpoints are CSRF-protected when
+  cookie-authenticated.
