@@ -1,0 +1,24 @@
+{
+  "name": "nagoya-web",
+  "private": true,
+  "version": "0.8.0",
+  "type": "module",
+  "description": "Nagoya first-party web platform (SvelteKit frontend for the Nagoya game server API)",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-static": "^3.0.10",
+    "@sveltejs/kit": "^2.70.4",
+    "@sveltejs/vite-plugin-svelte": "^5.1.1",
+    "@types/node": "^26.6.12",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6"
+  }
+}

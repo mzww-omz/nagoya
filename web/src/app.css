@@ -1,0 +1,379 @@
+/*
+ * Nagoya web design system (v0.8.0).
+ *
+ * Direction: original, compact, information-dense; Swiss typography
+ * with modern Metro influences — Helvetica-style grotesque type,
+ * uppercase micro-labels with wide tracking, thin rules instead of
+ * cards, near-zero border radius, neutral cool grays with a single
+ * cool blue accent. No rounded-corner SaaS aesthetic, no gradients,
+ * no decorative illustration.
+ */
+
+:root {
+  --font-sans: 'Helvetica Neue', Helvetica, 'Inter', 'Segoe UI', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+
+  --bg: #eceef1;
+  --surface: #ffffff;
+  --surface-alt: #f5f6f8;
+  --ink: #14171c;
+  --ink-soft: #39414d;
+  --muted: #6a7280;
+  --line: #d4d9e0;
+  --line-strong: #aeb6c2;
+  --accent: #1f5fbf;
+  --accent-strong: #16497f;
+  --accent-soft: #e8eefa;
+  --danger: #a4262c;
+  --ok: #1c6b3a;
+  --bar: #14171c;
+  --bar-ink: #f2f4f7;
+
+  --radius: 2px;
+  --space: 16px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0 0 8px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+h1 {
+  font-size: 26px;
+}
+
+h2 {
+  font-size: 19px;
+}
+
+h3 {
+  font-size: 15px;
+}
+
+p {
+  margin: 0 0 12px;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
+code,
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Uppercase micro-label (Swiss/Metro section markers). */
+.label {
+  display: block;
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* Layout primitives. */
+.wrap {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 0 var(--space);
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+.rule {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 16px 0;
+}
+
+.grid {
+  display: grid;
+  gap: 12px;
+}
+
+@media (min-width: 720px) {
+  .grid.cols-2 {
+    grid-template-columns: 1fr 1fr;
+  }
+  .grid.cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .grid.cols-4 {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+/* Dense data tables (thin rules, tabular numbers). */
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+table.data th {
+  padding: 6px 8px;
+  border-bottom: 2px solid var(--ink);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+table.data td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+table.data tr:last-child td {
+  border-bottom: 0;
+}
+
+table.data td.num,
+table.data th.num {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+table.data tbody tr:hover {
+  background: var(--surface-alt);
+}
+
+/* Forms. */
+.field {
+  margin-bottom: 12px;
+}
+
+.field label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+input[type='text'],
+input[type='password'],
+input[type='search'],
+select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+input:focus,
+select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: var(--accent);
+}
+
+button,
+.button {
+  display: inline-block;
+  padding: 8px 16px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--ink);
+  color: var(--bar-ink);
+  font: inherit;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+button:hover,
+.button:hover {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: #ffffff;
+  text-decoration: none;
+}
+
+button.secondary,
+.button.secondary {
+  background: transparent;
+  color: var(--ink);
+}
+
+button.secondary:hover,
+.button.secondary:hover {
+  background: var(--surface-alt);
+  color: var(--ink);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Notices. */
+.notice {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--muted);
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.notice.error {
+  border-left-color: var(--danger);
+  color: var(--danger);
+}
+
+.notice.ok {
+  border-left-color: var(--ok);
+  color: var(--ok);
+}
+
+/* Badges (online state, grades). */
+.badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.badge.online {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.badge.offline {
+  color: var(--muted);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 13px;
+}
+
+/* Tab strips (Metro-style pivot). */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 0 0 16px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.tabs a,
+.tabs button {
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.tabs a:hover,
+.tabs button:hover {
+  background: var(--surface-alt);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.tabs .active {
+  background: var(--ink);
+  color: var(--bar-ink);
+}
+
+.tabs .active:hover {
+  background: var(--ink);
+  color: var(--bar-ink);
+}
+
+/* Stat figures (big mono numbers). */
+.stat .value {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.stat .caption {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* Responsive tables: allow horizontal scroll on narrow screens. */
+.table-scroll {
+  overflow-x: auto;
+}
+
+@media (max-width: 719px) {
+  h1 {
+    font-size: 22px;
+  }
+  .panel {
+    padding: 12px;
+  }
+}
