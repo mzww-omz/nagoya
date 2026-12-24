@@ -146,3 +146,4 @@ lazer consumes the same event stream merged with history
 | [0016](adr/0016-multiplayer-semantics.md) | Multiplayer semantics, state machines and evidence model (v0.6.0) |
 | [0018](adr/0018-lazer-multiplayer-hub.md) | Lazer realtime multiplayer hub on the shared service (v0.7.0) |
 | [0019](adr/0019-backend-only-repository.md) | Backend-only repository scope and removal of standalone client development |
+| [0020](adr/0020-web-platform-foundation.md) | First-party web platform: one backend, Nagoya-defined web contracts, static SPA (v0.8.0) |

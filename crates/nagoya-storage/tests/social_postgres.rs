@@ -594,3 +594,66 @@ async fn postgres_channel_read_state_round_trip() {
         .await
         .unwrap());
 }
+
+#[tokio::test]
+async fn postgres_find_message_by_id_resolves_reported_messages() {
+    let _guard = DB_LOCK.lock().await;
+    let storage = require_db!();
+    let alice = create_user(&storage, "alice").await;
+    let bob = create_user(&storage, "bob").await;
+
+    let channel = storage
+        .create_channel(&NewChannel {
+            name: "#osu".to_owned(),
+            topic: String::new(),
+            kind: ChannelKind::Public,
+            moderated: false,
+            history_enabled: true,
+            created_at: Timestamp::now(),
+        })
+        .await
+        .unwrap();
+    let message = storage
+        .add_message(&NewMessage {
+            channel_id: channel.id,
+            sender_id: alice,
+            content: "reported content".to_owned(),
+            is_action: false,
+            client_uuid: None,
+            sent_at: Timestamp::now(),
+        })
+        .await
+        .unwrap();
+
+    // v0.8.0: message reports resolve the author through this lookup
+    // (osu-web ReportsController@store, reportable_type=message).
+    let found = storage
+        .find_message_by_id(message.id)
+        .await
+        .unwrap()
+        .expect("message found by ID");
+    assert_eq!(found.id, message.id);
+    assert_eq!(found.sender_id, alice);
+    assert_eq!(found.content, "reported content");
+
+    assert!(storage
+        .find_message_by_id(MessageId(999_999))
+        .await
+        .unwrap()
+        .is_none());
+
+    // A report referencing the message persists the association.
+    let report = storage
+        .add_report(&NewReport {
+            reporter_id: bob,
+            target_id: found.sender_id,
+            reason: "Spam".to_owned(),
+            message_id: Some(message.id),
+            created_at: Timestamp::now(),
+        })
+        .await
+        .unwrap();
+    let stored = storage.find_report(report.id).await.unwrap().unwrap();
+    assert_eq!(stored.message_id, Some(message.id));
+    assert_eq!(stored.target_id, alice);
+}

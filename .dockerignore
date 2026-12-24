@@ -1,0 +1,17 @@
+# Build context exclusions for the Nagoya image.
+/target
+.git
+.github
+/references
+/docs
+/fuzz
+/web/node_modules
+/web/build
+/web/.svelte-kit
+**/*.rs.bk
+**/target
+tools/client-lab/work
+tools/legacy-crypto-provider/bin
+tools/legacy-crypto-provider/obj
+*.pdb
+.DS_Store

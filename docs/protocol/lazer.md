@@ -421,3 +421,90 @@ wins; `Unknown` falls through to lower-priority members; any
 `Unavailable` (including per-attempt timeout) wins over `Unknown`
 when no member succeeds. Downloads are bounded; the local provider
 re-verifies difficulty MD5s at serve time.
+
+## 8. Web platform foundation endpoints (v0.8.0, ADR-0020)
+
+These endpoints serve the first-party web platform (`web/`) and
+operators. Unlike sections 1–7 they are **Nagoya-defined contracts**
+(no osu-web equivalent exists for several); they follow the gateway
+conventions: typed JSON, consistent `{"error": "<message>"}` error
+shape, bounded inputs, rate limiting on writes. The machine-readable
+document is served at `GET /api/v2/openapi.json` (curated OpenAPI
+3.0.3 built from typed Rust data).
+
+### Server status — `GET /api/v2/status` (public)
+
+```json
+{
+  "version": "0.4.2",
+  "online_users": 3,
+  "uptime_seconds": 1234,
+  "time": "2026-12-24T02:33:42Z",
+  "storage": "postgresql"
+}
+```
+
+`online_users` is the shared presence count across both gateways;
+`storage` is omitted when unconfigured. No authentication, no private
+data.
+
+### Health and readiness — `GET /health`, `GET /ready` (server-level)
+
+Plain-text probes registered by `nagoya-server` (not the gateways).
+`/health` answers `200 ok` while the process serves HTTP (liveness).
+`/ready` pings the storage backend (real `SELECT 1` on PostgreSQL;
+in-memory storage is always ready) and answers `200 ready` or
+`503 not ready: storage unreachable` — the process stays alive so
+orchestrators can observe the transition.
+
+### Registration — `POST /api/v2/users` (public, rate-limited)
+
+Nagoya-defined contract on the existing users path (disjoint method
+from the GET batch lookup). Request `{"username": "…", "password":
+"…"}` (JSON); responses: `201 {"id": …, "username": …}`, `400`
+malformed body, `422` validation failure (username rules per domain;
+password minimum 8 characters), `409` duplicate username, `403`
+registration disabled (`NAGOYA_REGISTRATION_ENABLED=false`), `429`
+rate limited (per client IP; burst 5, sustained 1/20 s, bounded key
+map). Accounts are created with the `RawPassword` credential kind
+(ADR-0005): they log in via the web platform and the lazer OAuth
+password grant; osu!stable login requires operator-provisioned
+stable-MD5 accounts (`nagoya create-user --kind stable-md5-hex`).
+
+### News — `GET /api/v2/news`, `GET /api/v2/news/{id}` (v0.8.0)
+
+Operator-published announcements (migration 0017 `news_posts`;
+`nagoya publish-news` requires an acting moderator). The listing
+keeps the pinned client's `GetNewsResponse` shape (`news_posts`,
+`news_sidebar` with `current_year`/`news_posts`/`years`, `cursor`,
+`search`) with these **documented deviations** from osu-web:
+
+- The cursor is a Nagoya-defined `{"published_at": …, "id": …}`
+  object, honored via `cursor[published_at]` / `cursor[id]` query
+  parameters (osu-web uses an opaque cursor string). Emitted only
+  when more pages exist.
+- `limit` defaults to 12, clamped 1..=21 (osu-web bounds); `year`
+  filters by UTC publish year; the sidebar is capped at 64 posts.
+- `preview` is derived from the stored markdown body (first 255
+  characters); `edit_url` / `first_image` are omitted (no wiki or
+  image integration) rather than fabricated.
+- `GET /api/v2/news/{id}` returns the post fields plus
+  `content_markdown` (the stored markdown); the HTML `content` and
+  `navigation` includes are not produced (no HTML pipeline).
+- Without a news service attached, the listing answers the pre-v0.8.0
+  honest empty shape (actual-client verified with the pinned client).
+
+### Reports — `POST /api/v2/reports` (v0.8.0, bearer required)
+
+Client contract per ppy/osu-web @ `110e9d0` `ReportsController@store`
+and ppy/osu @ `88a1332` `ChatReportRequest` / `UserReportRequest`:
+parameters `reportable_type` (`user` | `message`), `reportable_id`,
+`reason`, `comments` (query or body; the client sends POST body
+parameters). `204` on success; `404` for unknown reportable types
+and unknown targets; `422` for missing/malformed parameters; `403`
+for self-reports. `reportable_type=message` resolves the message
+author via the `find_message_by_id` storage port and records the
+message ID. **Deviation:** Nagoya's report model stores a single
+reason text, so non-empty `comments` are appended to the reason
+separated by a blank line. Rate limiting is per reporter in the
+shared social service.

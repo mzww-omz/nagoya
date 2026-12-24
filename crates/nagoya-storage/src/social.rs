@@ -411,6 +411,11 @@ impl SocialRepository for MemoryStorage {
             .cloned())
     }
 
+    async fn find_message_by_id(&self, id: MessageId) -> Result<Option<ChatMessage>, StorageError> {
+        let inner = lock(self);
+        Ok(inner.social.messages_by_id.get(&id.0).cloned())
+    }
+
     async fn channel_messages(
         &self,
         channel_id: ChannelId,

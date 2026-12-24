@@ -1115,6 +1115,25 @@ impl SocialService {
             .await?)
     }
 
+    /// File a report against a chat message. The message author becomes
+    /// the report target (osu-web `ReportsController@store` with
+    /// `reportable_type=message`; ppy/osu `ChatReportRequest`).
+    /// Rate-limited per reporter like user reports.
+    pub async fn report_message(
+        &self,
+        reporter_id: UserId,
+        message_id: MessageId,
+        reason: &str,
+    ) -> Result<Report, SocialError> {
+        let message = self
+            .repo
+            .find_message_by_id(message_id)
+            .await?
+            .ok_or(SocialError::NotFound)?;
+        self.report(reporter_id, message.sender_id, reason, Some(message_id))
+            .await
+    }
+
     /// List reports (moderator only).
     pub async fn list_reports(
         &self,

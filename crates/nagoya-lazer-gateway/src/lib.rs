@@ -32,23 +32,61 @@ mod misc;
 mod models;
 mod notifications_ws;
 mod oauth;
+mod openapi;
 mod params;
 mod rankings;
 mod rooms;
 pub mod scores;
 pub mod signalr;
 mod users;
+mod web;
 
 pub use clients::{ClientAuthError, ClientConfigError, ClientRegistry, OAuthClient, OAuthGrant};
 pub use oauth::LazerGatewayState;
 pub use scores::ScoreServices;
 pub use signalr::SignalrState;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
+use axum::extract::ConnectInfo;
+use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::Router;
 use tracing::warn;
+
+/// Resolve the client IP for rate-limiting keys.
+///
+/// Mirrors `nagoya_bancho_gateway::handler::client_ip`: the direct peer
+/// address (installed as a request extension by
+/// `into_make_service_with_connect_info`) is authoritative when
+/// available; `X-Forwarded-For` is the fallback for deployments where
+/// connection info is absent. Returns `"unknown"` when neither exists
+/// (in-process tests), which still leaves per-username limiting intact.
+pub(crate) fn client_ip(headers: &HeaderMap, connect_info: Option<SocketAddr>) -> String {
+    if let Some(addr) = connect_info {
+        return addr.ip().to_string();
+    }
+    if let Some(value) = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+    {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    "unknown".to_owned()
+}
+
+/// Extract the peer address installed by
+/// `into_make_service_with_connect_info`, if present.
+pub(crate) fn connect_info_addr(extensions: &axum::http::Extensions) -> Option<SocketAddr> {
+    extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| *addr)
+}
 
 /// Build the lazer gateway router.
 pub fn router(state: Arc<LazerGatewayState>) -> Router {
@@ -74,7 +112,13 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // `users?ids[]=…`.
         .route("/api/v2/users/lookup", get(users::lookup_users))
         .route("/api/v2/users/lookup/", get(users::lookup_users))
-        .route("/api/v2/users", get(users::lookup_users))
+        // `GET` batch-looks up users by `ids[]`; `POST` is the v0.8.0
+        // self-service registration endpoint (Nagoya-defined contract,
+        // docs/protocol/lazer.md) — disjoint methods on one path.
+        .route(
+            "/api/v2/users",
+            get(users::lookup_users).post(web::register),
+        )
         .route("/api/v2/users/", get(users::lookup_users))
         // User profiles, search and per-user score listings (v0.5.0).
         // Contracts per ppy/osu @ 88a1332 GetUserRequest /
@@ -152,9 +196,12 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         )
         // Requested by the actual lazer client when the News overlay
         // opens (observed 2026-12-20; 404 surfaced as an unobserved
-        // error). Honest empty listing — Nagoya has no news system.
-        // Contract per ppy/osu @ 88a1332 GetNewsRequest/GetNewsResponse.
+        // error). v0.8.0: real operator-published posts when a news
+        // service is attached, honest empty listing otherwise.
+        // Contract per ppy/osu @ 88a1332 GetNewsRequest/GetNewsResponse
+        // and ppy/osu-web @ 110e9d0 NewsController.
         .route("/api/v2/news", get(misc::news))
+        .route("/api/v2/news/{post_id}", get(misc::news_post))
         // Requested by the actual lazer client after login (observed
         // 2026-12-19): the notifications bundle advertising the
         // realtime socket URL, and the chat/presence heartbeat.
@@ -268,6 +315,17 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/blocks/{user_id}",
             axum::routing::delete(chat::remove_block),
         )
+        // User and chat-message reports (v0.8.0): osu-web
+        // ReportsController@store + ppy/osu ChatReportRequest /
+        // UserReportRequest (docs/protocol/lazer.md).
+        .route("/api/v2/reports", post(chat::file_report))
+        // First-party web platform endpoint (v0.8.0): public server
+        // status (Nagoya-defined contract; docs/protocol/lazer.md +
+        // /api/v2/openapi.json).
+        .route("/api/v2/status", get(web::status))
+        // Curated OpenAPI document for the web platform surface
+        // (v0.8.0).
+        .route("/api/v2/openapi.json", get(openapi::openapi))
         .merge(signalr::router())
         .with_state(state)
 }

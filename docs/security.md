@@ -44,6 +44,12 @@
 - Unknown-user logins burn a verification against a dummy hash so timing
   does not reveal account existence; error messages do not distinguish
   "unknown user" from "wrong credential".
+- Both gateways key the limiter by the real client IP (peer address with
+  `X-Forwarded-For` fallback; v0.8.0 fixed the lazer OAuth grant, which
+  previously passed a constant).
+- Self-service registration (`POST /api/v2/users`, v0.8.0) is rate-limited
+  per client IP (burst 5, sustained 1/20 s, bounded key map) and can be
+  disabled with `NAGOYA_REGISTRATION_ENABLED=false`.
 
 ## Input validation and resource limits
 

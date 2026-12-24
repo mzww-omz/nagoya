@@ -37,6 +37,12 @@ use tracing::{debug, info, warn};
 
 use crate::clients::{ClientAuthError, ClientRegistry, OAuthGrant};
 
+/// Registration rate limit (v0.8.0): burst capacity per client IP,
+/// sustained refill rate, and a bounded key map (one bucket per IP).
+const REGISTRATION_LIMIT_CAPACITY: u32 = 5;
+const REGISTRATION_LIMIT_REFILL_PER_SEC: f64 = 0.05; // 1 per 20 s sustained
+const REGISTRATION_LIMIT_MAX_KEYS: usize = 4096;
+
 /// Shared state for the lazer gateway.
 pub struct LazerGatewayState {
     pub accounts: Arc<AccountService>,
@@ -85,6 +91,20 @@ pub struct LazerGatewayState {
     /// endpoints (they respond 404). All room rules live in
     /// `nagoya-multiplayer` — this gateway only translates HTTP.
     pub multiplayer: Option<Arc<nagoya_multiplayer::MultiplayerService>>,
+    /// Server start instant for the status endpoint's uptime (v0.8.0).
+    pub started_at: std::time::Instant,
+    /// Storage backend label reported by the status endpoint (v0.8.0);
+    /// `None` omits the field.
+    pub storage_kind: Option<String>,
+    /// Registration rate limiter for `POST /api/v2/users` (v0.8.0),
+    /// keyed by client IP.
+    pub registration_limiter: nagoya_auth::RateLimiter,
+    /// Whether public self-service registration is enabled (v0.8.0);
+    /// operators can disable it with `NAGOYA_REGISTRATION_ENABLED=false`.
+    pub registration_enabled: bool,
+    /// News service (v0.8.0); `None` keeps `GET /api/v2/news` answering
+    /// the honest empty listing.
+    pub news: Option<Arc<nagoya_core::NewsService>>,
 }
 
 impl LazerGatewayState {
@@ -116,6 +136,15 @@ impl LazerGatewayState {
             replays: None,
             favourites: None,
             multiplayer: None,
+            started_at: std::time::Instant::now(),
+            storage_kind: None,
+            registration_limiter: nagoya_auth::RateLimiter::new(
+                REGISTRATION_LIMIT_CAPACITY,
+                REGISTRATION_LIMIT_REFILL_PER_SEC,
+                REGISTRATION_LIMIT_MAX_KEYS,
+            ),
+            registration_enabled: true,
+            news: None,
         }
     }
 
@@ -181,6 +210,27 @@ impl LazerGatewayState {
     /// (enables the notifications/chat socket contract).
     pub fn with_notifications_ws_url(mut self, url: String) -> Self {
         self.notifications_ws_url = Some(url);
+        self
+    }
+
+    /// Label the storage backend reported by `GET /api/v2/status`
+    /// (v0.8.0), e.g. `"postgresql"` or `"memory"`.
+    pub fn with_storage_kind(mut self, kind: &str) -> Self {
+        self.storage_kind = Some(kind.to_owned());
+        self
+    }
+
+    /// Enable or disable public self-service registration
+    /// (`POST /api/v2/users`, v0.8.0). Enabled by default.
+    pub fn with_registration_enabled(mut self, enabled: bool) -> Self {
+        self.registration_enabled = enabled;
+        self
+    }
+
+    /// Attach the news service (enables real `GET /api/v2/news`
+    /// listings, v0.8.0).
+    pub fn with_news(mut self, news: Arc<nagoya_core::NewsService>) -> Self {
+        self.news = Some(news);
         self
     }
 
@@ -270,6 +320,15 @@ pub async fn token_endpoint(
     State(state): State<Arc<LazerGatewayState>>,
     request: axum::extract::Request,
 ) -> Response {
+    // Resolve the client IP before the body is consumed: the account
+    // service rate-limits authentication attempts per (IP, username)
+    // pair, so the password grant must pass the real peer address
+    // instead of a constant (v0.8.0 fix; previously every lazer login
+    // shared the single "lazer" bucket).
+    let client_ip = crate::client_ip(
+        request.headers(),
+        crate::connect_info_addr(request.extensions()),
+    );
     let content_type = request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -365,12 +424,16 @@ pub async fn token_endpoint(
     }
 
     match grant {
-        OAuthGrant::Password => password_grant(state, request).await,
+        OAuthGrant::Password => password_grant(state, request, &client_ip).await,
         OAuthGrant::RefreshToken => refresh_grant(state, request).await,
     }
 }
 
-async fn password_grant(state: Arc<LazerGatewayState>, request: TokenRequest) -> Response {
+async fn password_grant(
+    state: Arc<LazerGatewayState>,
+    request: TokenRequest,
+    client_ip: &str,
+) -> Response {
     let (Some(username), Some(password)) = (request.username, request.password) else {
         return oauth_error(
             StatusCode::BAD_REQUEST,
@@ -380,12 +443,11 @@ async fn password_grant(state: Arc<LazerGatewayState>, request: TokenRequest) ->
         );
     };
 
-    // Client IP is not available at this layer in v0.1.0; the account
-    // service still rate-limits per username (documented limitation,
-    // docs/security.md).
+    // Rate-limit key: the real client IP (v0.8.0) together with the
+    // username, so both per-account and per-IP pressure are bounded.
     let user = match state
         .accounts
-        .authenticate(&username, &password, CredentialKind::RawPassword, "lazer")
+        .authenticate(&username, &password, CredentialKind::RawPassword, client_ip)
         .await
     {
         Ok(user) => user,

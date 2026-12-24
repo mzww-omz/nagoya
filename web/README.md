@@ -1,0 +1,85 @@
+# Nagoya web platform (`web/`)
+
+The first-party web frontend for the Nagoya game server (v0.8.0
+foundation). A static single-page app built with **SvelteKit 2 +
+Svelte 5 + TypeScript** (`adapter-static`); it talks to the Rust
+backend exclusively through its documented HTTP API
+(`src/lib/api.ts`) — no second backend, no duplicated business logic,
+no mock data.
+
+## Pages
+
+| Route | Data |
+|---|---|
+| `/` | Server status + latest news |
+| `/rankings` | Global rankings per ruleset (performance / ranked score) |
+| `/users/[id]` | Profile, statistics, best/recent/firsts/pinned scores |
+| `/beatmaps` | Beatmapset search (provider-backed) |
+| `/beatmaps/[id]` | Beatmapset details + difficulties |
+| `/news/[id]` | Single announcement (markdown body) |
+| `/status` | Status document, health/readiness probes, OpenAPI link |
+| `/login`, `/register` | OAuth2 password grant / self-service registration |
+
+## Develop
+
+```sh
+cd web
+npm install
+npm run dev        # Vite dev server; proxies /api, /oauth, /health, /ready
+                   # to NAGOYA_API_TARGET (default http://127.0.0.1:8080)
+```
+
+Run the backend first (`cargo run -p nagoya-server -- run`).
+
+## Verify
+
+```sh
+npm run check      # svelte-kit sync + svelte-check (TypeScript)
+npm run build      # static build → web/build
+```
+
+## Production serving
+
+`npm run build` emits plain static files to `web/build/` (SPA fallback
+`index.html`). Serve them from the **same origin** as the API so the
+browser calls `/api/...` without CORS, e.g. with a reverse proxy:
+
+```nginx
+location /api/  { proxy_pass http://127.0.0.1:8080; }
+location /oauth/ { proxy_pass http://127.0.0.1:8080; }
+location /health { proxy_pass http://127.0.0.1:8080; }
+location /ready  { proxy_pass http://127.0.0.1:8080; }
+location /      { root /srv/nagoya/web/build; try_files $uri /index.html; }
+```
+
+The WebSocket endpoint (`/api/v2/notifications/ws`) and SignalR hubs
+need Upgrade proxying when the game clients connect through the same
+proxy (see `docs/self-hosting.md`).
+
+## Configuration (build-time env)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `NAGOYA_API_TARGET` | `http://127.0.0.1:8080` | dev-server proxy target |
+| `VITE_NAGOYA_API_BASE` | same origin | API base URL override |
+| `VITE_NAGOYA_OAUTH_CLIENT_ID` | `5` | OAuth client id for the password grant |
+| `VITE_NAGOYA_OAUTH_CLIENT_SECRET` | empty | OAuth client secret (register a public client for production; never ship a confidential client's secret) |
+
+## Design
+
+Original, compact, information-dense interface: Swiss typography
+(Helvetica-style grotesque, uppercase tracked micro-labels), modern
+Metro influences (dark top bar, pivot tabs), neutral cool grays with a
+single cool blue accent, near-zero border radius, thin rules instead
+of cards, tabular numbers for all figures. Responsive and keyboard
+accessible (labeled inputs, tablist roles, focus outlines). No
+proprietary game assets or imitations of official interfaces.
+
+## Known foundation limits (v0.8.0)
+
+- Access tokens live in `localStorage` (SPA foundation); httpOnly
+  cookie sessions are a deliberate future hardening step.
+- Client-rendered only (SSR disabled): pages fetch real API data in
+  the browser; there is no server-side rendering or SEO surface yet.
+- Beatmap browsing depends on the server's configured content
+  provider; without one the search answers an honest error.

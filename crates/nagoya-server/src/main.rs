@@ -19,11 +19,18 @@
 //! | `NAGOYA_BEATMAP_CACHE_TTL_SECS` | `3600` | beatmap metadata cache TTL |
 //! | `NAGOYA_BEATMAP_FILE_BASE_URL` | unset | base URL for .osu file downloads (`{base}/osu/{id}`); unset = no file source (pp calculation unavailable) |
 //! | `NAGOYA_NOTIFICATIONS_WS_URL` | unset | public WebSocket URL advertised to lazer clients as `notification_endpoint` (realtime chat socket) |
+//! | `NAGOYA_REGISTRATION_ENABLED` | `true` | self-service registration (`POST /api/v2/users`); `false`/`0` disables |
+//! | `NAGOYA_SHUTDOWN_GRACE_SECS` | `10` | bounded graceful-shutdown connection drain |
+//!
+//! Numeric settings are validated at startup: malformed values abort
+//! with a clear error instead of silently falling back to defaults
+//! (v0.8.0).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::response::IntoResponse;
 use clap::{Parser, Subcommand};
 use nagoya_bancho_gateway::{router as bancho_router, BanchoGatewayConfig, BanchoGatewayState};
 use nagoya_beatmaps::{
@@ -100,6 +107,12 @@ enum Command {
     /// the same state and repairs drift from interrupted updates. Each
     /// bucket is replaced transactionally.
     RecalculateRankings(RecalculateRankingsArgs),
+    /// Publish a news post (operator action; requires an acting
+    /// moderator account). Served by `GET /api/v2/news` (v0.8.0).
+    PublishNews(PublishNewsArgs),
+    /// List published news posts (newest first; public data, no
+    /// moderator required).
+    ListNews(ListNewsArgs),
 }
 
 /// Common arguments for administrative commands. Authorization: the
@@ -236,6 +249,36 @@ struct AdminActionsArgs {
 }
 
 #[derive(Debug, clap::Args)]
+struct PublishNewsArgs {
+    #[command(flatten)]
+    admin: AdminArgs,
+
+    /// Post title.
+    #[arg(long)]
+    title: String,
+
+    /// Markdown body.
+    #[arg(long)]
+    body: String,
+
+    /// URL slug (lowercase alphanumerics and hyphens); derived from
+    /// the title when omitted.
+    #[arg(long)]
+    slug: Option<String>,
+
+    /// Author username; the acting moderator when omitted.
+    #[arg(long)]
+    author: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+struct ListNewsArgs {
+    /// PostgreSQL URL; unset = in-memory storage (ephemeral, dev only).
+    #[arg(long, env = "NAGOYA_DATABASE_URL")]
+    database_url: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
 struct RecalculateRankingsArgs {
     /// PostgreSQL URL; unset = in-memory storage (ephemeral, dev only).
     #[arg(long, env = "NAGOYA_DATABASE_URL")]
@@ -364,10 +407,27 @@ impl Storage {
         }
     }
 
+    fn news_repository(&self) -> Arc<dyn nagoya_core::NewsRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
     fn beatmap_cache(&self) -> Arc<dyn nagoya_beatmaps::BeatmapCache> {
         match self {
             Self::Memory(_) => Arc::new(MemoryBeatmapCache::new()),
             Self::Postgres(s) => s.clone(),
+        }
+    }
+
+    /// Storage reachability for the readiness probe (v0.8.0). The
+    /// in-memory adapter is always ready; PostgreSQL answers a real
+    /// `SELECT 1`.
+    async fn ping(&self) -> bool {
+        match self {
+            Self::Memory(_) => true,
+            Self::Postgres(s) => s.ping().await.is_ok(),
         }
     }
 }
@@ -385,6 +445,29 @@ async fn connect_storage(database_url: Option<&str>) -> anyhow::Result<Storage> 
             );
             Ok(Storage::Memory(Arc::new(MemoryStorage::new())))
         }
+    }
+}
+
+/// Read a positive-integer environment setting (v0.8.0).
+///
+/// Unlike the previous `var().ok().and_then(parse).unwrap_or(default)`
+/// pattern, a malformed value now fails startup with a clear error
+/// instead of silently falling back to the default — silent fallbacks
+/// made misconfigured production deployments hard to diagnose. `min`
+/// bounds the value (interval settings must be non-zero; a zero period
+/// panics `tokio::time::interval`).
+fn env_u64(name: &str, default: u64, min: u64) -> anyhow::Result<u64> {
+    match std::env::var(name) {
+        Ok(raw) => {
+            let value = raw.parse::<u64>().map_err(|_| {
+                anyhow::anyhow!("invalid {name}: '{raw}' is not a non-negative integer")
+            })?;
+            if value < min {
+                anyhow::bail!("invalid {name}: {value} is below the minimum {min}");
+            }
+            Ok(value)
+        }
+        Err(_) => Ok(default),
     }
 }
 
@@ -414,6 +497,8 @@ async fn main() -> anyhow::Result<()> {
         Command::ResolveReport(args) => admin_resolve_report(args).await,
         Command::ListModerationActions(args) => admin_list_actions(args).await,
         Command::RecalculateRankings(args) => admin_recalculate_rankings(args).await,
+        Command::PublishNews(args) => admin_publish_news(args).await,
+        Command::ListNews(args) => admin_list_news(args).await,
     }
 }
 
@@ -783,12 +868,7 @@ fn build_local_provider() -> anyhow::Result<Arc<nagoya_beatmaps::LocalDirectoryP
 /// requires the `official-api` cargo feature. `local` serves the
 /// operator's own content directory (v0.4.0).
 fn build_beatmap_provider(storage: &Storage) -> anyhow::Result<Arc<dyn BeatmapProvider>> {
-    let ttl = Duration::from_secs(
-        std::env::var("NAGOYA_BEATMAP_CACHE_TTL_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(3600),
-    );
+    let ttl = Duration::from_secs(env_u64("NAGOYA_BEATMAP_CACHE_TTL_SECS", 3600, 1)?);
     let cache = storage.beatmap_cache();
     match std::env::var("NAGOYA_BEATMAP_PROVIDER").as_deref() {
         Ok("local") => {
@@ -824,13 +904,16 @@ fn build_beatmap_provider(storage: &Storage) -> anyhow::Result<Arc<dyn BeatmapPr
                 )
             }
         }
-        _ => {
+        Ok("mock") | Err(_) => {
             warn!(
                 "using the mock beatmap provider (development): no official beatmap metadata;                  score submission will reject unknown beatmaps"
             );
             let mock = MockProvider::new(Vec::new());
             Ok(Arc::new(CachingProvider::new(mock, cache, ttl)))
         }
+        Ok(other) => anyhow::bail!(
+            "unknown NAGOYA_BEATMAP_PROVIDER '{other}' (expected mock|local|official)"
+        ),
     }
 }
 
@@ -934,16 +1017,16 @@ fn build_providers(storage: &Storage) -> anyhow::Result<BeatmapProviders> {
 /// Build a priority-ordered provider chain from a
 /// `NAGOYA_BEATMAP_PROVIDERS` list (v0.5.0).
 fn build_provider_chain(storage: &Storage, list: &str) -> anyhow::Result<BeatmapProviders> {
-    let timeout = Duration::from_secs(
-        std::env::var("NAGOYA_BEATMAP_PROVIDER_TIMEOUT_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(nagoya_beatmaps::DEFAULT_ATTEMPT_TIMEOUT.as_secs()),
-    );
-    let max_archive_bytes = std::env::var("NAGOYA_BEATMAP_MAX_ARCHIVE_BYTES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(nagoya_beatmaps::DEFAULT_MAX_ARCHIVE_BYTES);
+    let timeout = Duration::from_secs(env_u64(
+        "NAGOYA_BEATMAP_PROVIDER_TIMEOUT_SECS",
+        nagoya_beatmaps::DEFAULT_ATTEMPT_TIMEOUT.as_secs(),
+        1,
+    )?);
+    let max_archive_bytes = env_u64(
+        "NAGOYA_BEATMAP_MAX_ARCHIVE_BYTES",
+        nagoya_beatmaps::DEFAULT_MAX_ARCHIVE_BYTES as u64,
+        1024,
+    )? as usize;
     let mut members = Vec::new();
     for name in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         members.push(build_chain_member(storage, name)?);
@@ -1004,12 +1087,7 @@ fn build_chain_member(
                         "NAGOYA_OSU_CLIENT_SECRET is required for the official beatmap provider"
                     )
                 })?;
-                let ttl = Duration::from_secs(
-                    std::env::var("NAGOYA_BEATMAP_CACHE_TTL_SECS")
-                        .ok()
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(3600),
-                );
+                let ttl = Duration::from_secs(env_u64("NAGOYA_BEATMAP_CACHE_TTL_SECS", 3600, 1)?);
                 let official = nagoya_beatmaps::OfficialApiProvider::new(client_id, client_secret);
                 let limited = nagoya_beatmaps::RateLimitedProvider::new(
                     official,
@@ -1045,12 +1123,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     let database_url = std::env::var("NAGOYA_DATABASE_URL").ok();
     let storage = connect_storage(database_url.as_deref()).await?;
 
-    let session_ttl = Duration::from_secs(
-        std::env::var("NAGOYA_SESSION_TTL_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(86_400),
-    );
+    let session_ttl = Duration::from_secs(env_u64("NAGOYA_SESSION_TTL_SECS", 86_400, 60)?);
 
     let bancho_config = BanchoGatewayConfig {
         session_ttl,
@@ -1076,14 +1149,16 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         pm_friends_only: std::env::var("NAGOYA_CHAT_PM_FRIENDS_ONLY")
             .map(|v| v != "false" && v != "0")
             .unwrap_or(true),
-        message_max_len: std::env::var("NAGOYA_CHAT_MESSAGE_MAX_LEN")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(nagoya_social::DEFAULT_MESSAGE_MAX_LEN),
-        history_limit: std::env::var("NAGOYA_CHAT_HISTORY_LIMIT")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(nagoya_social::DEFAULT_HISTORY_LIMIT),
+        message_max_len: env_u64(
+            "NAGOYA_CHAT_MESSAGE_MAX_LEN",
+            nagoya_social::DEFAULT_MESSAGE_MAX_LEN as u64,
+            1,
+        )? as usize,
+        history_limit: env_u64(
+            "NAGOYA_CHAT_HISTORY_LIMIT",
+            nagoya_social::DEFAULT_HISTORY_LIMIT,
+            1,
+        )?,
         ..SocialConfig::default()
     };
     let social = Arc::new(SocialService::new(
@@ -1098,14 +1173,8 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // service), durable match results and room chat go through the
     // storage port (ADR-0016).
     let multiplayer_config = nagoya_multiplayer::MultiplayerConfig {
-        max_rooms: std::env::var("NAGOYA_MULTIPLAYER_MAX_ROOMS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(256),
-        countdown_seconds: std::env::var("NAGOYA_MULTIPLAYER_COUNTDOWN_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(5),
+        max_rooms: env_u64("NAGOYA_MULTIPLAYER_MAX_ROOMS", 256, 1)? as usize,
+        countdown_seconds: env_u64("NAGOYA_MULTIPLAYER_COUNTDOWN_SECS", 5, 1)? as i64,
         ..nagoya_multiplayer::MultiplayerConfig::default()
     };
     let multiplayer = Arc::new(nagoya_multiplayer::MultiplayerService::new(
@@ -1192,6 +1261,14 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             None
         }
     };
+
+    // News service (v0.8.0): operator-published announcements served by
+    // GET /api/v2/news and the web platform. Both storage adapters
+    // implement the port, so the service is always attached.
+    let news_service = Arc::new(nagoya_core::NewsService::new(
+        storage.news_repository(),
+        storage.user_repository(),
+    ));
 
     // Isolated legacy cipher provider (v0.4.3, ADR-0005): stable score
     // submission is enabled only when the Bouncy Castle helper binary is
@@ -1302,12 +1379,8 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // tokens. A single bounded task; correctness never depends on it
     // (expiry is enforced at read time) — it bounds storage growth.
     // Aborted when the server stops.
-    let maintenance_interval = Duration::from_secs(
-        std::env::var("NAGOYA_MAINTENANCE_INTERVAL_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(300),
-    );
+    let maintenance_interval =
+        Duration::from_secs(env_u64("NAGOYA_MAINTENANCE_INTERVAL_SECS", 300, 1)?);
     let maintenance_sessions = sessions.clone();
     let maintenance_tokens = storage.score_token_repository();
     let maintenance_multiplayer = multiplayer.clone();
@@ -1362,12 +1435,8 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // countdown elapsed. Hub-spawned per-countdown timers are the
     // primary driver; this task is the fallback sweeper (e.g. after a
     // timer task was lost). Bounded, aborted at shutdown.
-    let multiplayer_tick_interval = Duration::from_secs(
-        std::env::var("NAGOYA_MULTIPLAYER_TICK_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1),
-    );
+    let multiplayer_tick_interval =
+        Duration::from_secs(env_u64("NAGOYA_MULTIPLAYER_TICK_SECS", 1, 1)?);
     let tick_multiplayer = multiplayer.clone();
     let multiplayer_tick = tokio::spawn(async move {
         let mut interval = tokio::time::interval(multiplayer_tick_interval);
@@ -1404,18 +1473,14 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
                 scores: score_service.clone(),
                 beatmaps: beatmap_provider.clone(),
                 tokens: storage.score_token_repository(),
-                token_ttl: Duration::from_secs(
-                    std::env::var("NAGOYA_SCORE_TOKEN_TTL_SECS")
-                        .ok()
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(3600),
-                ),
+                token_ttl: Duration::from_secs(env_u64("NAGOYA_SCORE_TOKEN_TTL_SECS", 3600, 60)?),
             })
             .with_beatmaps(beatmap_provider)
             .with_social(social)
             .with_multiplayer(multiplayer);
         let state = state.with_signalr(Arc::new(signalr_state));
         let state = state.with_ranking(ranking_service);
+        let state = state.with_news(news_service);
         let state = match &replay_service {
             Some(replays) => state.with_replays(replays.clone()),
             None => state,
@@ -1431,32 +1496,136 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         // Public URL of the notifications WebSocket advertised to lazer
         // clients as `notification_endpoint` (their realtime chat
         // socket). Unset = field omitted from the bundle.
-        match std::env::var("NAGOYA_NOTIFICATIONS_WS_URL") {
+        let state = match std::env::var("NAGOYA_NOTIFICATIONS_WS_URL") {
             Ok(url) => state.with_notifications_ws_url(url),
+            Err(_) => state,
+        };
+        // v0.8.0: status endpoint storage label + registration toggle.
+        let state = state.with_storage_kind(match &storage {
+            Storage::Memory(_) => "memory",
+            Storage::Postgres(_) => "postgresql",
+        });
+        match std::env::var("NAGOYA_REGISTRATION_ENABLED") {
+            Ok(value) => state.with_registration_enabled(value != "false" && value != "0"),
             Err(_) => state,
         }
     };
 
     let app = axum::Router::new()
         .merge(bancho_router(bancho_state))
-        .merge(lazer_router(Arc::new(lazer_state)));
+        .merge(lazer_router(Arc::new(lazer_state)))
+        .merge(operational_router(storage));
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     info!(%args.bind, "nagoya server listening (bancho + lazer gateways)");
 
-    axum::serve(
+    // Graceful shutdown with a bounded drain (v0.8.0): after the
+    // signal, in-flight requests and hub connections get
+    // NAGOYA_SHUTDOWN_GRACE_SECS (default 10) to finish; the process
+    // then exits instead of hanging indefinitely on a stuck
+    // connection (previously the drain was unbounded).
+    let shutdown_grace = Duration::from_secs(env_u64("NAGOYA_SHUTDOWN_GRACE_SECS", 10, 1)?);
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = shutdown_tx.send(true);
+    });
+
+    let hub_shutdown = signalr_shutdown.clone();
+    let mut drain_rx = shutdown_rx.clone();
+    let serve = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
-        shutdown_signal().await;
+        let mut rx = shutdown_rx;
+        while !*rx.borrow() {
+            if rx.changed().await.is_err() {
+                break;
+            }
+        }
         // Notify live SignalR hub connections so they deliver their
         // shutdown event before the process exits.
-        let _ = signalr_shutdown.send(true);
-    })
-    .await?;
+        let _ = hub_shutdown.send(true);
+    });
+    let serve = std::future::IntoFuture::into_future(serve);
+    tokio::pin!(serve);
+
+    let drain_timer = async move {
+        while !*drain_rx.borrow() {
+            if drain_rx.changed().await.is_err() {
+                return;
+            }
+        }
+        tokio::time::sleep(shutdown_grace).await;
+    };
+
+    tokio::select! {
+        result = &mut serve => {
+            result?;
+        }
+        _ = drain_timer => {
+            warn!(
+                grace_secs = shutdown_grace.as_secs(),
+                "shutdown grace period elapsed with connections still open; exiting"
+            );
+        }
+    }
     maintenance.abort();
     multiplayer_tick.abort();
     info!("nagoya server stopped");
+    Ok(())
+}
+
+/// Publish a news post (v0.8.0). Authorization: the acting moderator
+/// must hold the moderator privilege (enforced by `admin_context`, the
+/// same check as the other administrative commands). The post is
+/// served by `GET /api/v2/news` and the web platform.
+async fn admin_publish_news(args: PublishNewsArgs) -> anyhow::Result<()> {
+    let (storage, _social, moderator) = admin_context(&args.admin).await?;
+    let author = match &args.author {
+        Some(name) => admin_target(&storage, name).await?,
+        None => moderator,
+    };
+    let slug = args
+        .slug
+        .unwrap_or_else(|| nagoya_core::slugify(&args.title));
+    let news = nagoya_core::NewsService::new(storage.news_repository(), storage.user_repository());
+    let post = news
+        .publish(nagoya_core::NewNewsPost {
+            slug,
+            title: args.title,
+            body: args.body,
+            author_id: author.id,
+            published_at: nagoya_domain::Timestamp::now(),
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("news publishing failed: {e}"))?;
+    println!(
+        "published news post #{} (slug {}) by {}: {}",
+        post.id, post.slug, author.username, post.title
+    );
+    Ok(())
+}
+
+/// List published news posts, newest first (v0.8.0). Public data; no
+/// moderator privilege required.
+async fn admin_list_news(args: ListNewsArgs) -> anyhow::Result<()> {
+    let storage = connect_storage(args.database_url.as_deref()).await?;
+    let news = nagoya_core::NewsService::new(storage.news_repository(), storage.user_repository());
+    let posts = news
+        .list_visible(None, 64, None)
+        .await
+        .map_err(|e| anyhow::anyhow!("news listing failed: {e}"))?;
+    for post in posts {
+        println!(
+            "news #{} [{}] by user {}: {} (published unix {})",
+            post.id,
+            post.slug,
+            post.author_id,
+            post.title,
+            post.published_at.unix()
+        );
+    }
     Ok(())
 }
 
@@ -1529,6 +1698,42 @@ async fn admin_recalculate_rankings(args: RecalculateRankingsArgs) -> anyhow::Re
     }
     println!("recalculated {recalculated} bucket(s)");
     Ok(())
+}
+
+/// Operational endpoints (v0.8.0): liveness and readiness probes for
+/// container orchestrators and reverse proxies. Plain-text responses
+/// keep the server's dependency surface minimal; the JSON status
+/// document for humans and the web platform is served by the lazer
+/// gateway at `GET /api/v2/status`.
+///
+/// - `GET /health` — liveness: the process is up and serving HTTP.
+///   Always 200 while the server runs.
+/// - `GET /ready` — readiness: the storage backend answers a real
+///   ping. 200 when ready, 503 when the database is unreachable (the
+///   process stays alive so orchestrators can observe the transition).
+fn operational_router(storage: Storage) -> axum::Router {
+    async fn health() -> &'static str {
+        "ok\n"
+    }
+
+    async fn ready(
+        axum::extract::State(storage): axum::extract::State<Arc<Storage>>,
+    ) -> axum::response::Response {
+        if storage.ping().await {
+            (axum::http::StatusCode::OK, "ready\n").into_response()
+        } else {
+            (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                "not ready: storage unreachable\n",
+            )
+                .into_response()
+        }
+    }
+
+    axum::Router::new()
+        .route("/health", axum::routing::get(health))
+        .route("/ready", axum::routing::get(ready))
+        .with_state(Arc::new(storage))
 }
 
 async fn shutdown_signal() {

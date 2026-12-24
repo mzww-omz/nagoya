@@ -36,9 +36,11 @@
 //! `BeginWatchingUserPresence` replays all non-offline states to the
 //! caller; `UpdateStatus` always broadcasts (including the offline
 //! transition); disconnect broadcasts a nil presence for visible
-//! users. Multiplayer room watching returns an empty stats array —
-//! Nagoya has no multiplayer rooms, and an empty array is the honest
-//! answer (no fabricated statistics).
+//! users. Multiplayer room watching (`BeginWatchingMultiplayerRoom`)
+//! returns an empty stats array: Nagoya has multiplayer rooms (v0.6.0+)
+//! but does not track per-playlist-item play statistics, so no stats
+//! can be honored — an empty array is the honest answer (no fabricated
+//! statistics).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -520,8 +522,10 @@ impl Hub for MetadataHub {
                 CompletionResult::Void
             }
             "BeginWatchingMultiplayerRoom" => {
-                // Nagoya has no multiplayer rooms; the honest stats
-                // array is empty (no fabricated distributions).
+                // Per-playlist-item statistics are not tracked by
+                // Nagoya's multiplayer service; the honest stats array
+                // is empty (no fabricated distributions). Rooms
+                // themselves exist since v0.6.0.
                 CompletionResult::Value(Value::Array(vec![]))
             }
             "EndWatchingMultiplayerRoom" => CompletionResult::Void,

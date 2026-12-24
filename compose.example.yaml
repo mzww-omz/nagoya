@@ -1,0 +1,64 @@
+# Example compose deployment for Nagoya (v0.8.0).
+#
+#   docker compose -f compose.example.yaml up -d
+#
+# This is a starting point, not a production hardening guide — see
+# docs/self-hosting.md for TLS termination, the OAuth client registry,
+# backups and the production checklist. Change all example credentials.
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD: change-me
+      POSTGRES_DB: nagoya
+    volumes:
+      - nagoya-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  nagoya:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NAGOYA_BIND: 0.0.0.0:8080
+      NAGOYA_DATABASE_URL: postgres://postgres:change-me@db:5432/nagoya
+      # Production requires an OAuth client registry; without it the
+      # gateway runs in open development mode (warned at startup).
+      # NAGOYA_OAUTH_CLIENTS_FILE: /run/nagoya/oauth-clients.json
+      # Public URL of the notifications WebSocket advertised to lazer
+      # clients (must be reachable through your TLS proxy):
+      # NAGOYA_NOTIFICATIONS_WS_URL: wss://example.com/api/v2/notifications/ws
+      # Self-service registration (default enabled):
+      # NAGOYA_REGISTRATION_ENABLED: "false"
+    ports:
+      # Bind to localhost only; terminate TLS on a reverse proxy.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      # Operator data: replays, avatars, beatmap content, OAuth registry.
+      - nagoya-data:/data
+      # - ./oauth-clients.json:/run/nagoya/oauth-clients.json:ro
+    restart: unless-stopped
+
+  # Optional: serve the web platform build (web/build) from the same
+  # origin as the API. Build it first with `cd web && npm ci && npm run
+  # build`, then uncomment:
+  # web:
+  #   image: nginx:alpine
+  #   depends_on: [nagoya]
+  #   volumes:
+  #     - ./web/build:/usr/share/nginx/html:ro
+  #     - ./docs/examples/nginx-spa.conf:/etc/nginx/conf.d/default.conf:ro
+  #   ports:
+  #     - "127.0.0.1:8090:80"
+  #   restart: unless-stopped
+
+volumes:
+  nagoya-db:
+  nagoya-data:

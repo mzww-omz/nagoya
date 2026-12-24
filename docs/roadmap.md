@@ -566,6 +566,46 @@ flows **NOT TESTED** (v0.7.0 section in
 - [ ] Actual-client verification of multiplayer flows (stable match
       UI, lazer lounge/hub) — NOT TESTED; requires a laboratory run.
 
+## Milestone 15 — Backend & Web Foundation (v0.8.0 branch `feat/v0.8.0`)
+
+Status: **implementation complete on `feat/v0.8.0` (2026-12-24)**;
+integration-tested with synthetic clients over real HTTP + live
+PostgreSQL 18; the web frontend is verified in a real headless
+Chromium against the live backend. Actual game-client behavior is
+unchanged (no client-facing contract was modified except the news
+listing, which keeps its shape). Phase-0 audit findings drove the
+work; see the milestone entry in `CHANGELOG.md`.
+
+- [x] Phase 0 audit: route inventory (83 routes), production-readiness
+      review, retained-branch review (pre-rewrite branches contain no
+      backend improvements missing from main; client branches not
+      resurrected).
+- [x] Phase 1 fixes: OAuth password grant rate-limited by real client
+      IP; `POST /api/v2/reports` wire endpoint (user + message
+      reports, osu-web contract); stale metadata-hub comments fixed.
+- [x] Phase 2 web API foundation: `GET /api/v2/status`,
+      `GET /health` + `GET /ready`, `POST /api/v2/users`
+      (registration, rate-limited, operator-toggleable), news system
+      (migration 0017 + service + CLI + real `GET /api/v2/news`),
+      curated `GET /api/v2/openapi.json`.
+- [x] Phase 3 web architecture: `web/` SvelteKit 2 + Svelte 5 +
+      TypeScript static SPA (home, rankings, profiles, beatmaps,
+      news, status, login/register) talking to the documented API
+      only; Swiss/Metro design; browser-verified against the live
+      backend. ADR-0020.
+- [x] Phase 4 production readiness: Dockerfile + .dockerignore +
+      compose.example.yaml; fail-fast config validation; bounded
+      shutdown drain (`NAGOYA_SHUTDOWN_GRACE_SECS`); self-hosting and
+      development docs updated.
+- [ ] Country rankings — still not supported (no country data model;
+      rankings fail closed with honest 404/400). Requires a
+      country-code data model decision first.
+- [ ] Actual-client re-verification of the news listing with real
+      posts (the empty-listing shape is actual-client verified;
+      populated listings are integration-tested only).
+- [ ] httpOnly cookie sessions for the web frontend (tokens currently
+      in localStorage; documented foundation limit).
+
 ## Later milestones (not part of v0.4.2)
 
 - Bancho TCP transport (port 13381-style listener).

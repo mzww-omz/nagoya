@@ -6,12 +6,13 @@
 
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use nagoya_domain::ClientKind;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Value};
+use tracing::warn;
 
 use crate::oauth::LazerGatewayState;
 
@@ -287,23 +288,176 @@ pub async fn chat_ack(State(state): State<Arc<LazerGatewayState>>, headers: Head
 /// `GET /api/v2/news` — the news listing.
 ///
 /// Contract (ppy/osu @ `88a1332`):
-/// - `GetNewsRequest.cs`: `Target => "news"`, optional `year` query
-///   parameter and cursor pagination (`cursor[...]` pairs).
-/// - `GetNewsResponse.cs`: `news_posts` (list of `APINewsPost`),
-///   `news_sidebar` (`APINewsSidebar`: `current_year`, `news_posts`,
-///   `years`) and an optional `cursor`.
+/// `GET /api/v2/news` — news listing (v0.8.0: real posts).
 ///
-/// Observed 2026-12-20: opening the News overlay issued this request
-/// and the 404 surfaced in the client as "An unobserved error has
-/// occurred" (docs/verification/actual-client-report.md). Nagoya has
-/// no news publishing system, so the honest response is an empty
-/// listing — no posts, no years, no cursor. The pinned client renders
-/// that without error (NewsSidebar returns early on empty post lists,
-/// ArticleListing hides "show more" when the cursor is null).
-/// Like osu-web, the endpoint is public (no authentication required);
-/// the `year` parameter is accepted and ignored (there are no posts
-/// in any year).
-pub async fn news() -> Response {
+/// Contract per ppy/osu @ `88a1332` `GetNewsRequest`/`GetNewsResponse`
+/// (`news_posts`, `news_sidebar` with `current_year`/`news_posts`/
+/// `years`, optional `cursor`) and ppy/osu-web @ `110e9d0`
+/// `NewsController@index`/`NewsPostTransformer` (`limit` default 12,
+/// clamped 1..=21; `year` filter; `search.limit`/`search.sort` in the
+/// response; sidebar `current_year` is the first post's publish year or
+/// the current year when empty).
+///
+/// Nagoya deviations (docs/protocol/lazer.md): the cursor is a
+/// Nagoya-defined `{"published_at": …, "id": …}` object honored via
+/// `cursor[published_at]`/`cursor[id]` query parameters (osu-web uses
+/// an opaque cursor string); `edit_url`/`first_image` are omitted (no
+/// wiki or image integration exists) rather than fabricated; `preview`
+/// is derived from the stored markdown body (first 255 characters).
+/// Without a news service the honest empty listing is returned (the
+/// pre-v0.8.0 behavior, which the pinned client renders without
+/// error). Public endpoint, like osu-web.
+pub async fn news(
+    State(state): State<Arc<LazerGatewayState>>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let Some(news) = &state.news else {
+        return empty_news_listing();
+    };
+
+    let limit = query
+        .get("limit")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(12)
+        .clamp(1, 21);
+    let year = query.get("year").and_then(|v| v.parse::<i64>().ok());
+    let before = match (query.get("cursor[published_at]"), query.get("cursor[id]")) {
+        (Some(at), Some(id)) => match (at.parse::<i64>(), id.parse::<u64>()) {
+            (Ok(at), Ok(id)) => Some((at, id)),
+            _ => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    axum::Json(json!({"error": "invalid cursor parameters"})),
+                )
+                    .into_response()
+            }
+        },
+        _ => None,
+    };
+
+    // Fetch one extra row to determine whether a next page exists.
+    let posts = match news.list_visible(year, limit + 1, before).await {
+        Ok(posts) => posts,
+        Err(err) => {
+            warn!(%err, "news listing failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let has_more = posts.len() > limit as usize;
+    let page: Vec<_> = posts.into_iter().take(limit as usize).collect();
+    let cursor = if has_more {
+        page.last()
+            .map(|post| json!({"published_at": post.published_at.unix(), "id": post.id}))
+    } else {
+        None
+    };
+
+    let years = match news.years().await {
+        Ok(years) => years,
+        Err(err) => {
+            warn!(%err, "news years failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let current_year = page
+        .first()
+        .map(|post| post.published_at.year())
+        .unwrap_or_else(|| nagoya_domain::Timestamp::now().year());
+    // Sidebar: posts of the current year (bounded; osu-web returns all,
+    // Nagoya caps the sidebar at 64 posts — documented deviation).
+    let sidebar_posts = match news.list_visible(Some(current_year), 64, None).await {
+        Ok(posts) => posts,
+        Err(err) => {
+            warn!(%err, "news sidebar failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+
+    let posts_json = async {
+        let mut out = Vec::with_capacity(page.len());
+        for post in &page {
+            out.push(news_post_json(&state, post).await);
+        }
+        out
+    }
+    .await;
+    let mut sidebar_json = Vec::with_capacity(sidebar_posts.len());
+    for post in &sidebar_posts {
+        sidebar_json.push(news_post_json(&state, post).await);
+    }
+
+    (
+        StatusCode::OK,
+        axum::Json(json!({
+            "news_posts": posts_json,
+            "news_sidebar": {
+                "current_year": current_year,
+                "news_posts": sidebar_json,
+                "years": years,
+            },
+            "cursor": cursor,
+            "search": { "limit": limit, "sort": "published_desc" },
+        })),
+    )
+        .into_response()
+}
+
+/// `GET /api/v2/news/{id}` — single news post (v0.8.0).
+///
+/// Contract per ppy/osu-web @ `110e9d0` `NewsController@show`: the
+/// transformed post with includes. Nagoya emits the post fields plus
+/// `content_markdown` (the stored markdown body); the HTML `content`
+/// and `navigation` includes are omitted (no HTML pipeline; documented
+/// deviation). 404 when the post does not exist or is hidden.
+pub async fn news_post(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(id): Path<u64>,
+) -> Response {
+    let Some(news) = &state.news else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match news.get_visible(id).await {
+        Ok(Some(post)) => {
+            let mut json = news_post_json(&state, &post).await;
+            json["content_markdown"] = json!(post.body);
+            (StatusCode::OK, axum::Json(json)).into_response()
+        }
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(err) => {
+            warn!(%err, "news post lookup failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// The `APINewsPost` field subset Nagoya can honor (unset fields are
+/// omitted, never fabricated).
+async fn news_post_json(state: &LazerGatewayState, post: &nagoya_core::NewsPost) -> Value {
+    let author = state
+        .accounts
+        .find_user(post.author_id)
+        .await
+        .ok()
+        .flatten()
+        .map(|user| user.username.as_str().to_owned())
+        .unwrap_or_default();
+    // Preview derived from the stored body (osu-web `previewText`).
+    let preview: String = post.body.chars().take(255).collect();
+    json!({
+        "id": post.id,
+        "author": author,
+        "published_at": format!("{}Z", crate::me::unix_to_iso(post.published_at.unix())),
+        "updated_at": format!("{}Z", crate::me::unix_to_iso(post.updated_at.unix())),
+        "slug": post.slug,
+        "title": post.title,
+        "preview": preview,
+    })
+}
+
+/// The honest empty listing (no news service configured): no posts, no
+/// years, no cursor — the pre-v0.8.0 behavior the pinned client renders
+/// without error.
+fn empty_news_listing() -> Response {
     #[derive(Serialize)]
     struct Sidebar {
         current_year: i64,
@@ -354,7 +508,9 @@ mod tests {
 
     #[tokio::test]
     async fn news_matches_client_contract() {
-        let response = news().await;
+        // The no-service path keeps the pre-v0.8.0 honest empty
+        // listing, which the pinned client renders without error.
+        let response = empty_news_listing();
         assert_eq!(response.status(), StatusCode::OK);
         let bytes = to_bytes(response.into_body(), 4096).await.expect("body");
         let parsed: serde_json::Value = serde_json::from_slice(&bytes).expect("valid json");
