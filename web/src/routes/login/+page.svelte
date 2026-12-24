@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { api, ApiError } from '$lib/api';
-  import { setToken } from '$lib/auth';
+  import { refreshSession } from '$lib/auth';
 
   let username = $state('');
   let password = $state('');
@@ -12,8 +12,8 @@
     error = null;
     busy = true;
     try {
-      const tokens = await api.login(username, password);
-      setToken(tokens.access_token);
+      await api.webLogin(username, password);
+      await refreshSession();
       await goto('/');
     } catch (err) {
       error =
@@ -37,7 +37,7 @@
   <h1>Log in</h1>
   <p class="muted small">
     Use your Nagoya account. The same credentials work for the osu!lazer client (OAuth2
-    password grant).
+    password grant). Sessions use secure HttpOnly cookies.
   </p>
 
   {#if error}
