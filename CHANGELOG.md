@@ -41,6 +41,24 @@ contract was modified. Full evidence:
   required. See `docs/research/web-design-direction.md`, `DESIGN.md` and
   `web/prototype/README.md`.
 
+- **Production web frontend on the approved design system** — converts
+  the accepted gallery into reusable, typed Svelte 5 components under
+  `web/src/lib/components/` (`GlobalNav`, `CompactNav`, `PageHeader`,
+  `SectionTabs`, `RulesetTabs`, `Pagination`, `BeatmapCard`, `RankingRow`,
+  `ScoreRow`, `GradeIndicator`, `ModIndicator`, `DifficultyIndicator`,
+  `RulesetIndicator`, `PlayerIdentity`, `Avatar`, `CountryFlag`, `Icon`,
+  `StatePanel`, `NewsCard`, `RoomCard`) backed by frozen tokens in
+  `web/src/lib/styles/tokens.css`. Implements production pages for home,
+  player profiles, beatmap browser/details, global + country rankings,
+  multiplayer rooms, news listing/articles, login/registration, account
+  settings + sessions, moderation, server status and error routes using
+  real API data, HttpOnly cookie sessions/CSRF and honest empty/unavailable
+  states for capabilities the API does not provide (profile covers,
+  avatars, beatmap covers, rank history, playlist match history, image
+  artwork). Adds Playwright desktop/mobile E2E + visual-system assertions,
+  production screenshots in `web/screenshots/`, and keeps the approved
+  component gallery in `web/prototype/` as the regression reference.
+
 ### Fixed
 
 - **Compose deployment with PostgreSQL 18** — `compose.example.yaml`
@@ -75,6 +93,13 @@ contract was modified. Full evidence:
 
 ### Changed
 
+- **Beatmapset search sorting** — `GET /api/v2/beatmapsets/search` now
+  honors stored-metadata sort orders (`title`, `artist`, `creator`,
+  `difficulty`, `ranked`, `updated`, default/`relevance`) in the local and
+  mock set providers before pagination, and fails closed with an empty
+  result for orderings without stored data (`rating`, `plays`,
+  `favourites`, `nominations`) instead of echoing and ignoring `sort`.
+  OpenAPI and `docs/protocol/lazer.md` document the subset.
 - **Country rankings filter pushdown** — `?country=XX` filtering moved
   from the gateway layer into storage queries
   (`ScoreRepository::global_ranking_sorted_in_country`, memory +
@@ -94,6 +119,13 @@ contract was modified. Full evidence:
   remain NOT TESTED.
 - Web E2E: 19/19 scenarios PASS in headless Chromium against the live
   backend with PostgreSQL.
+- Production web frontend: 20/20 Playwright desktop/mobile E2E + visual-
+  system checks PASS against the real local backend + PostgreSQL 16.15
+  lab database; `npm run check` (0 errors/0 warnings), `npm run build`,
+  Impeccable detector (0 findings on `web/src` and `web/prototype`),
+  Rust fmt/clippy and affected-crate tests all pass. Screenshots and honest
+  API limitation inventory: `docs/verification/web-frontend.md`,
+  `web/screenshots/` and `web/README.md`.
 - Release readiness is **not established**: actual-client gaps remain
   (see the verification report).
 

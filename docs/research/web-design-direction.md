@@ -1,8 +1,10 @@
 # Nagoya component system — osu!web reference study and decisions
 
-- **Status:** seven-component review build, awaiting visual approval.
+- **Status:** approved design system; production frontend implemented on
+  the same frozen tokens and component shapes (see `DESIGN.md` §Production
+  implementation and `web/README.md`).
 - **Prototype:** `web/prototype/` — one static gallery page with synthetic
-  fixtures, no backend calls.
+  fixtures, no backend calls; kept as the visual regression reference.
 - **Reference source:** `https://github.com/ppy/osu-web`, local clone at
   `110e9d0f66cfa0ae685b3674d9d152dd7174e754`.
 - **Rendered reference:** public pages `https://osu.ppy.sh/`,

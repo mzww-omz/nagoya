@@ -5,11 +5,12 @@ primary_target: "web"
 related_targets: []
 ---
 
-# Surface brief — Nagoya UI component gallery (osu!web-reference revision)
+# Surface brief — Nagoya UI (approved gallery + production frontend)
 
-- **Scope:** one static page in `web/prototype/` showing seven components:
-  global navigation, page header, section tabs, beatmap card, ranking row,
-  score row, pagination.
+- **Scope:** the approved seven-component gallery (`web/prototype/`) is
+  frozen as the visual reference; the production SvelteKit frontend
+  (`web/src/`) implements all public, account, moderation and error pages
+  from the same frozen tokens and component shapes.
 - **Mode:** Operate. Community members scan beatmaps, rankings and scores;
   familiarity and clarity outrank novelty.
 - **Pinned direction:** osu!web is the primary design reference. Follow its
@@ -26,8 +27,9 @@ related_targets: []
 - **Memorable moment:** one theme switch retints every surface, text tint,
   hover, header, card, row and control across five section themes while
   gameplay colours (status, difficulty, grade, mods) remain fixed.
-- **Unresolved decisions:** owner visual approval of the seven-component
-  gallery; remaining pages and backend work wait.
+- **Unresolved decisions:** owner visual acceptance of the production page
+  captures in `web/screenshots/`; backend API gaps documented in
+  `web/README.md` remain honest empty/unavailable states.
 
 ## Direction contract
 

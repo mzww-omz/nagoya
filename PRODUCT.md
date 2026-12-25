@@ -10,10 +10,11 @@ web
 
 Production application: existing SvelteKit 2 + Svelte 5 + TypeScript
 static SPA in `web/`, talking to the Rust backend through
-`web/src/lib/api.ts`. Current milestone: a standalone static component
-gallery in `web/prototype/` served by the already-installed Vite. No
-backend connection, no new dependencies, no production SvelteKit
-changes.
+`web/src/lib/api.ts`. Current milestone: the approved component gallery
+(`web/prototype/`) is frozen as the visual reference and implemented as the
+production frontend (typed Svelte components + real API pages, cookie
+sessions, CSRF protection, same-origin deployment). Static gallery and
+production app share one token source (`web/src/lib/styles/tokens.css`).
 
 ## Users
 
@@ -55,12 +56,13 @@ branding, no copied official interface or protected assets.
 
 ## Capabilities and Constraints
 
-- **Current scope:** revise the seven-component gallery only:
-  global navigation, page header, section tabs, beatmap card, ranking
-  row, score row and pagination.
-- **Out of scope until approval:** homepage, promotional copy, brand
-  campaigns, additional pages, backend integration, production page
-  migration.
+- **Current scope:** production pages built from the approved seven
+  components: home, player profile, beatmap browser/details, rankings,
+  multiplayer rooms, news listing/article, login/registration, account
+  settings + sessions, moderation, server status and error pages. The
+  component gallery stays available for development/regression.
+- **Out of scope:** promotional copy, brand campaigns, new design
+  directions, unrelated backend changes.
 - **Required design principles:** friendly rounded typography;
   contextual section colours that inherit through the entire component;
   layered tinted surfaces; compact density; soft shapes; expressive
@@ -95,8 +97,8 @@ branding, no copied official interface or protected assets.
   synthetic and labelled. Beatmap fixtures include a long title, four
   rulesets, nine difficulties and missing artwork; score fixtures include
   2/1/3/0 mods across S/SS/A/F grades.
-- **Decision gate:** stop after the seven-component gallery and request
-  visual review. Do not proceed until the owner approves.
+- **Decision gate:** owner approved the component gallery; production
+  implementation proceeds from it without redesigning the language.
 
 ## Brand Commitments
 

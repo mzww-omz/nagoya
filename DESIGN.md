@@ -130,8 +130,10 @@ components:
 
 # Design System: Nagoya UI
 
-> **Status:** seven-component review build, awaiting visual approval. No
-> homepage, backend integration or production page migration.
+> **Status:** Accepted design system. The component gallery remains the
+> visual source of truth; the production SvelteKit frontend implements every
+> page from the same frozen tokens and component shapes (see Production
+> implementation below).
 
 ## Overview
 
@@ -388,6 +390,43 @@ prev/next pills on `b2`; disabled at 40% opacity with a faint neutral fill;
 hover adds a soft light wash. Compact variant shows `page N of M` between
 round Font Awesome chevron buttons. All controls are real buttons; page
 changes keep full and compact variants in sync.
+
+## Production implementation
+
+The accepted gallery is preserved unchanged in `web/prototype/` for
+development and visual-regression reference. The production frontend uses
+the same language through one token source and typed Svelte 5 components:
+
+- **Token source:** `web/src/lib/styles/tokens.css` centralizes color,
+  typography, spacing, radius, elevation, motion, layering and layout
+  tokens. `web/src/app.css` holds shared surface/component/page styles;
+  component-scoped CSS only consumes variables.
+- **Themes:** `themeForPath()` in `web/src/lib/navigation.ts` assigns each
+  route to one of the five section hues (home 262, beatmaps 202, rankings
+  140, community 328, help 38). Components never select their own theme.
+- **Approved components (`web/src/lib/components/`):** `GlobalNav`,
+  `CompactNav`, `PageHeader`, `SectionTabs`, `Pagination`, `BeatmapCard`,
+  `RankingRow`, `ScoreRow`, `GradeIndicator`, `ModIndicator`,
+  `DifficultyIndicator`, `RulesetIndicator`, `PlayerIdentity`, `Avatar`,
+  `CountryFlag`; supporting primitives are `Icon`, `RulesetTabs`,
+  `StatePanel`, `NewsCard` and `RoomCard`.
+- **Production page grammar:** settings/account/session, moderation, news
+  article and server-status pages reuse the same `b4`/`b3` panels, pill
+  controls, Nunito body metadata, Quicksand headings/numerals and
+  Font Awesome Free icons. No alternate visual direction or custom icon set
+  is introduced.
+- **Visual regression:** `web/e2e/visual.spec.ts` asserts frozen token values,
+  Quicksand + Nunito loading, five-theme surface retinting, fixed gameplay
+  colors, 108px beatmap cards, fixed-layout ranking rows with 3px gaps and no
+  nested scroll, fixed-column score bands, 44px grade medals, pinned
+  navigation geometry and responsive no-overflow widths. Reference captures
+  live in `web/prototype/screenshots/` (approved gallery) and
+  `web/screenshots/` (production pages, desktop and mobile).
+- **Honest asset fallbacks:** the production API does not emit beatmap
+  covers, profile covers or same-origin avatar URLs; the approved missing-
+  artwork panels and initials/gradient fallbacks are used instead of
+  fabricated imagery. Authorized CC0 hero artwork is credited in
+  `web/static/assets/CREDITS.md`.
 
 ## Do's and Don'ts
 

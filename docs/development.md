@@ -112,6 +112,30 @@ cargo run -p nagoya-server -- create-user \
 exposure. Account creation requires the same `NAGOYA_DATABASE_URL` as the
 server when using PostgreSQL.
 
+## Web frontend (`web/`)
+
+The production SvelteKit SPA consumes the Rust API through `web/src/lib/api.ts`;
+the approved component gallery stays in `web/prototype/` as the visual
+reference. See `web/README.md` for pages, components, API limitations and
+screenshots, and `docs/verification/web-frontend.md` for verification evidence.
+
+```sh
+cd web
+npm ci
+npm run check          # Svelte type check (0 errors / 0 warnings)
+npm run build          # static SPA build → web/build
+npm run dev            # Vite dev server, proxies /api,/oauth,/health,/ready
+# E2E requires a running backend + PostgreSQL; optional env supplies demo credentials:
+NAGOYA_E2E_USER=... NAGOYA_E2E_PASSWORD=... \
+NAGOYA_E2E_MOD_USER=... NAGOYA_E2E_MOD_PASSWORD=... \
+  npm run test:e2e
+npm run capture:screens   # production screenshots → web/screenshots/{desktop,mobile}
+```
+
+CI runs `npm ci`, `npm run check` and `npm run build` in the `web` job;
+Playwright captures and E2E were run locally against the real backend +
+PostgreSQL lab database.
+
 ## Trying the Bancho gateway with curl
 
 ```sh
