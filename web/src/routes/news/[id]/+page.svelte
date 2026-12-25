@@ -1,23 +1,58 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { page } from '$app/state';
-  import { api, type NewsPost } from '$lib/api';
+  import { api, ApiError, type NewsPost } from '$lib/api';
   import { formatDateTime } from '$lib/format';
+  import { renderMarkdown } from '$lib/markdown';
+  import NewsCard from '$lib/components/NewsCard.svelte';
+  import PageHeader from '$lib/components/PageHeader.svelte';
+  import StatePanel from '$lib/components/StatePanel.svelte';
 
   let post = $state<NewsPost | null>(null);
+  let related = $state<NewsPost[]>([]);
+  let loading = $state(true);
   let error = $state<string | null>(null);
+  let notFound = $state(false);
+  let loadedId = -1;
 
   const postId = $derived(Number(page.params.id));
 
-  onMount(load);
+  $effect(() => {
+    const id = postId;
+    if (!Number.isFinite(id) || id <= 0) {
+      loading = false;
+      notFound = true;
+      error = 'This announcement does not exist.';
+      return;
+    }
+    if (id === loadedId) return;
+    loadedId = id;
+    void load(id);
+  });
 
-  async function load() {
+  async function load(id: number) {
+    loading = true;
     error = null;
+    notFound = false;
     post = null;
     try {
-      post = await api.newsPost(postId);
+      post = await api.newsPost(id);
+      api
+        .news(4)
+        .then((listing) => {
+          related = listing.news_posts.filter((item) => item.id !== id).slice(0, 3);
+        })
+        .catch(() => {
+          related = [];
+        });
     } catch (err) {
-      error = err instanceof Error ? err.message : 'failed to load the post';
+      if (err instanceof ApiError && err.status === 404) {
+        notFound = true;
+        error = 'This announcement does not exist or is no longer available.';
+      } else {
+        error = err instanceof Error ? err.message : 'failed to load the announcement';
+      }
+    } finally {
+      loading = false;
     }
   }
 </script>
@@ -26,34 +61,98 @@
   <title>{post ? `${post.title} — Nagoya` : 'News — Nagoya'}</title>
 </svelte:head>
 
-{#if error}
-  <p class="notice error">{error}</p>
-  <p><a href="/">← Back to home</a></p>
-{:else if post}
-  <article class="panel post">
-    <span class="label">Announcement</span>
-    <h1>{post.title}</h1>
-    <p class="muted small">
-      {post.author} — published {formatDateTime(post.published_at)}
-    </p>
-    <hr class="rule" />
-    <!-- The body is operator-published markdown served verbatim as
-         content_markdown; rendered as preformatted text (no HTML
-         pipeline exists server-side). -->
-    <div class="body">{post.content_markdown ?? post.preview}</div>
-  </article>
-  <p><a href="/">← Back to home</a></p>
-{:else}
-  <p class="muted">Loading…</p>
-{/if}
+<PageHeader title="news" icon="news">
+  {#snippet actions()}
+    <a class="btn btn--secondary btn--sm" href="/news"><span aria-hidden="true">←</span> all news</a>
+  {/snippet}
+</PageHeader>
+
+<main class="page-content" id="main-content">
+  <section class="page-section">
+    {#if loading}
+      <StatePanel kind="loading" title="Loading announcement…" />
+    {:else if error || !post}
+      <StatePanel
+        kind={notFound ? 'empty' : 'error'}
+        icon="news"
+        title={notFound ? 'Announcement not found' : 'Announcement could not be loaded'}
+        description={error ?? 'No announcement data returned.'}
+        actionLabel="Back to news"
+        href="/news"
+      />
+    {:else}
+      <div class="split-grid article-layout">
+        <article class="article">
+          <span class="pill pill--soft">announcement</span>
+          <h2 class="article__title">{post.title}</h2>
+          <div class="article__meta">
+            <span>by {post.author || 'operator'}</span>
+            <span aria-hidden="true">·</span>
+            <time datetime={post.published_at}>{formatDateTime(post.published_at)}</time>
+            {#if post.updated_at && post.updated_at !== post.published_at}
+              <span aria-hidden="true">·</span>
+              <span>updated {formatDateTime(post.updated_at)}</span>
+            {/if}
+          </div>
+          <div class="markdown-body">{@html renderMarkdown(post.content_markdown ?? post.preview)}</div>
+        </article>
+
+        {#if related.length > 0}
+          <aside class="surface-panel" aria-label="More news">
+            <div class="surface-panel__head">
+              <h2>more news</h2>
+              <a class="page-section__link" href="/news">all →</a>
+            </div>
+            <div class="news-list">
+              {#each related as item (item.id)}
+                <NewsCard post={item} />
+              {/each}
+            </div>
+          </aside>
+        {/if}
+      </div>
+    {/if}
+  </section>
+</main>
 
 <style>
-  .post {
-    max-width: 760px;
+  .article__title {
+    margin-top: 8px;
+    color: var(--c1);
+    font-family: var(--font-display);
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
   }
 
-  .body {
-    white-space: pre-wrap;
-    line-height: 1.6;
+  .article {
+    padding: 18px 20px;
+    border-radius: var(--radius-lg);
+    background: var(--b4);
+  }
+
+  .article-layout aside .news-list :global(.news-card) {
+    grid-template-columns: 1fr;
+    padding: 10px 12px;
+  }
+
+  .article-layout aside .news-list :global(.news-card__date) {
+    display: none;
+  }
+
+  .article-layout aside .news-list :global(.news-card__preview) {
+    display: none;
+  }
+
+  @media (max-width: 760px) {
+    .article {
+      padding: 14px;
+    }
+
+    .article__title {
+      font-size: 21px;
+    }
   }
 </style>

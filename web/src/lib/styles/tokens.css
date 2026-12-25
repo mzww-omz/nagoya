@@ -1,0 +1,153 @@
+/* Nagoya design tokens — frozen from the approved component gallery.
+   Every section theme derives surfaces, text, header blocks and accents
+   from one hue with per-theme saturation and pinned-header lightness.
+   Gameplay colours are fixed and never theme-derived. */
+
+@font-face {
+  font-family: 'Quicksand';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/assets/fonts/quicksand-latin.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Nunito';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url('/assets/fonts/nunito-latin.woff2') format('woff2');
+}
+
+:root {
+  color-scheme: dark;
+
+  /* Section theme (Beatmaps default; route sets data-theme). */
+  --hue: 202;
+  --surf-s: 16%;
+  --d-s: 28%;
+  --pinned-l: 36%;
+
+  /* Surfaces: page → raised control. */
+  --b6: hsl(var(--hue) var(--surf-s) 10%);
+  --b5: hsl(var(--hue) var(--surf-s) 14%);
+  --b4: hsl(var(--hue) var(--surf-s) 19%);
+  --b3: hsl(var(--hue) var(--surf-s) 25%);
+  --b2: hsl(var(--hue) var(--surf-s) 31%);
+  --b1: hsl(var(--hue) var(--surf-s) 40%);
+
+  /* Theme-tinted header/block family. */
+  --d6: hsl(var(--hue) var(--d-s) 10%);
+  --d5: hsl(var(--hue) var(--d-s) 14%);
+  --d4: hsl(var(--hue) var(--d-s) 21%);
+  --d3: hsl(var(--hue) var(--d-s) 26%);
+  --d2: hsl(var(--hue) var(--d-s) 32%);
+  --d1: hsl(var(--hue) var(--d-s) 39%);
+
+  /* Accent + hue-tinted text family. */
+  --h1: hsl(var(--hue) 84% 74%);
+  --h1-soft: hsl(var(--hue) 86% 88%);
+  --h2: hsl(var(--hue) 60% 54%);
+  --c1: hsl(var(--hue) 35% 98%);
+  --c2: hsl(var(--hue) 28% 92%);
+  --l1: hsl(var(--hue) 32% 84%);
+  --l2: hsl(var(--hue) 26% 76%);
+  --l3: hsl(var(--hue) 22% 69%);
+  --f1: hsl(var(--hue) 14% 76%);
+  --stat-acc: #f6d98a;
+
+  /* Fixed gameplay tokens. */
+  --status-ranked: #a7ec5c;
+  --status-loved: #ff86c8;
+  --status-qualified: #67d5ff;
+  --status-pending: #ffb45e;
+  --status-wip: #b79cf2;
+  --status-graveyard: #9aa4b5;
+  --grade-ss: #f6c84f;
+  --grade-s: #4dd4e8;
+  --grade-a: #7fdd6a;
+  --grade-b: #f2cf52;
+  --grade-c: #f79a5e;
+  --grade-d: #f2727e;
+  --grade-f: #95a1b5;
+  --mod-increase: #f29a6a;
+  --mod-reduce: #8bd36f;
+  --mod-auto: #66c8ee;
+  --mod-other: #b79cf2;
+  --diff-blue: #4f9cf5;
+  --diff-cyan: #4fd0ee;
+  --diff-green: #7edc6b;
+  --diff-yellow: #ecd257;
+  --diff-orange: #f79b5f;
+  --diff-red: #ee788d;
+  --diff-purple: #b97fe0;
+  --danger: #ff9aa5;
+  --danger-bg: hsl(354 55% 22% / 0.55);
+  --success: #a7ec5c;
+  --success-bg: hsl(96 40% 22% / 0.55);
+  --warning: #ffb45e;
+
+  /* Typography. */
+  --font-display: 'Quicksand', ui-rounded, 'SF Pro Rounded', 'Segoe UI', system-ui, sans-serif;
+  --font: 'Nunito', 'Quicksand', ui-rounded, 'Segoe UI', system-ui, sans-serif;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 21px;
+  --weight-regular: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* Spacing scale. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 22px;
+  --space-6: 30px;
+  --gutter: 20px;
+  --frame-width: 1160px;
+
+  /* Radius. */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+
+  /* Elevation. */
+  --shadow: 0 12px 28px hsl(var(--hue) 32% 4% / 0.38);
+  --shadow-header: 0 10px 26px hsl(var(--hue) 30% 4% / 0.24);
+  --shadow-menu: 0 12px 28px hsl(var(--hue) 32% 4% / 0.38);
+  --shadow-card-hover: 0 10px 22px hsl(var(--hue) 35% 4% / 0.32);
+  --shadow-pinned: 0 3px 14px hsl(var(--hue) 30% 4% / 0.3);
+  --shadow-medal: 0 2px 4px hsl(var(--hue) 30% 4% / 0.32);
+
+  /* Motion. */
+  --ease: cubic-bezier(0.22, 0.7, 0.25, 1);
+  --dur-fast: 120ms;
+  --dur: 220ms;
+  --dur-slow: 300ms;
+
+  /* Layering. */
+  --z-nav: 100;
+  --z-dropdown: 60;
+  --z-skip: 200;
+
+  /* Layout. */
+  --hero-height: 122px;
+}
+
+:root[data-theme='home'] { --hue: 262; --surf-s: 16%; --d-s: 30%; --pinned-l: 36%; }
+:root[data-theme='beatmaps'] { --hue: 202; --surf-s: 16%; --d-s: 28%; --pinned-l: 36%; }
+:root[data-theme='rankings'] { --hue: 140; --surf-s: 13%; --d-s: 26%; --pinned-l: 30%; }
+:root[data-theme='community'] { --hue: 328; --surf-s: 15%; --d-s: 28%; --pinned-l: 33%; }
+:root[data-theme='help'] { --hue: 38; --surf-s: 15%; --d-s: 26%; --pinned-l: 30%; }
+
+@media (max-width: 760px) {
+  :root {
+    --gutter: 14px;
+    --hero-height: 104px;
+  }
+}

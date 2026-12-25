@@ -1,25 +1,42 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
   import { api, ApiError, type SessionEntry, type WebMeResponse } from '$lib/api';
-  import { session, refreshSession } from '$lib/auth';
+  import { refreshSession, session } from '$lib/auth';
+  import { formatUnix } from '$lib/format';
+  import Avatar from '$lib/components/Avatar.svelte';
+  import CountryFlag from '$lib/components/CountryFlag.svelte';
+  import Icon from '$lib/components/Icon.svelte';
+  import PageHeader from '$lib/components/PageHeader.svelte';
+  import StatePanel from '$lib/components/StatePanel.svelte';
 
   let me = $state<WebMeResponse | null>(null);
   let sessions = $state<SessionEntry[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
+  let authRequired = $state(false);
 
-  // Password change form
   let currentPassword = $state('');
   let newPassword = $state('');
+  let confirmPassword = $state('');
   let passwordBusy = $state(false);
+  let passwordError = $state<string | null>(null);
 
-  // Country form
   let countryCode = $state('');
   let countryBusy = $state(false);
 
-  onMount(async () => {
-    await load();
+  let showRevoked = $state(false);
+  let revokingId = $state<number | null>(null);
+  let confirmingLogoutAll = $state(false);
+  let loggingOutAll = $state(false);
+
+  const activeSessions = $derived(sessions.filter((item) => item.state === 'active'));
+  const revokedSessions = $derived(sessions.filter((item) => item.state !== 'active'));
+  const visibleSessions = $derived(showRevoked ? sessions : activeSessions);
+
+  onMount(() => {
+    void load();
   });
 
   async function load() {
@@ -30,40 +47,33 @@
       countryCode = me.country_code ?? '';
       const list = await api.webSessions();
       sessions = list.sessions;
+      authRequired = false;
     } catch (err) {
-      error = err instanceof ApiError ? err.message : 'failed to load settings';
+      if (err instanceof ApiError && err.status === 401) {
+        authRequired = true;
+      } else {
+        error = err instanceof ApiError ? err.message : 'failed to load settings';
+      }
     } finally {
       loading = false;
-    }
-  }
-
-  async function changePassword() {
-    error = null;
-    notice = null;
-    passwordBusy = true;
-    try {
-      await api.webChangePassword(currentPassword, newPassword);
-      notice = 'Password changed. Other sessions were revoked.';
-      currentPassword = '';
-      newPassword = '';
-      await load();
-    } catch (err) {
-      error = err instanceof ApiError ? err.message : 'password change failed';
-    } finally {
-      passwordBusy = false;
     }
   }
 
   async function saveCountry() {
     error = null;
     notice = null;
+    const code = countryCode.trim().toUpperCase();
+    if (code && !/^[A-Z]{2}$/.test(code)) {
+      error = 'Country code must be two letters (ISO 3166-1 alpha-2), for example JP.';
+      return;
+    }
     countryBusy = true;
     try {
-      const code = countryCode.trim().toUpperCase();
-      await api.webSetCountry(code === '' ? null : code);
-      notice = code === '' ? 'Country cleared.' : `Country set to ${code}.`;
+      const response = await api.webSetCountry(code === '' ? null : code);
+      countryCode = response.country_code ?? '';
+      notice = code === '' ? 'Country cleared from your profile.' : `Country set to ${code}.`;
       await refreshSession();
-      await load();
+      me = await api.webMe();
     } catch (err) {
       error = err instanceof ApiError ? err.message : 'country update failed';
     } finally {
@@ -71,31 +81,63 @@
     }
   }
 
+  async function changePassword() {
+    passwordError = null;
+    error = null;
+    notice = null;
+    if (newPassword.length < 8) {
+      passwordError = 'New password must be at least 8 characters.';
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      passwordError = 'New passwords do not match.';
+      return;
+    }
+    passwordBusy = true;
+    try {
+      await api.webChangePassword(currentPassword, newPassword);
+      notice = 'Password changed. Other sessions were revoked.';
+      currentPassword = '';
+      newPassword = '';
+      confirmPassword = '';
+      const list = await api.webSessions();
+      sessions = list.sessions;
+    } catch (err) {
+      passwordError = err instanceof ApiError ? err.message : 'password change failed';
+    } finally {
+      passwordBusy = false;
+    }
+  }
+
   async function revokeSession(id: number) {
     error = null;
     notice = null;
+    revokingId = id;
     try {
       await api.webRevokeSession(id);
       notice = 'Session revoked.';
-      await load();
+      const list = await api.webSessions();
+      sessions = list.sessions;
     } catch (err) {
       error = err instanceof ApiError ? err.message : 'failed to revoke session';
+    } finally {
+      revokingId = null;
     }
   }
 
   async function logoutAll() {
     error = null;
+    notice = null;
+    loggingOutAll = true;
     try {
       await api.webLogoutAll();
       await refreshSession();
-      window.location.href = '/';
+      await goto('/login');
     } catch (err) {
       error = err instanceof ApiError ? err.message : 'logout failed';
+      loggingOutAll = false;
+      confirmingLogoutAll = false;
     }
-  }
-
-  function formatTime(unix: number): string {
-    return new Date(unix * 1000).toLocaleString();
   }
 </script>
 
@@ -103,198 +145,264 @@
   <title>Settings — Nagoya</title>
 </svelte:head>
 
-{#if $session.loaded && !$session.user}
-  <div class="panel">
-    <h1>Settings</h1>
-    <p class="muted">You must be logged in to view settings. <a href="/login">Log in</a>.</p>
-  </div>
-{:else}
-  <span class="label">Account</span>
-  <h1>Settings</h1>
+<PageHeader title="settings" icon="settings" />
 
-  {#if error}
-    <p class="notice error" role="alert">{error}</p>
-  {/if}
-  {#if notice}
-    <p class="notice ok" role="status">{notice}</p>
-  {/if}
-
+<main class="page-content" id="main-content">
   {#if loading}
-    <p class="muted">Loading…</p>
+    <section class="page-section">
+      <StatePanel kind="loading" title="Loading account settings…" />
+    </section>
+  {:else if authRequired || (!$session.user && !me)}
+    <section class="page-section">
+      <StatePanel
+        kind="auth"
+        title="Log in to manage your account"
+        description="Account settings, password changes and session management require a signed-in web session."
+        actionLabel="Log in"
+        href="/login?next=/settings"
+      />
+    </section>
+  {:else if error && !me}
+    <section class="page-section">
+      <StatePanel kind="error" title="Settings could not be loaded" description={error} actionLabel="Try again" onaction={() => load()} />
+    </section>
   {:else if me}
-    <div class="grid">
-      <!-- Profile section -->
-      <section class="panel">
-        <h2>Profile</h2>
-        <dl class="detail-list">
-          <dt>Username</dt>
-          <dd>{me.username}</dd>
-          <dt>User ID</dt>
-          <dd class="num">{me.id}</dd>
-          <dt>Moderator</dt>
-          <dd>{me.is_moderator ? 'Yes' : 'No'}</dd>
-          <dt>Credential kind</dt>
-          <dd>{me.credential_kind}</dd>
-        </dl>
-      </section>
-
-      <!-- Country section -->
-      <section class="panel">
-        <h2>Country</h2>
-        <p class="muted small">
-          Optional ISO 3166-1 alpha-2 code (e.g. US, DE, JP). Used for country-filtered
-          rankings. Never inferred from your IP address.
-        </p>
-        <form
-          onsubmit={(e) => {
-            e.preventDefault();
-            saveCountry();
-          }}
-        >
-          <div class="field">
-            <label for="country">Country code</label>
-            <input
-              id="country"
-              type="text"
-              bind:value={countryCode}
-              maxlength="2"
-              placeholder="US"
-              autocomplete="off"
-            />
+    <section class="page-section" aria-label="Account summary">
+      <div class="profile-hero">
+        <div class="profile-hero__body profile-hero__body--settings">
+          <div class="profile-hero__avatar">
+            <Avatar user={{ username: me.username }} size={64} />
           </div>
-          <button type="submit" disabled={countryBusy}>
-            {countryBusy ? 'Saving…' : 'Save country'}
-          </button>
-        </form>
-      </section>
-
-      <!-- Password change section -->
-      <section class="panel">
-        <h2>Change password</h2>
-        <p class="muted small">
-          Changing your password revokes all other sessions. Your current session stays
-          active.
-        </p>
-        <form
-          onsubmit={(e) => {
-            e.preventDefault();
-            changePassword();
-          }}
-        >
-          <div class="field">
-            <label for="current-password">Current password</label>
-            <input
-              id="current-password"
-              type="password"
-              bind:value={currentPassword}
-              required
-              autocomplete="current-password"
-            />
+          <div class="profile-hero__identity">
+            <div class="profile-hero__name-row">
+              <h2 class="profile-hero__name">{me.username}</h2>
+              {#if me.is_admin}
+                <span class="pill">administrator</span>
+              {:else if me.is_moderator}
+                <span class="pill">moderator</span>
+              {:else}
+                <span class="pill pill--soft">member</span>
+              {/if}
+              {#if me.restricted}<span class="pill">restricted</span>{/if}
+            </div>
+            <div class="profile-hero__meta">
+              <CountryFlag code={me.country_code} />
+              <span>user #{me.id}</span>
+              <span aria-hidden="true">·</span>
+              <span>credential: {me.credential_kind}</span>
+              <span aria-hidden="true">·</span>
+              <span>joined {formatUnix(me.created_at)}</span>
+            </div>
           </div>
-          <div class="field">
-            <label for="new-password">New password</label>
-            <input
-              id="new-password"
-              type="password"
-              bind:value={newPassword}
-              required
-              minlength="8"
-              autocomplete="new-password"
-            />
+          <div class="profile-hero__badges">
+            <a class="btn btn--secondary btn--sm" href="/users/{me.id}">view profile</a>
           </div>
-          <button type="submit" disabled={passwordBusy}>
-            {passwordBusy ? 'Changing…' : 'Change password'}
-          </button>
-        </form>
-      </section>
+        </div>
+      </div>
+    </section>
 
-      <!-- Sessions section -->
-      <section class="panel wide">
-        <h2>Active sessions</h2>
-        {#if sessions.length === 0}
-          <p class="muted">No active sessions.</p>
+    {#if error}
+      <p class="notice notice--error page-notice" role="alert">{error}</p>
+    {/if}
+    {#if notice}
+      <p class="notice notice--success page-notice" role="status">{notice}</p>
+    {/if}
+
+    <section class="page-section">
+      <div class="page-section__head">
+        <div class="section-head">
+          <h2>account settings</h2>
+          <p>Country and password controls for your Nagoya account.</p>
+        </div>
+      </div>
+      <div class="form-grid">
+        <section class="form-panel">
+          <h2>Country</h2>
+          <p class="form-panel__hint">
+            Optional ISO 3166-1 alpha-2 code (e.g. JP, US, DE). Used for country-filtered rankings.
+            It is never inferred from your IP address.
+          </p>
+          <form
+            onsubmit={(event) => {
+              event.preventDefault();
+              saveCountry();
+            }}
+          >
+            <div class="field">
+              <label for="country-code">Country code</label>
+              <div class="input-group">
+                <CountryFlag code={countryCode.trim().toUpperCase()} />
+                <input
+                  id="country-code"
+                  type="text"
+                  bind:value={countryCode}
+                  maxlength="2"
+                  placeholder="JP"
+                  autocomplete="off"
+                  aria-describedby="country-hint"
+                />
+              </div>
+              <span class="field__hint" id="country-hint">Two letters or empty to clear.</span>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn--primary" disabled={countryBusy}>
+                {countryBusy ? 'Saving…' : 'Save country'}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section class="form-panel">
+          <h2>Change password</h2>
+          <p class="form-panel__hint">
+            Changing your password revokes all other sessions. Your current session stays active.
+          </p>
+          {#if passwordError}
+            <p class="notice notice--error" role="alert">{passwordError}</p>
+          {/if}
+          <form
+            onsubmit={(event) => {
+              event.preventDefault();
+              changePassword();
+            }}
+          >
+            <div class="field">
+              <label for="current-password">Current password</label>
+              <input
+                id="current-password"
+                type="password"
+                bind:value={currentPassword}
+                required
+                autocomplete="current-password"
+              />
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="new-password">New password</label>
+                <input
+                  id="new-password"
+                  type="password"
+                  bind:value={newPassword}
+                  required
+                  minlength="8"
+                  autocomplete="new-password"
+                />
+              </div>
+              <div class="field">
+                <label for="confirm-password">Repeat new password</label>
+                <input
+                  id="confirm-password"
+                  type="password"
+                  bind:value={confirmPassword}
+                  required
+                  autocomplete="new-password"
+                />
+              </div>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn--primary" disabled={passwordBusy}>
+                {passwordBusy ? 'Changing…' : 'Change password'}
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </section>
+
+    <section class="page-section" id="sessions" aria-labelledby="sessions-heading">
+      <div class="page-section__head">
+        <div class="section-head">
+          <h2 id="sessions-heading">active sessions</h2>
+          <p>Web, osu!stable and osu!lazer sessions attached to this account. Revoked sessions stay listed for reference.</p>
+        </div>
+        <span class="surface-panel__meta">
+          {activeSessions.length} active{revokedSessions.length > 0 ? ` · ${revokedSessions.length} revoked` : ''}
+        </span>
+      </div>
+      <div class="surface-panel">
+        {#if activeSessions.length === 0 && revokedSessions.length === 0}
+          <StatePanel kind="empty" icon="key" title="No active sessions" description="No sessions are associated with this account." />
+        {:else if visibleSessions.length === 0}
+          <StatePanel kind="empty" icon="key" title="No active sessions" description="Only revoked sessions remain." />
         {:else}
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Client</th>
-                <th>State</th>
-                <th>Created</th>
-                <th>Last seen</th>
-                <th>Expires</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each sessions as s (s.id)}
-                <tr>
-                  <td>{s.client}{s.current ? ' (current)' : ''}</td>
-                  <td>{s.state}</td>
-                  <td class="num">{formatTime(s.created_at)}</td>
-                  <td class="num">{formatTime(s.last_seen_at)}</td>
-                  <td class="num">{formatTime(s.expires_at)}</td>
-                  <td>
-                    {#if !s.current && s.state === 'active'}
-                      <button class="link-button" onclick={() => revokeSession(s.id)}>
-                        Revoke
-                      </button>
-                    {/if}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
+          <div class="session-list">
+            {#each visibleSessions as item (item.id)}
+              <div class="session-row {item.current ? 'is-current' : ''}">
+                <div class="session-row__main">
+                  <div class="session-row__title">
+                    <span>{item.client}</span>
+                    {#if item.current}<span class="pill pill--playing">current</span>{/if}
+                    <span class="pill pill--soft">{item.state}</span>
+                  </div>
+                  <span class="session-row__meta">
+                    created {formatUnix(item.created_at)} · last seen {formatUnix(item.last_seen_at)} · expires {formatUnix(item.expires_at)}
+                  </span>
+                </div>
+                <div class="session-row__actions">
+                  {#if !item.current && item.state === 'active'}
+                    <button
+                      type="button"
+                      class="btn btn--secondary btn--sm"
+                      disabled={revokingId === item.id}
+                      onclick={() => revokeSession(item.id)}
+                    >
+                      {revokingId === item.id ? 'revoking…' : 'revoke'}
+                    </button>
+                  {:else if item.current}
+                    <span class="surface-panel__meta">this browser</span>
+                  {/if}
+                </div>
+              </div>
+            {/each}
+          </div>
         {/if}
-        <p class="actions">
-          <button class="danger" onclick={logoutAll}>Log out all sessions</button>
-        </p>
-      </section>
-    </div>
+        <div class="row-actions sessions-actions">
+          {#if revokedSessions.length > 0}
+            <button type="button" class="btn btn--ghost btn--sm" onclick={() => (showRevoked = !showRevoked)}>
+              {showRevoked ? 'hide revoked sessions' : `show revoked sessions (${revokedSessions.length})`}
+            </button>
+          {/if}
+          {#if confirmingLogoutAll}
+            <span class="field__hint">Revoke every session, including this browser?</span>
+            <button type="button" class="btn btn--danger btn--sm" disabled={loggingOutAll} onclick={logoutAll}>
+              {loggingOutAll ? 'logging out…' : 'yes, log out all sessions'}
+            </button>
+            <button type="button" class="btn btn--ghost btn--sm" onclick={() => (confirmingLogoutAll = false)}>
+              cancel
+            </button>
+          {:else}
+            <button type="button" class="btn btn--danger btn--sm" onclick={() => (confirmingLogoutAll = true)}>
+              <Icon name="logout" /> log out all sessions
+            </button>
+          {/if}
+        </div>
+      </div>
+    </section>
   {/if}
-{/if}
+</main>
 
 <style>
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-    gap: 16px;
-    margin-top: 16px;
+  .page-notice {
+    margin-bottom: 10px;
   }
 
-  .wide {
-    grid-column: 1 / -1;
+  .profile-hero__body--settings {
+    margin-top: 0;
+    padding-top: 14px;
   }
 
-  h2 {
-    font-size: 14px;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    margin: 0 0 12px;
+  .profile-hero__avatar :global(.avatar) {
+    width: 64px;
+    height: 64px;
   }
 
-  .detail-list {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 6px 16px;
-    margin: 0;
-    font-size: 14px;
+  .session-row__actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 
-  .detail-list dt {
-    color: var(--muted);
-    font-weight: 700;
-  }
-
-  .detail-list dd {
-    margin: 0;
-  }
-
-  .actions {
-    margin-top: 16px;
-  }
-
-  .danger {
-    background: var(--danger, #b3261e);
-    color: #fff;
+  .sessions-actions {
+    margin-top: 12px;
   }
 </style>
