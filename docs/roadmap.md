@@ -765,6 +765,54 @@ existing actual-client evidence remains valid). Full evidence:
   build, svelte-check/build, 27/27 Playwright E2E, screenshots and
   Docker/compose smoke test. See verification report.
 
+## Milestone 19 — Community Operations & Real-time (v0.11.0 branch `feat/v0.11.0`)
+
+Status: **in progress on `feat/v0.11.0`** (branched from `origin/main`
+after the v0.10.0 merge, PR #22). Goal: production-oriented community
+operations and browser real-time infrastructure on the road to the first
+public release (January 2027), not feature expansion.
+
+Plan (execution order; P0 before P1):
+
+- [ ] Phase A real-time community infrastructure (P0): authenticated
+      browser realtime endpoint (Nagoya extension, cookie + bearer auth,
+      strict Origin validation, heartbeat, bounded queues, session
+      revalidation, graceful shutdown) reusing the existing social
+      outbox/presence infrastructure; events for notifications,
+      notification read state, unread count, friend changes and friend
+      presence; shared frontend connection manager with exponential
+      backoff + jitter and REST reconciliation; polling retained as
+      fallback. Existing lazer/stable wire contracts unchanged.
+- [ ] Phase B notification & privacy preferences (P0): persistent
+      server-enforced preferences (migration, memory + PostgreSQL
+      adapters), enforcement across REST, realtime events, search and
+      client-facing surfaces; settings UI sections with honest
+      loading/saving states; defaults preserve existing behavior.
+- [ ] Phase C media quotas & abuse prevention (P0): configurable
+      per-user/global storage budgets, upload rate limits, bounded
+      concurrent processing, concurrency-safe quota accounting, operator
+      visibility endpoints; existing validation/archive protections
+      retained.
+- [ ] Phase D community moderation operations (P1): audit-trail coverage
+      review, report workflow improvements (notes, bulk resolution with
+      per-item outcomes), /mod UI extensions on the approved design
+      system.
+- [ ] Phase E compatibility verification (P0 gate): actual-client lab
+      runs where the environment permits; honest PASS/FAIL/BLOCKED/NOT
+      RUN classification; gate stays OPEN when laboratories are
+      unavailable.
+- [ ] Phase F frontend quality & design regression (P0): frozen design
+      system preserved; E2E at desktop/mobile widths; screenshots of
+      materially changed pages.
+- [ ] Phase G reliability & operational readiness (P0): bounded
+      reproducible tests for reconnect storms, revocation mid-connection,
+      slow consumers, duplicate events, unauthorized subscriptions,
+      quota concurrency, orphan-cleanup safety, persistence across
+      restart, graceful shutdown; compose/env/operator docs updated.
+- [ ] Phase H testing & release preparation: full quality gates,
+      CHANGELOG, OpenAPI/protocol docs, ADR, verification report
+      `docs/verification/v0.11.0-community-operations.md`.
+
 ## Later milestones (not part of v0.4.2)
 
 
