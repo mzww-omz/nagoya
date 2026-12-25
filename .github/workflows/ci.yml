@@ -68,6 +68,29 @@ jobs:
           cargo -V
           dotnet --version
 
+  web:
+    name: web check and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+      - name: Svelte type check
+        working-directory: web
+        run: npm run check
+      - name: Production build
+        working-directory: web
+        run: npm run build
+
   postgres-integration:
     name: PostgreSQL integration tests
     runs-on: ubuntu-24.04

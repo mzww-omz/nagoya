@@ -50,7 +50,7 @@ pub use official::{
 };
 pub use provider::{
     BeatmapFileProvider, BeatmapLookupError, BeatmapProvider, BeatmapSearchQuery,
-    BeatmapSearchResult, BeatmapSetProvider,
+    BeatmapSearchResult, BeatmapSearchSort, BeatmapSetProvider,
 };
 pub use rate_limit::{RateLimitedProvider, RetryingProvider};
 pub use sync::{sync_stale_entries, SyncReport};

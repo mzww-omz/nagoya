@@ -39,7 +39,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use nagoya_beatmaps::{BeatmapLookupError, BeatmapSearchQuery, BeatmapSetProvider};
+use nagoya_beatmaps::{
+    BeatmapLookupError, BeatmapSearchQuery, BeatmapSearchSort, BeatmapSetProvider,
+};
 use nagoya_core::RankingService;
 use nagoya_domain::{
     BeatmapId, BeatmapSetMetadata, BeatmapStatus, BeatmapsetId, RankingCategory, RankingPartition,
@@ -326,6 +328,33 @@ pub async fn search_beatmapsets(
     let mut statuses: Option<Vec<BeatmapStatus>> = None;
     let mut featured_artist: Option<bool> = None;
     let mut favourites_filter = false;
+    let sort = match params.sort.as_deref() {
+        None | Some("") | Some("relevance") => None,
+        Some("title") => Some(BeatmapSearchSort::Title),
+        Some("artist") => Some(BeatmapSearchSort::Artist),
+        Some("creator") => Some(BeatmapSearchSort::Creator),
+        Some("difficulty") => Some(BeatmapSearchSort::Difficulty),
+        Some("ranked") => Some(BeatmapSearchSort::Ranked),
+        Some("updated") => Some(BeatmapSearchSort::Updated),
+        // rating/plays/favourites/nominations have no honest stored
+        // ordering here: fail closed rather than silently ignoring sort.
+        Some(_) => {
+            debug!("search with unsupported sort; failing closed with an empty result");
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "beatmapsets": [],
+                    "total": 0,
+                    "cursor": Value::Null,
+                    "cursor_string": Value::Null,
+                    "search": { "sort": params.sort },
+                    "recommended_difficulty": Value::Null,
+                    "error": Value::Null,
+                })),
+            )
+                .into_response();
+        }
+    };
     let mut unsupported = params.g.is_some()
         || params.l.is_some()
         || params.e.is_some()
@@ -454,6 +483,7 @@ pub async fn search_beatmapsets(
         statuses,
         featured_artist,
         set_ids,
+        sort,
         limit: 50,
         offset,
     };
@@ -466,6 +496,7 @@ pub async fn search_beatmapsets(
     for set in &result.sets {
         body.push(set_json_for_viewer(&state, set, viewer_favourites.as_deref()).await);
     }
+    crate::media::decorate_beatmapsets_covers(&state, &mut body).await;
     // Cursor pagination: the client echoes cursor properties back as
     // `cursor[<key>]` query parameters (`WebRequestExtensions.AddCursor`).
     let next_offset = offset + body.len();
@@ -510,7 +541,9 @@ pub async fn get_beatmapset(
     };
     match sets.set_by_id(set_id).await {
         Ok(set) => {
-            let body = set_json_for_viewer(&state, &set, viewer_favourites.as_deref()).await;
+            let mut body = set_json_for_viewer(&state, &set, viewer_favourites.as_deref()).await;
+            crate::media::decorate_beatmapset_cover(&state, set.beatmapset_id.get(), &mut body)
+                .await;
             (StatusCode::OK, Json(body)).into_response()
         }
         Err(err) => lookup_error(err),
@@ -658,7 +691,14 @@ pub async fn get_beatmaps(
                 if let Some(creator) = set.creator_user_id {
                     item["user_id"] = json!(creator.get());
                 }
-                item["beatmapset"] = beatmap_set_json(&set);
+                let mut set_json = beatmap_set_json(&set);
+                crate::media::decorate_beatmapset_cover(
+                    &state,
+                    set.beatmapset_id.get(),
+                    &mut set_json,
+                )
+                .await;
+                item["beatmapset"] = set_json;
             }
         }
         body.push(item);
@@ -791,7 +831,7 @@ pub async fn get_beatmap_scores(
     Query(params): Query<ScoresParams>,
     headers: HeaderMap,
 ) -> Response {
-    let user_id = match crate::scores::authenticate(&state, &headers).await {
+    let user_id = match crate::scores::authenticate_read(&state, &headers).await {
         Ok(user_id) => user_id,
         Err(response) => return response,
     };

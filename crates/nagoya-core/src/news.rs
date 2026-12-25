@@ -18,7 +18,7 @@
 
 use std::sync::Arc;
 
-use nagoya_domain::{Timestamp, UserId};
+use nagoya_domain::{MediaId, Timestamp, UserId};
 use thiserror::Error;
 
 use crate::ports::{NewsRepository, StorageError, UserRepository};
@@ -35,6 +35,8 @@ pub struct NewsPost {
     pub published_at: Timestamp,
     pub updated_at: Timestamp,
     pub visible: bool,
+    /// Optional news artwork media asset (v0.10.0).
+    pub art_media_id: Option<MediaId>,
 }
 
 /// The data required to publish a post. The ID is assigned by the
@@ -59,6 +61,17 @@ pub enum NewsError {
     InvalidPost(String),
     #[error("a post with this slug already exists")]
     DuplicateSlug,
+    #[error("news post not found")]
+    NotFound,
+}
+
+/// Editable fields of a news post (v0.10.0 management API).
+#[derive(Debug, Clone)]
+pub struct UpdateNewsPost {
+    pub slug: String,
+    pub title: String,
+    pub body: String,
+    pub visible: bool,
 }
 
 /// Maximum title/body/slug lengths (bounded inputs).
@@ -79,43 +92,108 @@ impl NewsService {
         Self { news, users }
     }
 
-    /// Publish a post. The caller (CLI) is responsible for authorizing
-    /// the acting moderator; the service validates the post content and
-    /// that the author exists and is not restricted.
+    /// Publish a visible post (existing CLI / v0.8.0 behavior). The caller
+    /// is responsible for authorizing the acting moderator; the service
+    /// validates the post content and that the author exists and is not
+    /// restricted.
     pub async fn publish(&self, new: NewNewsPost) -> Result<NewsPost, NewsError> {
-        validate_slug(&new.slug)?;
-        let title = new.title.trim();
-        if title.is_empty() || title.chars().count() > MAX_TITLE_LEN {
-            return Err(NewsError::InvalidPost(format!(
-                "title must be 1..={MAX_TITLE_LEN} characters"
-            )));
-        }
-        let body = new.body.trim();
-        if body.is_empty() || body.chars().count() > MAX_BODY_LEN {
-            return Err(NewsError::InvalidPost(format!(
-                "body must be 1..={MAX_BODY_LEN} characters"
-            )));
-        }
+        self.create_post(new, true).await
+    }
+
+    /// Create a post as either a draft (`visible = false`) or published
+    /// (`visible = true`), v0.10.0 management API.
+    pub async fn create_post(
+        &self,
+        new: NewNewsPost,
+        visible: bool,
+    ) -> Result<NewsPost, NewsError> {
+        let (slug, title, body) = validate_content(&new.slug, &new.title, &new.body)?;
         match self.users.find_user_by_id(new.author_id).await? {
-            Some(stored) if !stored.user.restricted => {}
+            Some(user) if !user.user.restricted => {}
             _ => return Err(NewsError::UnknownAuthor),
         }
         let post = NewNewsPost {
-            slug: new.slug,
-            title: title.to_owned(),
-            body: body.to_owned(),
+            slug,
+            title,
+            body,
             author_id: new.author_id,
             published_at: new.published_at,
         };
         self.news
-            .create_news_post(&post)
+            .create_news_post_with_visibility(&post, visible)
             .await
-            .map_err(|e| match e {
-                StorageError::Other(message) if message.contains("news_posts_slug_key") => {
-                    NewsError::DuplicateSlug
-                }
-                other => NewsError::Storage(other),
-            })
+            .map_err(map_duplicate)
+    }
+
+    /// Edit a post's content and visibility. Publishing a draft sets its
+    /// `published_at` to `now`; edits to a published post preserve the
+    /// original publish time. Returns the updated post.
+    pub async fn update_post(
+        &self,
+        id: u64,
+        update: UpdateNewsPost,
+        now: Timestamp,
+    ) -> Result<NewsPost, NewsError> {
+        let existing = self
+            .news
+            .find_news_post(id)
+            .await?
+            .ok_or(NewsError::NotFound)?;
+        let (slug, title, body) = validate_content(&update.slug, &update.title, &update.body)?;
+        let mut post = existing.clone();
+        post.slug = slug;
+        post.title = title;
+        post.body = body;
+        post.visible = update.visible;
+        if !existing.visible && update.visible {
+            post.published_at = now;
+        }
+        post.updated_at = now;
+        self.news
+            .save_news_post(&post)
+            .await
+            .map_err(map_duplicate)?
+            .ok_or(NewsError::NotFound)
+    }
+
+    /// Set or clear a post's artwork media reference (v0.10.0). The media
+    /// service owns asset deletion; this only persists the reference.
+    pub async fn set_artwork(
+        &self,
+        id: u64,
+        art_media_id: Option<MediaId>,
+        now: Timestamp,
+    ) -> Result<NewsPost, NewsError> {
+        let mut post = self
+            .news
+            .find_news_post(id)
+            .await?
+            .ok_or(NewsError::NotFound)?;
+        post.art_media_id = art_media_id;
+        post.updated_at = now;
+        self.news
+            .save_news_post(&post)
+            .await?
+            .ok_or(NewsError::NotFound)
+    }
+
+    /// Any post by ID (draft or published) for moderator management.
+    pub async fn get_any(&self, id: u64) -> Result<Option<NewsPost>, NewsError> {
+        Ok(self.news.find_news_post(id).await?)
+    }
+
+    /// All posts including drafts (moderator management listing).
+    pub async fn list_all(
+        &self,
+        limit: u32,
+        before: Option<(i64, u64)>,
+    ) -> Result<Vec<NewsPost>, NewsError> {
+        Ok(self.news.list_all_news(limit.clamp(1, 64), before).await?)
+    }
+
+    /// Permanently delete a post. Returns whether it existed.
+    pub async fn delete_post(&self, id: u64) -> Result<bool, NewsError> {
+        Ok(self.news.delete_news_post(id).await?)
     }
 
     /// Visible posts, newest first. `year` filters by publish year
@@ -147,6 +225,36 @@ impl NewsService {
     pub async fn years(&self) -> Result<Vec<i64>, NewsError> {
         Ok(self.news.news_years().await?)
     }
+}
+
+fn map_duplicate(err: StorageError) -> NewsError {
+    match err {
+        StorageError::Other(message) if message.contains("news_posts_slug_key") => {
+            NewsError::DuplicateSlug
+        }
+        other => NewsError::Storage(other),
+    }
+}
+
+fn validate_content(
+    slug: &str,
+    title: &str,
+    body: &str,
+) -> Result<(String, String, String), NewsError> {
+    validate_slug(slug)?;
+    let title = title.trim();
+    if title.is_empty() || title.chars().count() > MAX_TITLE_LEN {
+        return Err(NewsError::InvalidPost(format!(
+            "title must be 1..={MAX_TITLE_LEN} characters"
+        )));
+    }
+    let body = body.trim();
+    if body.is_empty() || body.chars().count() > MAX_BODY_LEN {
+        return Err(NewsError::InvalidPost(format!(
+            "body must be 1..={MAX_BODY_LEN} characters"
+        )));
+    }
+    Ok((slug.to_owned(), title.to_owned(), body.to_owned()))
 }
 
 /// Validate a slug: lowercase ASCII alphanumerics and hyphens,

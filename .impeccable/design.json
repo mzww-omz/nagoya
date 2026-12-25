@@ -1,0 +1,284 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-25T15:10:00.000Z",
+  "title": "Design System: Nagoya UI",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Section Accent h1",
+        "canonical": "hsl(var(--hue) 84% 74%)",
+        "tonalRamp": [
+          "hsl(var(--hue) 84% 32%)",
+          "hsl(var(--hue) 84% 40%)",
+          "hsl(var(--hue) 84% 48%)",
+          "hsl(var(--hue) 84% 56%)",
+          "hsl(var(--hue) 84% 64%)",
+          "hsl(var(--hue) 84% 74%)",
+          "hsl(var(--hue) 86% 88%)",
+          "hsl(var(--hue) 86% 94%)"
+        ]
+      },
+      "surface-panel": {
+        "role": "neutral",
+        "displayName": "Panel b5",
+        "canonical": "hsl(var(--hue) var(--surf-s) 14%)",
+        "tonalRamp": [
+          "hsl(var(--hue) var(--surf-s) 8%)",
+          "hsl(var(--hue) var(--surf-s) 10%)",
+          "hsl(var(--hue) var(--surf-s) 14%)",
+          "hsl(var(--hue) var(--surf-s) 19%)",
+          "hsl(var(--hue) var(--surf-s) 25%)",
+          "hsl(var(--hue) var(--surf-s) 31%)",
+          "hsl(var(--hue) var(--surf-s) 40%)",
+          "hsl(var(--hue) var(--surf-s) 50%)"
+        ]
+      },
+      "theme-header": {
+        "role": "secondary",
+        "displayName": "Header d4",
+        "canonical": "hsl(var(--hue) var(--d-s) 21%)",
+        "tonalRamp": [
+          "hsl(var(--hue) var(--d-s) 10%)",
+          "hsl(var(--hue) var(--d-s) 14%)",
+          "hsl(var(--hue) var(--d-s) 18%)",
+          "hsl(var(--hue) var(--d-s) 21%)",
+          "hsl(var(--hue) var(--d-s) 26%)",
+          "hsl(var(--hue) var(--d-s) 32%)",
+          "hsl(var(--hue) var(--d-s) 39%)",
+          "hsl(var(--hue) var(--d-s) 48%)"
+        ]
+      },
+      "text-primary": {
+        "role": "neutral",
+        "displayName": "Tinted White c1",
+        "canonical": "hsl(var(--hue) 35% 98%)",
+        "tonalRamp": [
+          "hsl(var(--hue) 20% 20%)",
+          "hsl(var(--hue) 20% 34%)",
+          "hsl(var(--hue) 22% 48%)",
+          "hsl(var(--hue) 24% 62%)",
+          "hsl(var(--hue) 26% 72%)",
+          "hsl(var(--hue) 28% 82%)",
+          "hsl(var(--hue) 30% 92%)",
+          "hsl(var(--hue) 35% 98%)"
+        ]
+      },
+      "stat-accuracy": {
+        "role": "gameplay",
+        "displayName": "Score accuracy gold",
+        "canonical": "#f6d98a"
+      }
+    },
+    "typographyMeta": {
+      "page-title": {
+        "displayName": "Page title",
+        "purpose": "Compact lowercase page header title in Quicksand 600."
+      },
+      "section-title": {
+        "displayName": "Section title",
+        "purpose": "Component section headings in Quicksand 700."
+      },
+      "beatmap-title": {
+        "displayName": "Beatmap title",
+        "purpose": "Single-line ellipsis title in Quicksand 700."
+      },
+      "score-title": {
+        "displayName": "Score title",
+        "purpose": "Score band title in Quicksand 700 with difficulty suffix."
+      },
+      "navigation": {
+        "displayName": "Navigation",
+        "purpose": "Lowercase nav and tab labels in Quicksand 600–700."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Descriptions, artists, mappers and supporting copy in Nunito 500–600."
+      },
+      "meta": {
+        "displayName": "Metadata",
+        "purpose": "Secondary metadata in Nunito 600."
+      },
+      "table-heading": {
+        "displayName": "Table heading",
+        "purpose": "Title-case ranking headers in Nunito 700."
+      },
+      "numeric": {
+        "displayName": "Numeric",
+        "purpose": "Rankings, accuracy and pp in Quicksand tabular numerals."
+      },
+      "brand-logo": {
+        "displayName": "Brand logo",
+        "purpose": "Owner-supplied circular nagoya-logo.svg badge used in navigation and favicon."
+      }
+    },
+    "shadows": [
+      {
+        "name": "header",
+        "value": "0 10px 26px hsl(var(--hue) 30% 4% / 0.24)",
+        "purpose": "Page header separation from the cover collage wash."
+      },
+      {
+        "name": "menu",
+        "value": "0 12px 28px hsl(var(--hue) 32% 4% / 0.38)",
+        "purpose": "Account dropdown and mobile panel."
+      },
+      {
+        "name": "card-hover",
+        "value": "0 10px 22px hsl(var(--hue) 35% 4% / 0.32)",
+        "purpose": "2px beatmap card lift on hover/focus."
+      },
+      {
+        "name": "pinned-header",
+        "value": "0 3px 14px hsl(var(--hue) 30% 4% / 0.3)",
+        "purpose": "Compact solid pinned navigation bar."
+      }
+    ],
+    "motion": [
+      {
+        "name": "state-fast",
+        "value": "120ms ease",
+        "purpose": "Hover, active and color transitions."
+      },
+      {
+        "name": "surface",
+        "value": "150ms ease",
+        "purpose": "Score row and segment hover transitions."
+      },
+      {
+        "name": "header-pin",
+        "value": "220ms cubic-bezier(0.22, 0.7, 0.25, 1)",
+        "purpose": "Expanded/pinned navigation height, logo, avatar and button transitions."
+      },
+      {
+        "name": "cover-zoom",
+        "value": "300ms cubic-bezier(0.22, 0.7, 0.25, 1)",
+        "purpose": "Beatmap cover scale on hover/focus."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "nav-collapse",
+        "value": "960px"
+      },
+      {
+        "name": "tablet",
+        "value": "760px"
+      },
+      {
+        "name": "phone",
+        "value": "520px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Global Navigation",
+      "kind": "nav",
+      "refersTo": "global-navigation",
+      "description": "Fixed transparent navigation over a crisp four-panel cover collage; owner-supplied logo image; pins after 28px as a compact solid theme bar; Font Awesome icons; DiceBear avatar menu and mobile panel.",
+      "html": "<div class=\"ds-nav\"><span class=\"ds-brand\"><img src=\"assets/img/nagoya-logo.svg\" alt=\"nagoya\"></span><span class=\"ds-links\"><a>home</a><a class=\"is-active\">beatmaps</a><a>rankings</a></span><span class=\"ds-avatar\"></span></div>",
+      "css": ".ds-nav { display:flex; align-items:center; gap:20px; height:68px; padding:0 20px; color:#f8fafc; font:600 14.5px 'Quicksand',ui-rounded,system-ui,sans-serif; background:linear-gradient(90deg,rgba(39,58,69,.86),rgba(30,37,41,.48)); } .ds-brand img { width:60px; height:60px; display:block; filter:drop-shadow(0 4px 10px rgba(8,15,18,.32)); } .ds-links { display:flex; height:68px; gap:2px; } .ds-links a { position:relative; display:inline-flex; align-items:center; padding:0 11px; color:rgba(229,236,240,.78); text-decoration:none; } .ds-links a.is-active { color:#f8fafc; font-weight:700; } .ds-links a.is-active::after { content:''; position:absolute; left:11px; right:11px; bottom:8px; height:4px; border-radius:999px; background:#85ccf4; } .ds-avatar { margin-left:auto; width:38px; height:38px; border-radius:50%; background:#42525c; box-shadow:inset 0 0 0 2px rgba(255,255,255,.25); } .ds-nav.is-pinned { height:50px; background:hsl(202 50% 36% / .98); } .ds-nav.is-pinned .ds-brand img { width:40px; height:40px; }"
+    },
+    {
+      "name": "Page Header",
+      "kind": "custom",
+      "refersTo": "page-header",
+      "description": "Theme-tinted title row with integrated section tabs, Font Awesome layer-group icon and five-theme pills.",
+      "html": "<header class=\"ds-head\"><div class=\"ds-head-title\"><span class=\"ds-head-icon\"></span><strong>component gallery</strong><span class=\"ds-theme\">home · <b>beatmaps</b> · rankings</span></div><nav class=\"ds-head-tabs\"><a class=\"is-active\">navigation</a><a>page header</a><a>tabs</a><a>beatmap card</a></nav></header>",
+      "css": ".ds-head { border-radius:10px; overflow:hidden; background:#273a45; color:#f8fafc; font-family:'Quicksand',ui-rounded,system-ui,sans-serif; box-shadow:0 10px 26px rgba(8,15,18,.24); } .ds-head-title { display:flex; align-items:center; gap:12px; min-height:58px; padding:0 22px; } .ds-head-title strong { font-size:21px; font-weight:600; letter-spacing:-.018em; } .ds-theme { margin-left:auto; font:600 12.5px 'Nunito',ui-rounded,system-ui,sans-serif; color:#b2c6d2; } .ds-theme b { padding:5px 9px; border-radius:999px; background:rgba(255,255,255,.16); color:#f8fafc; } .ds-head-tabs { display:flex; gap:20px; min-height:46px; padding:0 22px; background:#304755; align-items:stretch; } .ds-head-tabs a { position:relative; display:inline-flex; align-items:center; color:#c9dae3; font-size:14px; font-weight:600; text-decoration:none; } .ds-head-tabs a.is-active { color:#f8fafc; font-weight:700; } .ds-head-tabs a.is-active::after { content:''; position:absolute; left:0; right:0; bottom:4px; height:4px; border-radius:999px; background:#85ccf4; }"
+    },
+    {
+      "name": "Section Tabs",
+      "kind": "nav",
+      "refersTo": "header-tab-active",
+      "description": "Underline tabs with Nunito counts and borderless ruleset pills with Font Awesome ruleset icons.",
+      "html": "<div class=\"ds-tabs\"><button class=\"is-active\">Top plays <span>100</span></button><button>Recent <span>50</span></button><button>Firsts <span>12</span></button></div>",
+      "css": ".ds-tabs { display:flex; gap:20px; padding:12px 16px; border-radius:10px; background:#293338; border-bottom:1px solid rgba(160,195,210,.18); font-family:'Quicksand',ui-rounded,system-ui,sans-serif; } .ds-tabs button { position:relative; border:0; background:transparent; padding:2px 0 10px; color:#b2c6d2; font:600 13px 'Quicksand',ui-rounded,system-ui,sans-serif; cursor:pointer; } .ds-tabs button span { margin-left:5px; font:700 11.5px 'Nunito',ui-rounded,system-ui,sans-serif; font-variant-numeric:tabular-nums; color:#b9c4ca; } .ds-tabs button.is-active { color:#f8fafc; font-weight:700; } .ds-tabs button.is-active::after { content:''; position:absolute; left:0; right:0; bottom:-1px; height:4px; border-radius:999px; background:#85ccf4; }"
+    },
+    {
+      "name": "Beatmap Card",
+      "kind": "card",
+      "refersTo": "beatmap-card",
+      "description": "Cover-led 108px card with title/status head row, Nunito artist/mapper, ruleset chips, sorted difficulty dots and missing-cover fallback.",
+      "html": "<article class=\"ds-map\"><span class=\"ds-map-cover\"></span><div class=\"ds-map-body\"><div class=\"ds-map-head\"><h3>Stillwater</h3><span class=\"status\">Ranked</span></div><p class=\"artist\">by Kite Theory</p><p class=\"mapper\">mapped by hana</p><div class=\"ds-map-foot\"><span class=\"mode\">◎</span><span class=\"dots\"><i></i><i></i><i></i><i></i></span></div></div></article>",
+      "css": ".ds-map { display:grid; grid-template-columns:108px minmax(0,1fr); min-height:108px; border-radius:10px; overflow:hidden; background:linear-gradient(90deg,#293e49,#242f36); color:#f8fafc; font-family:'Quicksand',ui-rounded,system-ui,sans-serif; } .ds-map-cover { background:linear-gradient(135deg,#6b9f8a,#7b6ea8 55%,#c9b27c); } .ds-map-body { display:flex; flex-direction:column; justify-content:center; padding:9px 12px 8px; } .ds-map-head { display:flex; align-items:center; justify-content:space-between; gap:8px; } .ds-map h3 { flex:1; min-width:0; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:15.5px; font-weight:700; letter-spacing:-.018em; } .ds-map p { margin:0; font-family:'Nunito',ui-rounded,system-ui,sans-serif; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .artist { margin-top:1px !important; color:#e5ecf0; font-size:12.5px; font-weight:600; } .mapper { color:#b2c6d2; font-size:11.5px; font-weight:600; } .status { padding:2px 8px; border-radius:999px; background:#a7ec5c; color:#17200c; font-size:10px; font-weight:700; letter-spacing:.035em; text-transform:uppercase; } .ds-map-foot { display:flex; align-items:center; justify-content:space-between; margin-top:7px; } .mode { width:22px; height:22px; display:inline-flex; align-items:center; justify-content:center; border-radius:50%; background:rgba(230,240,245,.12); color:#e5ecf0; font-size:14px; } .dots { display:flex; gap:3px; margin-left:auto; } .dots i { width:6px; height:12px; border-radius:999px; background:#4f9cf5; } .dots i:nth-child(2) { background:#7edc6b; } .dots i:nth-child(3) { background:#ecd257; } .dots i:nth-child(4) { background:#f79b5f; } .ds-map:hover { transform:translateY(-2px); box-shadow:0 10px 22px rgba(8,15,18,.32); }"
+    },
+    {
+      "name": "Ranking Row",
+      "kind": "custom",
+      "refersTo": "ranking-row",
+      "description": "Fixed-layout selectable ranking table row with flag, avatar, player name, aligned secondary columns and emphasised performance pp; 3px gaps and no nested scroll.",
+      "html": "<div class=\"ds-rank\" aria-selected=\"false\"><span>#1</span><span class=\"player\"><i class=\"flag\"></i><i class=\"avatar\"></i><b>sora</b></span><span class=\"muted\">99.08%</span><span class=\"muted\">24,180</span><span class=\"muted\">19,420,880</span><span class=\"pp\">11,284 <small>pp</small></span></div>",
+      "css": ".ds-rank { display:grid; grid-template-columns:46px minmax(0,1fr) 88px 94px 114px 98px; align-items:center; gap:0; border-radius:8px; background:#293338; color:#f8fafc; font:600 12px 'Quicksand',ui-rounded,system-ui,sans-serif; font-variant-numeric:tabular-nums; } .ds-rank>span { padding:6px 10px; } .ds-rank:hover { background:#36424a; } .ds-rank.is-selected { background:color-mix(in srgb,#85ccf4 12%,#293338); } .ds-rank>span:not(.player):not(.pp):not(:first-child) { color:#b2c6d2; text-align:right; } .player { display:inline-flex; align-items:center; gap:7px; } .flag { width:21px; height:16px; border-radius:2.5px; background:#fff; box-shadow:inset 0 0 0 4px #bc002d; } .avatar { width:26px; height:26px; border-radius:50%; background:#42525c; } .player b { font-size:13px; font-weight:700; } .pp { color:#f8fafc; font-size:14px; font-weight:700; text-align:right; } .pp small { color:#c9dae3; font-family:'Nunito',ui-rounded,system-ui,sans-serif; font-size:10.5px; font-weight:700; }"
+    },
+    {
+      "name": "Score Row",
+      "kind": "custom",
+      "refersTo": "score-row",
+      "description": "Fixed-column 58px score band: CSS grade medal + Font Awesome bubble, modifier tokens with Font Awesome glyphs, fixed 132px mods segment, aligned accuracy (#f6d98a) and pp.",
+      "html": "<article class=\"ds-score\"><span class=\"grade\">S</span><div class=\"main\"><strong>Stillwater <span>[Expert]</span></strong><small>Kite Theory · 2 days ago</small></div><div class=\"mods\"><b>HD</b><b>HR</b><b>DT</b></div><div class=\"stats\"><span>96.84%</span><strong>241<small>pp</small></strong></div></article>",
+      "css": ".ds-score { display:grid; grid-template-columns:56px minmax(0,1fr) 132px 184px; align-items:stretch; min-height:58px; border-radius:10px; overflow:hidden; background:#36424a; color:#f8fafc; font-family:'Quicksand',ui-rounded,system-ui,sans-serif; } .grade { display:flex; align-items:center; justify-content:center; font-size:0; } .grade::before { content:'S'; display:inline-flex; align-items:center; justify-content:center; width:44px; height:44px; border-radius:50%; background:#4dd4e8; color:#0e2226; font-size:20px; font-weight:700; box-shadow:inset 0 0 0 2.5px rgba(255,255,255,.22),0 2px 4px rgba(8,15,18,.32); } .main { align-self:center; padding:7px 10px 7px 2px; } .main strong { display:block; font-size:14px; font-weight:700; letter-spacing:-.012em; } .main strong span { color:#a8d8f5; font-weight:600; } .main small { display:block; margin-top:1px; color:#b2c6d2; font:600 12px 'Nunito',ui-rounded,system-ui,sans-serif; } .mods { display:flex; align-items:center; gap:3px; padding:0 6px; background:#42525c; } .mods b { display:inline-flex; align-items:center; justify-content:center; width:38px; height:24px; flex:none; border-radius:8px; background:#f29a6a; color:#162024; font-size:10.5px; font-weight:700; } .stats { display:grid; grid-template-columns:66px 78px; align-items:center; column-gap:10px; padding:0 14px 0 10px; background:#42525c; } .stats span { color:#f6d98a; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; text-align:right; } .stats strong { color:#c6e7fb; font-size:18px; font-weight:700; letter-spacing:-.018em; font-variant-numeric:tabular-nums; text-align:right; } .stats small { margin-left:1px; color:#c9dae3; font:600 10.5px 'Nunito',ui-rounded,system-ui,sans-serif; } .ds-score:hover { background:#42525c; } .ds-score:hover .mods, .ds-score:hover .stats { background:#36424a; }"
+    },
+    {
+      "name": "Pagination",
+      "kind": "custom",
+      "refersTo": "pagination-active",
+      "description": "Soft pill controls with accent active page, Font Awesome chevrons and distinct disabled quick buttons.",
+      "html": "<nav class=\"ds-pagination\"><button class=\"quick\">‹ prev</button><button>1</button><button>2</button><button class=\"is-active\" aria-current=\"page\">3</button><button>4</button><span>…</span><button>12</button><button class=\"quick\">next ›</button></nav>",
+      "css": ".ds-pagination { display:flex; align-items:center; justify-content:center; gap:4px; padding:16px; border-radius:10px; background:#293338; font-family:'Quicksand',ui-rounded,system-ui,sans-serif; } .ds-pagination button { min-width:34px; height:34px; padding:0 10px; border:0; border-radius:999px; background:transparent; color:#c9dae3; font:600 13px 'Quicksand',ui-rounded,system-ui,sans-serif; cursor:pointer; } .ds-pagination .quick { padding:0 12px; background:#42525c; } .ds-pagination .is-active { background:#85ccf4; color:#121b21; font-weight:700; box-shadow:0 2px 8px rgba(80,170,230,.24); } .ds-pagination span { width:24px; text-align:center; color:#b2c6d2; font-size:13px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Same Club, Different Room",
+    "overview": "Nagoya's UI follows osu!web's operating model closely because community members already know it: a global task bar over a crisp four-panel artwork collage, a compact theme-tinted page header with integrated section tabs, tinted content blocks, cover-led beatmap cards, dense rounded ranking rows, compact fixed-column score bands and soft pagination. Nagoya's own identity comes from the owner-supplied circular nagoya logo, a Quicksand + Nunito rounded pairing, CSS grade medals with Font Awesome category icons, Font Awesome Free interface/ruleset/mod icons and DiceBear Lorelei avatars. Each section supplies a single hue plus saturation and pinned lightness; every surface, text tint, header block, hover, selected state, indicator and control is derived from that hue using the same HSL roles. The page is never a neutral near-black shell with one coloured accent.",
+    "keyCharacteristics": [
+      "One --hue, --surf-s, --d-s and --pinned-l per section drives the complete surface and text family.",
+      "Layered tinted HSL surfaces b6–b1 and stronger header tints d4/d3 with independently tuned per-theme saturation.",
+      "Intentional rounded pairing: Quicksand display/numerals and Nunito body/metadata/table headings, 10–21px, no monospace and no uppercase table headers.",
+      "Crisp authorized cover art with darkened cover bleed behind beatmap text and a four-panel hero collage with layered theme tint.",
+      "Gameplay colours (status, difficulty, grade, mods) and fixed accuracy gold reserved for gameplay data.",
+      "Soft 6–10px radii, pill controls, no visible card borders, shadow only on floating layers and hover."
+    ],
+    "rules": [
+      {
+        "name": "The Full-Inheritance Rule",
+        "body": "A theme changes surfaces, text tints, interactive backgrounds and accents together. Never leave components on one shared neutral grey while only swapping the accent.",
+        "section": "colors"
+      },
+      {
+        "name": "The Gameplay-Only Rule",
+        "body": "Status, difficulty, grade, mod and accuracy colours never stand in for section decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The No-Costume Rule",
+        "body": "No monospace, no uppercase table headers, no letterspaced micro-labels except mandatory compact status pills.",
+        "section": "typography"
+      },
+      {
+        "name": "The External-Icon Rule",
+        "body": "All interface, ruleset, grade and mod icons come from Font Awesome Free (CC BY 4.0); no custom hand-drawn icon paths.",
+        "section": "icons"
+      }
+    ],
+    "dos": [
+      "Do derive every surface, text tint and interactive background from the section hue.",
+      "Do pair Quicksand (display, interactive labels, numerals) with Nunito (body, metadata, table headings) at 10px or larger.",
+      "Do use the owner-supplied nagoya-logo.svg unchanged in navigation and favicon.",
+      "Do use Font Awesome Free for every interface, ruleset, grade-category and mod icon with recorded attribution.",
+      "Do lead beatmap cards with authorized cover artwork and keep metadata hierarchy title/status → artist → mapper → rulesets/difficulty.",
+      "Do keep rows soft, individually spaced, free of visible grid borders and free of nested horizontal scroll.",
+      "Do credit every external asset and keep synthetic fixtures labelled."
+    ],
+    "donts": [
+      "Don't leave components on a shared near-black neutral grey across section themes.",
+      "Don't add decorative waveforms, numbering, artificial album artwork, invented mascots or unrelated visual philosophies.",
+      "Don't use uppercase table headers, monospace decoration, enterprise outlined controls or excessive labels.",
+      "Don't duplicate difficulty information in beatmap cards or show raw stat labels inside every score row.",
+      "Don't imitate osu!web's logo, pink brand, fonts, rank SVGs, cover images or exact interface.",
+      "Don't hand-author interface, ruleset, mod or grade icons.",
+      "Don't proceed to homepage or full-site implementation before approval."
+    ]
+  }
+}

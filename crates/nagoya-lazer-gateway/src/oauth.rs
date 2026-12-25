@@ -105,6 +105,10 @@ pub struct LazerGatewayState {
     /// News service (v0.8.0); `None` keeps `GET /api/v2/news` answering
     /// the honest empty listing.
     pub news: Option<Arc<nagoya_core::NewsService>>,
+    /// Media service (v0.10.0); `None` disables media upload/retrieval.
+    pub media: Option<Arc<nagoya_core::MediaService>>,
+    /// Ranking history service (v0.10.0); `None` disables the history API.
+    pub rank_history: Option<Arc<nagoya_core::RankHistoryService>>,
     /// Trusted reverse-proxy ranges for client IP extraction (v0.9.0).
     /// When the direct peer is a trusted proxy, `X-Forwarded-For` is
     /// honored; otherwise forwarding headers are ignored (anti-spoofing).
@@ -153,6 +157,8 @@ impl LazerGatewayState {
             ),
             registration_enabled: true,
             news: None,
+            media: None,
+            rank_history: None,
             trusted_proxies: nagoya_auth::TrustedProxies::default(),
             cookie_secure: true,
         }
@@ -256,6 +262,19 @@ impl LazerGatewayState {
     /// listings, v0.8.0).
     pub fn with_news(mut self, news: Arc<nagoya_core::NewsService>) -> Self {
         self.news = Some(news);
+        self
+    }
+
+    /// Attach the media service (enables media uploads, retrieval and
+    /// artwork attachments, v0.10.0).
+    pub fn with_media(mut self, media: Arc<nagoya_core::MediaService>) -> Self {
+        self.media = Some(media);
+        self
+    }
+
+    /// Attach the ranking history service (v0.10.0).
+    pub fn with_rank_history(mut self, rank_history: Arc<nagoya_core::RankHistoryService>) -> Self {
+        self.rank_history = Some(rank_history);
         self
     }
 

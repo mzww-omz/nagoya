@@ -65,7 +65,9 @@ fn document() -> Value {
             {"name": "beatmaps", "description": "Beatmap and beatmapset browsing"},
             {"name": "multiplayer", "description": "Multiplayer room discovery"},
             {"name": "news", "description": "Announcements and news"},
-            {"name": "social", "description": "Reports and notifications"}
+            {"name": "social", "description": "Reports, notifications, friends, blocks and mutes"},
+            {"name": "media", "description": "Media uploads, artwork and immutable delivery (v0.10.0)"},
+            {"name": "moderation", "description": "Moderator-only news management and artwork tools (v0.10.0)"}
         ],
         "paths": {
             "/api/v2/status": {
@@ -132,6 +134,20 @@ fn document() -> Value {
                     "responses": err_responses(ok("Score listing", json!({"type": "array", "items": {"$ref": "#/components/schemas/Score"}})))
                 }
             },
+            "/api/v2/users/{user}/rank-history/{mode}": {
+                "get": {
+                    "tags": ["users"],
+                    "summary": "Historical ranking snapshots (v0.10.0)",
+                    "description": "Public chronological (oldest first) snapshots collected by the ranking-history background task. Restricted users answer 404; periods before collection began are never fabricated. `since` filters by unix seconds; `limit` defaults to 365 (max 1000).",
+                    "parameters": [
+                        {"name": "user", "in": "path", "required": true, "schema": {"type": "string"}},
+                        {"name": "mode", "in": "path", "required": true, "schema": {"type": "string", "enum": ["osu", "taiko", "fruits", "mania"]}},
+                        {"name": "since", "in": "query", "schema": {"type": "integer", "description": "Lower bound (unix seconds)"}},
+                        {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 365}}
+                    ],
+                    "responses": err_responses(ok("Rank history", json!({"$ref": "#/components/schemas/RankHistoryResponse"})))
+                }
+            },
             "/api/v2/search": {
                 "get": {
                     "tags": ["users"],
@@ -172,9 +188,12 @@ fn document() -> Value {
                 "get": {
                     "tags": ["beatmaps"],
                     "summary": "Search beatmapsets",
-                    "description": "Provider-backed beatmapset search with cursor[offset] pagination; 404 when no beatmapset provider is configured.",
+                    "description": "Provider-backed beatmapset search with text/ruleset/status filters, supported sort orders (title, artist, creator, difficulty, ranked, updated) and cursor[offset] pagination; unsupported filters/sorts fail closed with an empty list; 404 when no beatmapset provider is configured.",
                     "parameters": [
                         {"name": "q", "in": "query", "schema": {"type": "string"}},
+                        {"name": "m", "in": "query", "description": "Ruleset integer (−1 any, 0 osu, 1 taiko, 2 catch, 3 mania)", "schema": {"type": "integer"}},
+                        {"name": "s", "in": "query", "description": "Status category (any, ranked, qualified, loved, pending, wip, graveyard, leaderboard, favourites)", "schema": {"type": "string"}},
+                        {"name": "sort", "in": "query", "description": "Honest sort order (relevance, title, artist, creator, difficulty, ranked, updated); other orderings fail closed", "schema": {"type": "string"}},
                         {"name": "cursor[offset]", "in": "query", "schema": {"type": "integer"}}
                     ],
                     "responses": err_responses(ok("Beatmapset search results", json!({"type": "object"})))
@@ -222,6 +241,194 @@ fn document() -> Value {
                     "responses": err_responses(ok("Room details", json!({"$ref": "#/components/schemas/Room"})))
                 }
             },
+            "/api/v2/rooms/{id}/matches": {
+                "get": {
+                    "tags": ["multiplayer"],
+                    "summary": "Room match history (v0.10.0)",
+                    "description": "Durable match results for a room (newest first, bounded to 20). Public rooms are visible anonymously; private rooms answer 404 to non-participants and moderators. Returns an honest empty list when no matches were recorded.",
+                    "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+                    "responses": err_responses(ok("Room matches", json!({"type": "object", "properties": {"matches": {"type": "array", "items": {"$ref": "#/components/schemas/RoomMatch"}}}})))
+                }
+            },
+            "/api/v2/friends": {
+                "get": {
+                    "tags": ["social"],
+                    "summary": "List friends (v0.10.0 web session support)",
+                    "description": "Bearer token or HttpOnly web session cookie. Own relationships only.",
+                    "responses": err_responses(ok("Friend relations", json!({"type": "array", "items": {"$ref": "#/components/schemas/Relation"}})))
+                },
+                "post": {
+                    "tags": ["social"],
+                    "summary": "Add a friend",
+                    "description": "target query parameter (or body). Cookie-authenticated writes require X-CSRF-Token.",
+                    "parameters": [{"name": "target", "in": "query", "schema": {"type": "integer"}}],
+                    "responses": err_responses(ok("Friend relation", json!({"type": "object"})))
+                }
+            },
+            "/api/v2/friends/{id}": {
+                "delete": {
+                    "tags": ["social"],
+                    "summary": "Remove a friend",
+                    "description": "Cookie-authenticated writes require X-CSRF-Token. 204 on success, 404 when absent.",
+                    "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+                    "responses": err_responses(json!({"204": {"description": "Removed"}}))
+                }
+            },
+            "/api/v2/blocks": {
+                "get": {
+                    "tags": ["social"],
+                    "summary": "List blocked players",
+                    "description": "Bearer token or web session cookie.",
+                    "responses": err_responses(ok("Block relations", json!({"type": "array", "items": {"$ref": "#/components/schemas/Relation"}})))
+                },
+                "post": {
+                    "tags": ["social"],
+                    "summary": "Block a player",
+                    "description": "target query/body parameter. Cookie-authenticated writes require X-CSRF-Token.",
+                    "parameters": [{"name": "target", "in": "query", "schema": {"type": "integer"}}],
+                    "responses": err_responses(ok("Block relation", json!({"type": "object"})))
+                }
+            },
+            "/api/v2/blocks/{id}": {
+                "delete": {
+                    "tags": ["social"],
+                    "summary": "Unblock a player",
+                    "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+                    "responses": err_responses(json!({"204": {"description": "Removed"}}))
+                }
+            },
+            "/api/v2/mutes": {
+                "get": {
+                    "tags": ["social"],
+                    "summary": "List muted players (v0.10.0 Nagoya-defined)",
+                    "description": "Bearer token or web session cookie.",
+                    "responses": err_responses(ok("Mute relations", json!({"type": "array", "items": {"$ref": "#/components/schemas/Relation"}})))
+                },
+                "post": {
+                    "tags": ["social"],
+                    "summary": "Mute a player's channel messages",
+                    "description": "target query/body parameter. Cookie-authenticated writes require X-CSRF-Token.",
+                    "parameters": [{"name": "target", "in": "query", "schema": {"type": "integer"}}],
+                    "responses": err_responses(ok("Mute relation", json!({"type": "object"})))
+                }
+            },
+            "/api/v2/mutes/{id}": {
+                "delete": {
+                    "tags": ["social"],
+                    "summary": "Unmute a player",
+                    "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+                    "responses": err_responses(json!({"204": {"description": "Removed"}}))
+                }
+            },
+            "/api/v2/media/{id}/{variant}": {
+                "get": {
+                    "tags": ["media"],
+                    "summary": "Deliver a public media variant",
+                    "description": "Public immutable variant delivery (`original` or `thumb`). Validated and re-encoded images only (JPEG/PNG), served with long-lived Cache-Control, ETag and 304 support, X-Content-Type-Options: nosniff. IDs are server-assigned; client filenames are never paths.",
+                    "parameters": [
+                        {"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "minimum": 1}},
+                        {"name": "variant", "in": "path", "required": true, "schema": {"type": "string", "enum": ["original", "thumb"]}}
+                    ],
+                    "responses": {
+                        "200": {"description": "Image bytes (image/jpeg or image/png)", "headers": {"Cache-Control": {"schema": {"type": "string"}}, "ETag": {"schema": {"type": "string"}}}, "content": {"image/jpeg": {}, "image/png": {}}},
+                        "304": {"description": "Not modified (If-None-Match matches)"},
+                        "404": {"description": "Unknown media asset/variant or media not configured"}
+                    }
+                }
+            },
+            "/api/v2/auth/avatar": {
+                "post": {
+                    "tags": ["media"],
+                    "summary": "Upload or replace own avatar",
+                    "description": "Multipart field `file` (JPEG/PNG/WebP; default 8 MiB limit). Decoded-image validation, metadata stripping, EXIF/GPS removal, re-encode to JPEG/PNG, resize to 512×512 max and 128px thumbnail. Bearer or web cookie (cookie writes require X-CSRF-Token). Replaces the previous asset and cleans it up when unreferenced.",
+                    "requestBody": {"required": true, "content": {"multipart/form-data": {"schema": {"type": "object", "properties": {"file": {"type": "string", "format": "binary"}}}}}},
+                    "responses": err_responses(ok("Avatar updated", json!({"$ref": "#/components/schemas/MediaUploadResult"})))
+                },
+                "delete": {
+                    "tags": ["media"],
+                    "summary": "Remove own avatar (restore initials fallback)",
+                    "description": "Bearer or web cookie (cookie writes require X-CSRF-Token).",
+                    "responses": err_responses(ok("Avatar removed", json!({"type": "object", "properties": {"avatar_url": {"type": "string", "nullable": true}}})))
+                }
+            },
+            "/api/v2/auth/profile-cover": {
+                "post": {
+                    "tags": ["media"],
+                    "summary": "Upload or replace own profile cover",
+                    "description": "Multipart field `file` (JPEG/PNG/WebP). Stored at up to 1600×1200 with 640px thumbnail; metadata stripped. Bearer or web cookie (cookie writes require X-CSRF-Token).",
+                    "requestBody": {"required": true, "content": {"multipart/form-data": {"schema": {"type": "object", "properties": {"file": {"type": "string", "format": "binary"}}}}}},
+                    "responses": err_responses(ok("Profile cover updated", json!({"$ref": "#/components/schemas/MediaUploadResult"})))
+                },
+                "delete": {
+                    "tags": ["media"],
+                    "summary": "Remove own profile cover (restore gradient fallback)",
+                    "responses": err_responses(ok("Profile cover removed", json!({"type": "object", "properties": {"profile_cover_url": {"type": "string", "nullable": true}}})))
+                }
+            },
+            "/api/v2/mod/beatmapsets/{set_id}/cover": {
+                "post": {
+                    "tags": ["moderation"],
+                    "summary": "Upload/replace beatmapset cover (moderator only)",
+                    "description": "Multipart `file` (image) or `archive` (bounded `.osz`/zip: max 512 entries, 8 MiB per file; traversal/absolute names rejected). Validates the beatmapset exists, stores up to 1024×1024 with 256px thumbnail, decorates beatmapset JSON with `covers`. Cookie writes require X-CSRF-Token.",
+                    "parameters": [{"name": "set_id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+                    "requestBody": {"required": true, "content": {"multipart/form-data": {"schema": {"type": "object", "properties": {"file": {"type": "string", "format": "binary"}, "archive": {"type": "string", "format": "binary"}}}}}},
+                    "responses": err_responses(ok("Beatmap cover updated", json!({"$ref": "#/components/schemas/MediaUploadResult"})))
+                },
+                "delete": {
+                    "tags": ["moderation"],
+                    "summary": "Remove beatmapset cover (moderator only)",
+                    "parameters": [{"name": "set_id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+                    "responses": err_responses(ok("Beatmap cover removed", json!({"type": "object"})))
+                }
+            },
+            "/api/v2/mod/news": {
+                "get": {
+                    "tags": ["moderation"],
+                    "summary": "List all news posts including drafts (moderator only)",
+                    "parameters": [
+                        {"name": "limit", "in": "query", "schema": {"type": "integer"}},
+                        {"name": "before_published_at", "in": "query", "schema": {"type": "integer"}},
+                        {"name": "before_id", "in": "query", "schema": {"type": "integer"}}
+                    ],
+                    "responses": err_responses(ok("Admin news listing", json!({"type": "object", "properties": {"posts": {"type": "array", "items": {"$ref": "#/components/schemas/AdminNewsPost"}}}})))
+                },
+                "post": {
+                    "tags": ["moderation"],
+                    "summary": "Create a draft or published news post (moderator only)",
+                    "description": "JSON body {title, slug?, body (safe Markdown), visible}. Cookie writes require X-CSRF-Token. 409 on duplicate slug.",
+                    "responses": err_responses(json!({"201": {"description": "Created", "content": json_content(json!({"$ref": "#/components/schemas/AdminNewsPost"}))}}))
+                }
+            },
+            "/api/v2/mod/news/{id}": {
+                "put": {
+                    "tags": ["moderation"],
+                    "summary": "Edit/publish/unpublish a news post (moderator only)",
+                    "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+                    "responses": err_responses(ok("Updated post", json!({"$ref": "#/components/schemas/AdminNewsPost"})))
+                },
+                "delete": {
+                    "tags": ["moderation"],
+                    "summary": "Delete a news post (moderator only)",
+                    "description": "Unreferenced artwork is cleaned up. 204 on success.",
+                    "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+                    "responses": err_responses(json!({"204": {"description": "Deleted"}}))
+                }
+            },
+            "/api/v2/mod/news/{id}/artwork": {
+                "post": {
+                    "tags": ["moderation"],
+                    "summary": "Upload/replace news artwork (moderator only)",
+                    "description": "Multipart field `file` (JPEG/PNG/WebP). Stored at up to 1600×1200 with 640px thumbnail; metadata stripped.",
+                    "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+                    "responses": err_responses(ok("Artwork updated", json!({"$ref": "#/components/schemas/MediaUploadResult"})))
+                },
+                "delete": {
+                    "tags": ["moderation"],
+                    "summary": "Remove news artwork (moderator only)",
+                    "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+                    "responses": err_responses(ok("Artwork removed", json!({"type": "object"})))
+                }
+            },
             "/api/v2/news": {
                 "get": {
                     "tags": ["news"],
@@ -266,8 +473,16 @@ fn document() -> Value {
                 "get": {
                     "tags": ["social"],
                     "summary": "Notification bundle",
-                    "description": "Bearer authentication required. Includes unread_count and the realtime socket URL when configured.",
+                    "description": "Bearer token or HttpOnly web session cookie. Includes has_more, unread_count and the realtime socket URL when configured.",
                     "responses": err_responses(ok("Notification bundle", json!({"type": "object"})))
+                }
+            },
+            "/api/v2/notifications/mark-read": {
+                "post": {
+                    "tags": ["social"],
+                    "summary": "Acknowledge notifications",
+                    "description": "Body {ids: [...]} marks those notifications read; an empty body marks all read. Bearer token or web session cookie (cookie writes require X-CSRF-Token). 204 on success.",
+                    "responses": err_responses(json!({"204": {"description": "Acknowledged"}}))
                 }
             }
         },
@@ -330,7 +545,9 @@ fn document() -> Value {
                         "id": {"type": "integer"},
                         "username": {"type": "string"},
                         "is_online": {"type": "boolean"},
-                        "statistics": {"type": "object"}
+                        "avatar_url": {"type": "string", "description": "Same-origin /api/v2/media/{id}/thumb when uploaded, otherwise legacy placeholder"},
+                        "cover": {"type": "object", "description": "Profile cover with media URL when uploaded"},
+                        "statistics": {"type": "object", "description": "Includes grade_counts (all eligible scores), country_rank and maximum_combo when available"}
                     }
                 },
                 "Score": {
@@ -350,7 +567,44 @@ fn document() -> Value {
                         "id": {"type": "integer"},
                         "name": {"type": "string"},
                         "category": {"type": "string"},
-                        "participant_count": {"type": "integer"}
+                        "participant_count": {"type": "integer"},
+                        "participants": {"type": "array", "items": {"$ref": "#/components/schemas/RoomParticipant"}, "description": "Full roster on room details (v0.10.0)"}
+                    }
+                },
+                "RoomParticipant": {
+                    "type": "object",
+                    "properties": {
+                        "user_id": {"type": "integer"},
+                        "username": {"type": "string"},
+                        "user": {"$ref": "#/components/schemas/User"},
+                        "slot": {"type": "integer"},
+                        "readiness": {"type": "string"},
+                        "team": {"type": "string"},
+                        "mods": {"type": "array", "items": {"type": "string"}},
+                        "connected": {"type": "boolean"}
+                    }
+                },
+                "RoomMatch": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "integer"},
+                        "room_id": {"type": "integer"},
+                        "room_name": {"type": "string"},
+                        "ruleset": {"type": "string"},
+                        "beatmap_id": {"type": "integer", "nullable": true},
+                        "team_mode": {"type": "string"},
+                        "win_condition": {"type": "string"},
+                        "started_at": {"type": "string", "format": "date-time"},
+                        "ended_at": {"type": "string", "format": "date-time"},
+                        "entries": {"type": "array", "items": {"type": "object"}}
+                    }
+                },
+                "Relation": {
+                    "type": "object",
+                    "properties": {
+                        "target_id": {"type": "integer"},
+                        "relation_type": {"type": "string", "enum": ["friend", "block", "mute"]},
+                        "mutual": {"type": "boolean"}
                     }
                 },
                 "NewsPost": {
@@ -363,7 +617,64 @@ fn document() -> Value {
                         "preview": {"type": "string"},
                         "published_at": {"type": "string", "format": "date-time"},
                         "updated_at": {"type": "string", "format": "date-time"},
-                        "content_markdown": {"type": "string", "description": "Single-post responses only"}
+                        "content_markdown": {"type": "string", "description": "Single-post responses only"},
+                        "artwork_url": {"type": "string", "description": "Original news artwork media URL when attached (v0.10.0)"},
+                        "artwork_thumb_url": {"type": "string", "description": "Thumbnail news artwork media URL when attached (v0.10.0)"}
+                    }
+                },
+                "AdminNewsPost": {
+                    "allOf": [
+                        {"$ref": "#/components/schemas/NewsPost"},
+                        {"type": "object", "properties": {
+                            "author_id": {"type": "integer"},
+                            "visible": {"type": "boolean"},
+                            "status": {"type": "string", "enum": ["draft", "published"]},
+                            "body": {"type": "string", "description": "Markdown body for editing"}
+                        }}
+                    ]
+                },
+                "RankHistoryPoint": {
+                    "type": "object",
+                    "properties": {
+                        "recorded_at": {"type": "integer", "description": "Unix seconds"},
+                        "global_rank": {"type": "integer", "minimum": 1},
+                        "pp": {"type": "number"},
+                        "ranked_score": {"type": "integer"},
+                        "accuracy": {"type": "number"}
+                    }
+                },
+                "RankHistoryResponse": {
+                    "type": "object",
+                    "properties": {
+                        "user_id": {"type": "integer"},
+                        "ruleset": {"type": "string", "enum": ["osu", "taiko", "fruits", "mania"]},
+                        "category": {"type": "string"},
+                        "partition": {"type": "string"},
+                        "points": {"type": "array", "items": {"$ref": "#/components/schemas/RankHistoryPoint"}}
+                    }
+                },
+                "MediaAsset": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "integer"},
+                        "kind": {"type": "string", "enum": ["avatar", "profile_cover", "beatmap_cover", "news_artwork"]},
+                        "format": {"type": "string", "enum": ["jpeg", "png"]},
+                        "width": {"type": "integer"},
+                        "height": {"type": "integer"},
+                        "byte_size": {"type": "integer"},
+                        "url": {"type": "string"},
+                        "thumb_url": {"type": "string"}
+                    }
+                },
+                "MediaUploadResult": {
+                    "type": "object",
+                    "properties": {
+                        "media": {"$ref": "#/components/schemas/MediaAsset"},
+                        "avatar_url": {"type": "string"},
+                        "profile_cover_url": {"type": "string"},
+                        "artwork_url": {"type": "string"},
+                        "artwork_thumb_url": {"type": "string"},
+                        "covers": {"type": "object"}
                     }
                 },
                 "NewsListing": {

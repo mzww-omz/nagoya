@@ -315,3 +315,59 @@ score submission contract (ADR-0005/ADR-0013).
   reason and timestamp.
 - State-changing moderation endpoints are CSRF-protected when
   cookie-authenticated.
+
+
+## Media, ranking history and community surfaces (v0.10.0)
+
+- **Decoded-image validation and resource bounds:** uploads accept only
+  JPEG/PNG/WebP signatures/format detection; the decoder receives explicit
+  dimension and allocation limits (`NAGOYA_MEDIA_MAX_SOURCE_PIXELS`,
+  source side 8192) in addition to the upload byte bound
+  (`NAGOYA_MEDIA_MAX_UPLOAD_BYTES`, default 8 MiB). Decoding/validation
+  failures answer 415/422; no partial metadata or blob survives a failed
+  upload.
+- **Metadata stripping:** every accepted image is re-encoded from decoded
+  pixels to a normalized JPEG (opaque) or PNG (alpha), removing EXIF/GPS
+  and all embedded metadata. Only JPEG/PNG are served; no SVG, HTML or
+  remote-URL image processing exists, eliminating SSRF/XSS image vectors.
+- **Path and filename safety:** client filenames/multipart field names are
+  never used for storage paths. Blob paths use server-assigned numeric IDs
+  + fixed variant/extension under the configured media root; writes use a
+  temp file in the target numeric directory + fsync + rename and reject
+  media ID 0. Deletions are confined to the numeric asset directory.
+- **Untrusted archives:** `.osz`/zip cover extraction is bounded (512
+  entries, 8 MiB per entry, upload byte bound) and performed in memory;
+  absolute paths, backslashes, drive prefixes, NULs, `.`/`..` components
+  and traversal are rejected; archive header consistency (local vs central
+  directory) is validated and no archive entry is ever written to disk.
+  The `zip` dependency is pinned to 9.10.1 (clears zip 2.6.1 RustSec
+  advisories; enforced by the CI dependency/license policy gate).
+- **Authorization:** avatar/profile-cover upload/removal changes only the
+  authenticated user's own references (bearer or HttpOnly cookie + CSRF for
+  cookie writes). Beatmap artwork and all `/api/v2/mod/news*` operations are
+  moderator-gated server-side by the shared social service; cookie writes
+  require CSRF. Public media retrieval is read-only by immutable ID/
+  variant; unreferenced assets are deleted, referenced assets are
+  protected by reference counting across all three ownership domains.
+- **Delivery hardening:** media responses set
+  `Cache-Control: public, max-age=31536000, immutable`, ETag/304 and
+  `X-Content-Type-Options: nosniff` with a fixed `image/jpeg` or
+  `image/png` content type. No user-controlled content types or redirects
+  are emitted.
+- **News content:** Markdown bodies are stored as text and rendered by the
+  web client's fixed escaping renderer (HTML is escaped first; only
+  headings, lists, blockquotes, code and safe http(s)/relative links are
+  converted). News management does not render HTML server-side.
+- **Community endpoints:** notification mark-read and friends/blocks/mutes
+  mutations accept web cookie sessions only with the CSRF double-submit
+  header; recipient/owner scoping is enforced by the social service.
+  Room details/participant roster and durable match results follow the
+  existing private-room visibility rules (404 to non-participants and
+  anonymous viewers); restricted profiles/players are omitted.
+- **Rank history:** snapshots exclude restricted accounts before rank
+  assignment; the public read endpoint treats restricted profiles as
+  nonexistent (404); only ranked non-restricted records are stored.
+- **Honest limitations:** per-user profile privacy and notification
+  preference settings are not implemented (no schema/API) and the UI says
+  so; operators must manage media directory permissions/backups and storage
+  growth; no S3 adapter exists in v0.10.0.

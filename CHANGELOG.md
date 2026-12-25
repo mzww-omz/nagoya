@@ -4,12 +4,187 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — `feat/v0.10.0` — "Media & Community" (2026-12-25)
+
+v0.10.0 builds on the approved web platform (`feat/web-rebuild`) and
+`fix/v0.9.1`. Full evidence:
+[docs/verification/v0.10.0-media-community.md](docs/verification/v0.10.0-media-community.md).
+
+### Added
+
+- **Media subsystem (P0, migration `0019_media.sql`)** — domain media types
+  (`nagoya-domain::media`), `MediaService` + `MediaRepository` /
+  `MediaBlobStore` ports (`nagoya-core::media`), memory/PostgreSQL metadata
+  adapters and `FileMediaBlobStore` / `MemoryMediaBlobStore`
+  (`nagoya-storage`). JPEG/PNG/WebP uploads are decoded with explicit
+  dimension/allocation limits, re-encoded to JPEG/PNG (stripping EXIF/GPS
+  and all embedded metadata), resized per kind with thumbnails, and stored
+  at server-assigned numeric paths using atomic temp+rename writes.
+  Bounded untrusted `.osz`/zip cover extraction (512 entries, 8 MiB entry,
+  traversal/absolute-name rejection). Public immutable delivery
+  `GET /api/v2/media/{id}/{variant}` with long-lived cache headers,
+  ETag/304 and `nosniff`. Reference-checked replacement/removal and bounded
+  orphan cleanup (`NAGOYA_MEDIA_DIR`, upload/pixel/grace environment
+  controls). Filesystem storage is the self-hosting default; optional
+  S3-compatible storage remains a documented future adapter (not needed
+  for mandatory-infrastructure-free self-hosting).
+- **Avatars and profile covers (P0)** — `POST|DELETE /api/v2/auth/avatar`
+  and `/api/v2/auth/profile-cover` (bearer or cookie + CSRF), persistent
+  user media references, `/api/v2/media/...` URLs in profile/API users,
+  default fallbacks preserved, and `ImageUploadField` with live canvas crop
+  preview, zoom/pan, upload progress/error states and refresh/remove in
+  `/settings` plus profile/public rendering everywhere `Avatar` is used.
+- **Beatmap artwork (P0)** — moderator `POST|DELETE
+  /api/v2/mod/beatmapsets/{set_id}/cover` (image or bounded archive),
+  beatmapset `covers` decoration across search/details/batch/score
+  includes/room events, `BeatmapCard` and detail hero rendering, and
+  startup import of authorized local `NAGOYA_BEATMAPS_DIR/<set_id>/cover.*`
+  or `cover.osz` artwork when a media directory is configured. No scraping
+  or remote fetching.
+- **Accurate player statistics (P1)** — all-score `grade_counts`
+  (SS/S/A/B/C/D/F across the whole bucket, not a best/latest sample),
+  true `maximum_combo`, and `country_rank` in profile statistics, via new
+  `ScoreRepository`/`RankingService` operations in memory and PostgreSQL.
+  Unsupported lifetime play time is omitted, never zero-filled.
+- **Rank history (P1, migration `0020_rank_history.sql`)** — periodic
+  background snapshots of ranked non-restricted players per ruleset with
+  idempotent composite-key storage, bounded retention pruning
+  (`NAGOYA_RANK_HISTORY_INTERVAL_SECS` default 3600,
+  `NAGOYA_RANK_HISTORY_RETENTION_DAYS` default 365), memory + PostgreSQL
+  adapters, public `GET /api/v2/users/{user}/rank-history/{mode}`, and a
+  compact themed SVG chart on profiles with honest pre-collection empty
+  state.
+- **Web notifications (P1)** — real notification bell popover and
+  `/notifications` page backed by the existing notification bundle:
+  unread badge/count, unread/read states, mark one/mark all read, links to
+  associated resources, session-aware loading and focus/poll refresh.
+  Existing notification endpoints accept web cookie sessions; cookie
+  mark-read writes are CSRF-protected. Lazer notifications WebSocket is
+  unchanged.
+- **Community & multiplayer web (P1)** — `/friends` page with player
+  search, add/remove friend, block/unblock, mute/unmute and an honest
+  privacy note; cookie + CSRF support on existing friends/blocks endpoints;
+  new `GET/POST /api/v2/mutes` and `DELETE /api/v2/mutes/{id}`; room details
+  include full `participants` roster (avatar, team, readiness, mods,
+  connection) respecting private-room visibility; new
+  `GET /api/v2/rooms/{id}/matches` reads existing durable match results;
+  multiplayer playlist cover thumbnails; moderation report/audit identity
+  enrichment.
+- **News management (P1)** — moderator endpoints under `/api/v2/mod/news`
+  (list including drafts, create draft/published, edit, publish/unpublish,
+  delete, artwork upload/remove), drafts via existing `visible = false`,
+  artwork attachment referencing media assets, public news JSON
+  `artwork_url`/`artwork_thumb_url`, artwork in `NewsCard` and article
+  view, and `/mod/news` management UI with safe Markdown preview using the
+  existing escaping renderer. Existing `publish-news` CLI and `NewNewsPost`
+  remain compatible.
+- **Archive dependency hardening** — bounded beatmap-archive extraction uses
+  `zip` 9.10.1 (clearing the zip 2.6.1 RustSec advisories) and validates
+  local/central header consistency before reading entries, in addition to
+  bounded sizes and traversal/name checks.
+- **OpenAPI/protocol documentation** — curated OpenAPI 3.0.3 extended with
+  all v0.10 web/media/moderation/social endpoints and schemas; ADR-0021
+  records the media/rank-history/community design.
+
+### Changed
+
+- User JSON adds `avatar_url` media URL (placeholder only when no uploaded
+  avatar exists) and profile `cover` media URL; profile `statistics` adds
+  `grade_counts`, `country_rank`, `maximum_combo`; news posts add optional
+  artwork URLs; room details add `participants`; beatmapset JSON gains
+  `covers` when artwork is attached.
+- Beatmap/room/score JSON cover decoration is added without changing
+  existing field names or client response shapes; unsupported/empty data
+  remains honest.
+- Search query parameters are URL-decoded server-side (fixes encoded
+  usernames from the web search box).
+- Web nav bell opens notifications (not news); user/mobile menus link
+  friends/notifications/news management; footer links friends.
+
+### Tests
+
+- Core media unit tests (normalization/resize/metadata stripping, corrupt
+  and oversized inputs, bounded archive extraction/traversal rejection).
+- Storage media service suite (avatar/cover/beatmap/news lifecycle,
+  reference cleanup, orphan sweep) and real PostgreSQL + filesystem
+  migration/lifecycle test.
+- Rank-history/statistics correctness tests (memory + real PostgreSQL):
+  all-score grade/combo aggregation, country rank/restricted exclusion,
+  idempotent snapshots, restricted-player exclusion before rank assignment,
+  retention pruning, reconnect persistence, API response and 404s.
+- Gateway HTTP tests for media auth/CSRF/ownership/ETag/304, invalid
+  images/archives, beatmap artwork decoration, news draft/publish/artwork
+  lifecycle, notification/friends/blocks/mutes cookie auth + CSRF.
+- Playwright E2E extended to 27 desktop/mobile tests covering avatar and
+  cover upload/replace/remove, profile stats/history, beatmap/news artwork,
+  notifications read states, friends/privacy controls, moderator news
+  management, media caching and responsive layouts.
+
+### Limitations (honest)
+
+- Optional S3-compatible storage adapter, per-user notification
+  preferences, per-user profile privacy settings and per-user media quotas
+  are not implemented in this milestone.
+- Lifetime play time is not stored and is not shown/zero-filled.
+- Rank history collection begins at deployment; earlier periods are never
+  fabricated.
+- Web notifications use on-open/focus/poll refresh (no new browser
+  WebSocket client); lazer keeps its existing notifications socket.
+
 ## [Unreleased] — `fix/v0.9.1` — "Verification & Reliability"
 
 v0.9.1 is a verification and defect-correction milestone on top of
 v0.9.0 (`feat/v0.9.0`, not yet merged). No client-facing game protocol
 contract was modified. Full evidence:
 [docs/verification/v0.9.1-verification.md](docs/verification/v0.9.1-verification.md).
+
+### Added
+
+- **Nagoya UI — reference-driven component gallery** — rebuilds the
+  rejected dashboard-like gallery in `web/prototype/` as a
+  seven-component review build following osu!web's design principles:
+  hue-derived tinted surfaces/text/header/state tokens for five section
+  themes with per-theme saturation and pinned-header lightness, cover-led
+  beatmap cards (six CC0 Art Institute of Chicago artworks), soft individual
+  ranking rows with flags and DiceBear Lorelei avatars, expressive grade
+  medals with Font Awesome category icons, fixed-column score bands,
+  integrated header tabs and soft pagination. Craftsmanship pass: intentional
+  Quicksand (display/numerals) + Nunito (body/meta) pairing; beatmap cards
+  now pair title/status on the head row, ruleset chips and sorted difficulty
+  dots on the foot row, and cover long-title, four-ruleset, nine-difficulty
+  and missing-cover fixtures; ranking rows use fixed table layout, aligned
+  columns, click/Enter/Space selection and no nested scroll; score rows hold
+  a fixed 132px mods segment and aligned accuracy/pp columns regardless of mod
+  count; the navigation hero uses a crisp four-panel cover collage with a
+  layered theme tint instead of heavy blur, and pins after 28px as a compact
+  solid theme-coloured bar (osu!web `nav2` behaviour). Brand logo is the
+  owner-supplied `~/Downloads/nagoya.svg`, committed unchanged as
+  `assets/img/nagoya-logo.svg` and used for navigation and favicon. All
+  interface, ruleset, mod and grade icons come from Font Awesome Free 6.7.2
+  Solid (CC BY 4.0; 33 icons, no hand-drawn paths); also uses self-hosted
+  Quicksand + Nunito (OFL), MIT flag SVGs and DiceBear Lorelei avatars
+  (CC0), fully credited in `web/prototype/assets/CREDITS.md`. No homepage,
+  backend calls or production SvelteKit changes; visual approval still
+  required. See `docs/research/web-design-direction.md`, `DESIGN.md` and
+  `web/prototype/README.md`.
+
+- **Production web frontend on the approved design system** — converts
+  the accepted gallery into reusable, typed Svelte 5 components under
+  `web/src/lib/components/` (`GlobalNav`, `CompactNav`, `PageHeader`,
+  `SectionTabs`, `RulesetTabs`, `Pagination`, `BeatmapCard`, `RankingRow`,
+  `ScoreRow`, `GradeIndicator`, `ModIndicator`, `DifficultyIndicator`,
+  `RulesetIndicator`, `PlayerIdentity`, `Avatar`, `CountryFlag`, `Icon`,
+  `StatePanel`, `NewsCard`, `RoomCard`) backed by frozen tokens in
+  `web/src/lib/styles/tokens.css`. Implements production pages for home,
+  player profiles, beatmap browser/details, global + country rankings,
+  multiplayer rooms, news listing/articles, login/registration, account
+  settings + sessions, moderation, server status and error routes using
+  real API data, HttpOnly cookie sessions/CSRF and honest empty/unavailable
+  states for capabilities the API does not provide (profile covers,
+  avatars, beatmap covers, rank history, playlist match history, image
+  artwork). Adds Playwright desktop/mobile E2E + visual-system assertions,
+  production screenshots in `web/screenshots/`, and keeps the approved
+  component gallery in `web/prototype/` as the regression reference.
 
 ### Fixed
 
@@ -45,6 +220,13 @@ contract was modified. Full evidence:
 
 ### Changed
 
+- **Beatmapset search sorting** — `GET /api/v2/beatmapsets/search` now
+  honors stored-metadata sort orders (`title`, `artist`, `creator`,
+  `difficulty`, `ranked`, `updated`, default/`relevance`) in the local and
+  mock set providers before pagination, and fails closed with an empty
+  result for orderings without stored data (`rating`, `plays`,
+  `favourites`, `nominations`) instead of echoing and ignoring `sort`.
+  OpenAPI and `docs/protocol/lazer.md` document the subset.
 - **Country rankings filter pushdown** — `?country=XX` filtering moved
   from the gateway layer into storage queries
   (`ScoreRepository::global_ranking_sorted_in_country`, memory +
@@ -64,6 +246,13 @@ contract was modified. Full evidence:
   remain NOT TESTED.
 - Web E2E: 19/19 scenarios PASS in headless Chromium against the live
   backend with PostgreSQL.
+- Production web frontend: 20/20 Playwright desktop/mobile E2E + visual-
+  system checks PASS against the real local backend + PostgreSQL 16.15
+  lab database; `npm run check` (0 errors/0 warnings), `npm run build`,
+  Impeccable detector (0 findings on `web/src` and `web/prototype`),
+  Rust fmt/clippy and affected-crate tests all pass. Screenshots and honest
+  API limitation inventory: `docs/verification/web-frontend.md`,
+  `web/screenshots/` and `web/README.md`.
 - Release readiness is **not established**: actual-client gaps remain
   (see the verification report).
 

@@ -232,7 +232,11 @@ The actual client discovers and imports beatmaps through:
 
 - `GET /api/v2/beatmapsets/search` — searching/browsing (ppy/osu
   `GetBeatmapSetSearchRequest`; category/featured-artist filters honored
-  honestly, `7316156`).
+  honestly, `7316156`). Sort orders backed by stored metadata are honored
+  honestly (`title`, `artist`, `creator`, `difficulty`, `ranked`,
+  `updated`, plus default/`relevance`); orderings without stored data
+  (`rating`, `plays`, `favourites`, `nominations`) fail closed with an
+  empty result list instead of silently returning unsorted data.
 - `GET /api/v2/beatmapsets/{id}` — set details; the response emits the
   field subset Nagoya can honor: difficulty attributes (`drain`/`cs`/
   `accuracy`/`ar`, parsed from the .osu `[Difficulty]` section),
@@ -255,7 +259,12 @@ The actual client discovers and imports beatmaps through:
   nested beatmapset metadata (v0.7.0 follow-up; needed for multiplayer
   room/playlist beatmap rendering).
 - `GET /api/v2/beatmaps/{id}/scores` — leaderboards (`type=global` etc.);
-  rendered in the actual client after submission (v0.4.0).
+  rendered in the actual client after submission (v0.4.0). Read-only
+  authentication accepts a bearer token or the first-party web
+  platform's `nagoya_session` HttpOnly cookie (`web_auth::resolve_auth`,
+  no CSRF requirement for a safe GET). The viewer's personal best is
+  returned as `user_score` when present; no new response fields or
+  shape changes are introduced for game clients.
 
 Content source: the operator-configured local provider
 (`NAGOYA_BEATMAP_PROVIDER=local`, `NAGOYA_BEATMAPS_DIR`) serves the
@@ -422,8 +431,11 @@ viewer's real pin state for their own scores. Persistence: migration
 ### Multiplayer rooms — `GET /api/v2/rooms`, `GET /api/v2/rooms/{id}`
 
 Contract: osu-web `Multiplayer\RoomsController@index/@show` (bare array
-at the current API version; direct room object for show). Bearer
-required. Since v0.6.0 the endpoints are backed by the shared
+at the current API version; direct room object for show). Public with
+an optional viewer (bearer token or the web platform's
+`nagoya_session` HTTP-only cookie on read-only discovery/details);
+anonymous callers see public rooms, while a viewer personalizes
+private-room visibility. Since v0.6.0 the endpoints are backed by the shared
 `nagoya-multiplayer` service: discovery with `mode`/`status` filters
 (fail-closed on unknown values), details, private rooms hidden from
 non-participants. JSON shape per ppy/osu @ `88a1332` `Room.cs` and
@@ -515,6 +527,20 @@ keeps the pinned client's `GetNewsResponse` shape (`news_posts`,
 - Without a news service attached, the listing answers the pre-v0.8.0
   honest empty shape (actual-client verified with the pinned client).
 
+### Web session cookie on read-only client endpoints (web UI overhaul)
+
+The first-party web frontend authenticates with the HttpOnly
+`nagoya_session` cookie. Read-only game-client endpoints that need an
+optional or required viewer (`GET /api/v2/beatmaps/{id}/scores`, room
+discovery/details/leaderboard/events) accept that cookie as an
+alternative to `Authorization: Bearer` through
+`web_auth::resolve_optional_session` / `resolve_auth`. Bearer tokens
+keep precedence, invalid cookies resolve as anonymous where the viewer
+is optional (401 where authentication is required), and safe GET
+requests need no CSRF token. State-changing client endpoints
+(submissions, joins, closes, pins) still require bearer/CSRF-protected
+web endpoints — no auth weakening is introduced for mutations.
+
 ### Reports — `POST /api/v2/reports` (v0.8.0, bearer required)
 
 Client contract per ppy/osu-web @ `110e9d0` `ReportsController@store`
@@ -529,3 +555,218 @@ message ID. **Deviation:** Nagoya's report model stores a single
 reason text, so non-empty `comments` are appended to the reason
 separated by a blank line. Rate limiting is per reporter in the
 shared social service.
+
+## 9. Media, community and profile capabilities (v0.10.0)
+
+All endpoints in this section are **Nagoya-defined web contracts** unless
+marked as additive fields on an existing client contract. JSON errors use
+`{"error": "<message>"}`. Machine-readable definitions are in
+`GET /api/v2/openapi.json`. Auth is bearer or the HttpOnly web session
+cookie unless noted; cookie-authenticated state-changing requests require
+`X-CSRF-Token` (double-submit `nagoya_csrf` cookie).
+
+### 9.1 Media storage and delivery
+
+Architecture: ADR-0021. `MediaService` validates decoded image information,
+strips metadata by re-encoding, resizes/generates thumbnails, stores typed
+metadata (migration `0019_media.sql`) and blob bytes in the configured
+filesystem store (`NAGOYA_MEDIA_DIR`). Storage keys are derived only from
+server-assigned numeric media IDs (`{id}/original.{jpg|png}`,
+`{id}/thumb.{jpg|png}`); client filenames are never used.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/v2/media/{id}/{variant}` | public | Deliver immutable `original` or `thumb` (JPEG/PNG) |
+| POST | `/api/v2/auth/avatar` | own user (bearer/cookie+CSRF) | Upload/replace avatar (`multipart` field `file`) |
+| DELETE | `/api/v2/auth/avatar` | own user | Remove avatar, restore initials fallback |
+| POST | `/api/v2/auth/profile-cover` | own user | Upload/replace profile cover (`file`) |
+| DELETE | `/api/v2/auth/profile-cover` | own user | Remove cover, restore gradient fallback |
+| POST | `/api/v2/mod/beatmapsets/{set_id}/cover` | moderator + CSRF | Upload/replace beatmap cover (`file` image or `archive` `.osz`/zip) |
+| DELETE | `/api/v2/mod/beatmapsets/{set_id}/cover` | moderator + CSRF | Remove beatmap cover |
+
+Upload rules and limits:
+
+- Accepted input: JPEG, PNG, WebP. Output is always normalized JPEG (opaque)
+  or PNG (alpha); SVG/GIF/BMP/other formats are rejected (`415`), corrupt
+  images `422`.
+- Default upload/archive bound: 8 MiB (`NAGOYA_MEDIA_MAX_UPLOAD_BYTES`);
+  decoded source limit 24,000,000 pixels (`NAGOYA_MEDIA_MAX_SOURCE_PIXELS`)
+  and 8192 px side. Per-kind stored/thumbnail bounds: avatar 512×512 / 128;
+  profile cover & news artwork 1600×1200 / 640; beatmap cover 1024×1024 /
+  256.
+- Re-encoding strips EXIF/GPS and all embedded metadata.
+- `.osz`/zip extraction is in-memory and bounded: max 512 entries, max 8 MiB
+  per entry, upload bound enforced; traversal/absolute/backslash/drive/NUL
+  names reject the archive (`422`). No remote URL fetching exists.
+- Responses: avatar upload returns `{avatar_url: "/api/v2/media/{id}/thumb",
+  media: MediaAsset}`; profile cover returns
+  `{profile_cover_url: "/api/v2/media/{id}/original", media}`; beatmap cover
+  returns `{beatmapset_id, covers, media}`; news artwork returns
+  `{post, artwork_url, artwork_thumb_url, media}`. `MediaAsset` fields:
+  `id`, `kind` (`avatar`/`profile_cover`/`beatmap_cover`/`news_artwork`),
+  `format` (`jpeg`/`png`), `width`, `height`, `byte_size`, `url`,
+  `thumb_url`.
+- `DELETE` returns `{avatar_url: null}` / `{profile_cover_url: null}` /
+  `{beatmapset_id, covers: null}` / `{post, artwork_url: null,
+  artwork_thumb_url: null}`.
+- Replacement/removal deletes the previous asset only when no references
+  remain; the maintenance task sweeps unreferenced assets older than
+  `NAGOYA_MEDIA_ORPHAN_GRACE_SECS` (default 3600 s).
+- Media GET returns `Content-Type: image/jpeg|image/png`, `Cache-Control:
+  public, max-age=31536000, immutable`, `ETag`, `X-Content-Type-Options:
+  nosniff`, and `304` when `If-None-Match` matches. Unknown IDs/variants
+  return `404`; media unconfigured returns `503` for uploads and `404` for
+  retrieval.
+
+Additive JSON changes: user compact/profile objects return
+`avatar_url: "/api/v2/media/{id}/thumb"` when an avatar was uploaded (the
+legacy `https://a.ppy.sh/{id}` placeholder remains only when none exists)
+and `cover.url`/`cover.id` for uploaded profile covers. Beatmapset objects
+gain `covers` (`cover`, `cover@2x` original; `card`, `card@2x`, `list`,
+`slimcover`, `slimcover@2x` thumb) in search, details, batch lookup, score
+includes and room events when cover artwork exists. Existing fields keep
+their names/shapes.
+
+Local beatmap artwork import: when `NAGOYA_MEDIA_DIR` and
+`NAGOYA_BEATMAPS_DIR` are configured, startup scans numeric set directories
+for `cover.{jpg,jpeg,png,webp}` or `cover.osz` and imports missing covers
+through the media service. Existing covers are not overwritten. Only
+operator-supplied, authorized files are read; the server does not scrape or
+fetch remote artwork.
+
+### 9.2 Statistics and rank history
+
+Profile statistics (`GET /api/v2/users/{user}/{mode?}`) remain the same
+object with additive fields:
+
+```json
+{
+  "statistics": {
+    "global_rank": 7,
+    "country_rank": 2,
+    "pp": 82.21,
+    "ranked_score": 3737239,
+    "total_score": 3737239,
+    "play_count": 4,
+    "accuracy": 0.99037,
+    "grade_counts": {"ss": 3, "s": 0, "a": 1, "b": 0, "c": 0, "d": 0, "f": 0},
+    "maximum_combo": 62
+  }
+}
+```
+
+- `grade_counts` aggregates **all** stored scores in the
+  `(ruleset, Vanilla, Lazer)` bucket, normalized `ss` (X/XH), `s` (S/SH),
+  `a`, `b`, `c`, `d`, `f` (F/N); it is not a best/recent-sample estimate.
+- `maximum_combo` is the maximum stored combo in that bucket (omitted when
+  no scores exist); `country_rank` is the 1-based position within the
+  player's selected country using the same restricted-exclusion and
+  weighted-pp ordering as `?country=XX` rankings (omitted when the player
+  has no country or is unranked/restricted). `play_count`, accuracy,
+  ranked/total score remain the statistics-bucket values; lifetime play
+  time is not stored and is omitted rather than zero-filled.
+
+Rank history: `GET /api/v2/users/{user}/rank-history/{mode}` (public;
+`mode` is `osu|taiko|fruits|mania`; unknown ruleset `404`; restricted
+profiles `404`). Query `since` (unix seconds) and `limit` (1..=1000,
+default 365) bound the result; points are chronological (oldest first):
+
+```json
+{
+  "user_id": 15,
+  "ruleset": "osu",
+  "category": "vanilla",
+  "partition": "lazer",
+  "points": [
+    {"recorded_at": 1798191477, "global_rank": 1, "pp": 116.95,
+     "ranked_score": 3745432, "accuracy": 99.25}
+  ]
+}
+```
+
+Snapshots are recorded periodically by the server (first tick at startup;
+`NAGOYA_RANK_HISTORY_INTERVAL_SECS`, default 3600 s, minimum 60 s) for
+ranked (`weighted_pp > 0`) Vanilla/Lazer players of each ruleset, excluding
+restricted accounts before rank assignment. Migration
+`0020_rank_history.sql` uses the composite primary key
+`(user_id, ruleset, category, partition, recorded_at)` for idempotency and
+indexes the per-user query; rows older than
+`NAGOYA_RANK_HISTORY_RETENTION_DAYS` (default 365) are pruned each
+snapshot. History starts when collection begins; earlier periods are never
+backfilled or fabricated. Empty results return `200` with `points: []`.
+
+### 9.3 Notifications and relationships for web sessions
+
+Existing notification endpoints now accept web cookie sessions as well as
+bearer tokens: `GET /api/v2/notifications` returns the existing bundle
+(`has_more`, `notifications`, `unread_count`, optional
+`notification_endpoint`); `POST /api/v2/notifications/mark-read` accepts
+`{"ids": [...]}` to mark specific rows or `{}` to mark all, and requires
+`X-CSRF-Token` for cookie auth (`204` on success). The bundle remains the
+same persistence/service used by lazer; no second notification store was
+added. Web clients refresh on open/focus and poll every 30 seconds; the
+lazer notifications WebSocket is unchanged.
+
+Existing friends/blocks endpoints accept cookie auth and require CSRF on
+mutations (`GET/POST /api/v2/friends`, `DELETE /api/v2/friends/{id}`,
+`GET/POST /api/v2/blocks`, `DELETE /api/v2/blocks/{id}`). New Nagoya-defined
+mute endpoints expose the existing service relationship:
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/v2/mutes` | user | List muted relations (`{target_id, relation_type:"mute", mutual:false}`) |
+| POST | `/api/v2/mutes?target={id}` | user + CSRF | Mute a player's channel messages (`{user_relation: …}`) |
+| DELETE | `/api/v2/mutes/{id}` | user + CSRF | Unmute (`204`, `404` when absent) |
+
+The friends page uses these endpoints plus `GET /api/v2/search?mode=user`
+(query values are now URL-decoded). Blocks prevent direct messages and
+friend requests; mutes only filter that player's channel messages for the
+muter. Per-user profile privacy and notification preference toggles are
+not implemented yet; the UI states this honestly.
+
+### 9.4 Multiplayer web details and match history
+
+- `GET /api/v2/rooms/{id}` keeps the existing room JSON and adds
+  `participants` on room details: array of
+  `{user_id, username, user, slot, readiness, team, mods, connected}` for
+  non-restricted participants. Public rooms expose the roster to
+  authenticated and anonymous viewers; private-room visibility is
+  unchanged (404 to non-participants/anonymous). Empty/zero legacy mod
+  values are emitted as `mods: []`.
+- `GET /api/v2/rooms/{id}/matches` (public for public rooms; private-room
+  rules apply; `404` when unknown/private-hidden) returns
+  `{matches: [...]}` from the existing durable match-result repository,
+  newest first, bounded to 20. Each item includes `id`, `room_id`,
+  `room_name`, `ruleset`, `beatmap_id`, `team_mode`, `win_condition`,
+  `started_at`, `ended_at`, and `entries` with
+  `user_id`, `user` (compact user or null when restricted/unknown), `slot`,
+  `team`, `placement`, `readiness`, `mods`, and optional `score`
+  (`total_score`, `accuracy`, `max_combo`, `combo`, `misses`). Honest empty
+  list when no matches exist; no fabricated entries. Playlist rooms can
+  still answer `422` on the legacy realtime-only `/events` route while
+  `/matches` returns durable results.
+
+### 9.5 News management and artwork
+
+Public news JSON keeps the existing shape and adds `artwork_url` and
+`artwork_thumb_url` on posts with attached artwork (omitted otherwise).
+Moderator-only management endpoints (server-side moderator privilege;
+cookie writes require CSRF):
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v2/mod/news?limit=&before_published_at=&before_id=` | List all posts including drafts (each with `body`, `visible`, `status`) |
+| POST | `/api/v2/mod/news` | Create draft or published post: JSON `{title, slug?, body, visible}`; slug auto-generated from title when omitted; `201`; duplicate slug `409` |
+| PUT | `/api/v2/mod/news/{id}` | Edit content/slug/visibility: JSON `{title, slug, body, visible}`; publishing a draft sets `published_at` to now, editing a published post preserves publish time |
+| DELETE | `/api/v2/mod/news/{id}` | Delete post (`204`); unreferenced artwork is cleaned up |
+| POST | `/api/v2/mod/news/{id}/artwork` | Upload/replace artwork (`multipart` field `file`, JPEG/PNG/WebP; up to 1600×1200 + 640px thumb; metadata stripped) |
+| DELETE | `/api/v2/mod/news/{id}/artwork` | Remove artwork |
+
+Drafts (`visible: false`) are excluded from public `/api/v2/news` and
+year-sidebar listings but remain available to moderators. The existing
+`nagoya publish-news` CLI and `NewNewsPost` publish path remain compatible.
+Bodies remain stored Markdown; the web renderer escapes HTML first and
+supports only a fixed safe subset (headings, paragraphs, lists,
+blockquotes, fenced code, inline code, bold/italic, and http(s)/relative
+links with `rel="nofollow noopener noreferrer"`). No server-side HTML
+pipeline exists.

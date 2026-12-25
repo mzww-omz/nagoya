@@ -429,6 +429,7 @@ mod tests {
             statuses: None,
             featured_artist: None,
             set_ids: None,
+            sort: None,
             limit: 50,
             offset: 0,
         }

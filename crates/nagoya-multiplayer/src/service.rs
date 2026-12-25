@@ -622,6 +622,24 @@ impl MultiplayerService {
         Ok(room.snapshot())
     }
 
+    /// A room view for anonymous viewers of public rooms (participants
+    /// included; password redacted). Private rooms answer NotFound.
+    pub async fn get_room_view_anonymous(
+        &self,
+        room_id: RoomId,
+    ) -> Result<MultiplayerRoom, MultiplayerError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(room) = inner.rooms.get(&room_id) else {
+            return Err(MultiplayerError::NotFound);
+        };
+        if room.settings.is_private() {
+            return Err(MultiplayerError::NotFound);
+        }
+        let mut view = room.clone();
+        view.settings.password = None;
+        Ok(view)
+    }
+
     /// The full room state (slots included) for participants and
     /// moderators. Gateways render wire formats from this; the password
     /// is visible to participants per the community-verified stable

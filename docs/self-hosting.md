@@ -49,7 +49,10 @@ All configuration is via environment variables or CLI flags
 | `NAGOYA_CHAT_PM_FRIENDS_ONLY` | `true` | v0.3.0: direct messages require friendship |
 | `NAGOYA_CHAT_MESSAGE_MAX_LEN` / `NAGOYA_CHAT_HISTORY_LIMIT` | service defaults | Chat message length / history retention bounds |
 | `NAGOYA_MULTIPLAYER_MAX_ROOMS` / `NAGOYA_MULTIPLAYER_COUNTDOWN_SECS` / `NAGOYA_MULTIPLAYER_TICK_SECS` | `256` / `5` / `1` | Multiplayer room bound, match countdown, countdown sweeper interval |
-| `NAGOYA_AVATARS_DIR` | unset | Operator-provided avatar files served on the avatar host; unset = honest 404 |
+| `NAGOYA_AVATARS_DIR` | unset | Operator-provided avatar files served on the legacy avatar host; unset = honest 404 |
+| `NAGOYA_MEDIA_DIR` | unset | v0.10.0: writable local filesystem directory for user media (avatars, profile covers, beatmap covers, news artwork); unset disables media uploads/retrieval (honest 404/503) |
+| `NAGOYA_MEDIA_MAX_UPLOAD_BYTES` / `NAGOYA_MEDIA_MAX_SOURCE_PIXELS` / `NAGOYA_MEDIA_ORPHAN_GRACE_SECS` | `8388608` / `24000000` / `3600` | Upload/archive byte bound, decoded source-pixel guard and orphan grace period |
+| `NAGOYA_RANK_HISTORY_INTERVAL_SECS` / `NAGOYA_RANK_HISTORY_RETENTION_DAYS` | `3600` / `365` | v0.10.0 ranking snapshot cadence (min 60 s) and retention pruning window |
 
 Numeric settings are **validated at startup** (v0.8.0): malformed
 values abort with a clear error instead of silently falling back to
@@ -291,6 +294,40 @@ Registered accounts use the raw-password credential kind (web +
 lazer OAuth login); osu!stable login requires operator-provisioned
 stable-MD5 accounts (ADR-0005).
 
+## Media storage and ranking history (v0.10.0)
+
+- **Media directory**: set `NAGOYA_MEDIA_DIR` to a dedicated writable
+  directory, separate from application assets and replay storage. Blob
+  paths are derived from server-assigned numeric media IDs and normalized
+  formats; uploaded filenames are never used as paths. Back up this
+  directory together with PostgreSQL: metadata lives in `media_assets` /
+  user, beatmap-cover and news references (migration 0019), while bytes
+  live in the directory. Monitor disk usage; sizing is operator-managed
+  (no automatic quota/eviction yet). Deletion/replacement removes
+  unreferenced assets and the maintenance task sweeps old orphans after
+  the configured grace period. Serve media through Nagoya itself (the
+  public `/api/v2/media/...` responses carry immutable caching headers);
+  no CDN is required.
+- **No S3 dependency**: filesystem storage is the supported self-hosting
+  backend in v0.10.0. The `MediaBlobStore` port is the extension point
+  for future object-storage adapters.
+- **Beatmap artwork**: operators may supply authorized cover images or
+  `.osz` archives as `NAGOYA_BEATMAPS_DIR/<set_id>/cover.{jpg,jpeg,png,webp}`
+  or `cover.osz`; startup imports missing covers through the normal
+  validation bounds. Moderators can also upload/replace/remove covers from
+  the API/UI. The server never downloads or scrapes external artwork.
+- **Ranking history**: snapshots are recorded periodically into
+  `rank_history` (migration 0020) starting at deployment; earlier periods
+  are never backfilled. Retention pruning bounds growth
+  (`NAGOYA_RANK_HISTORY_RETENTION_DAYS`). Snapshot failures are logged and
+  do not affect live rankings.
+- **Uploads and CSRF**: avatars/profile covers accept bearer or web cookie
+  sessions; cookie writes require `X-CSRF-Token`. Beatmap/news artwork and
+  news management require moderator privileges enforced server-side.
+  Ensure your reverse proxy allows multipart uploads within the configured
+  bound (default 8 MiB; beatmap archive route allows up to 32 MiB body
+  limit and the service still enforces its own configured bound).
+
 ## News and announcements (v0.8.0)
 
 ```sh
@@ -305,7 +342,10 @@ stable-MD5 accounts (ADR-0005).
 Posts are served by `GET /api/v2/news` (lazer client contract shape)
 and the web platform. Bodies are markdown, emitted verbatim as
 `content_markdown`; see `docs/protocol/lazer.md` §8 for the documented
-deviations from osu-web.
+deviations from osu-web. Moderators can also manage drafts/published
+posts and artwork through `/api/v2/mod/news` and the web `/mod/news` page
+(v0.10.0); both reuse the same news service and require the moderator
+privilege.
 
 ## Container deployment (v0.8.0)
 
@@ -320,9 +360,12 @@ docker compose -f compose.example.yaml up -d
 ```
 
 The image contains only the `nagoya` binary; mount operator data
-(replays, avatars, beatmap content, OAuth client registry, and the
-optional legacy cipher helper for stable score submission) as
+(media directory, replays, beatmap content, OAuth client registry, and
+the optional legacy cipher helper for stable score submission) as
 volumes and set the corresponding `NAGOYA_*` variables. The example
+compose file mounts `nagoya-data` at `/home/nagoya/data` and points
+`NAGOYA_MEDIA_DIR` at `/home/nagoya/data/media`; the image creates that
+directory owned by the unprivileged runtime user. The example
 compose file binds to localhost — terminate TLS on your reverse
 proxy as described in the production checklist. Change all example
 credentials before any real deployment.

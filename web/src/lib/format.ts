@@ -56,3 +56,59 @@ export function formatPp(pp: number | null | undefined): string {
   if (pp === null || pp === undefined) return '—';
   return Math.round(pp).toLocaleString('en-US');
 }
+
+/** ISO timestamp → short relative-ish date label (e.g. "2 days ago"). */
+export function formatRelative(iso: string | undefined): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  const seconds = Math.round((Date.now() - date.getTime()) / 1000);
+  if (seconds < 60) return 'just now';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return formatDate(iso);
+}
+
+/** Unix seconds → localized date + time (session listings). */
+export function formatUnix(unix: number | null | undefined): string {
+  if (unix === null || unix === undefined) return '—';
+  const date = new Date(unix * 1000);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+/** Unix seconds → YYYY-MM-DD. */
+export function formatUnixDate(unix: number | null | undefined): string {
+  if (unix === null || unix === undefined) return '—';
+  return new Date(unix * 1000).toISOString().slice(0, 10);
+}
+
+/** Strip common markdown syntax for compact previews. */
+export function plainPreview(text: string | null | undefined, max = 220): string {
+  if (!text) return '';
+  const plain = text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[#>*_~-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return plain.length > max ? `${plain.slice(0, max - 1).trimEnd()}…` : plain;
+}
+
+/** Fixed decimals, or em dash. */
+export function formatFixed(value: number | null | undefined, digits = 2): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return '—';
+  return value.toFixed(digits);
+}

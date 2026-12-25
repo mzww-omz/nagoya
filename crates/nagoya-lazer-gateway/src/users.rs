@@ -298,16 +298,37 @@ async fn profile_response(
     // ruleset-keyed map — both from real stored PlayerStatistics.
     let default_ruleset = ruleset.unwrap_or(nagoya_domain::Ruleset::Osu);
     if let Some(ranking) = state.ranking.as_ref() {
+        let category = nagoya_domain::RankingCategory::Vanilla;
+        let partition = nagoya_domain::RankingPartition::Lazer;
         if let Ok(Some(stats)) = ranking
-            .player_statistics(
-                user.id,
-                default_ruleset,
-                nagoya_domain::RankingCategory::Vanilla,
-                nagoya_domain::RankingPartition::Lazer,
-            )
+            .player_statistics(user.id, default_ruleset, category, partition)
             .await
         {
-            body["statistics"] = crate::models::statistics_json(&stats);
+            let mut stats_json = crate::models::statistics_json(&stats);
+            if let Ok(extra) = ranking
+                .player_extra_statistics(user.id, default_ruleset, category, partition)
+                .await
+            {
+                stats_json["grade_counts"] = serde_json::json!({
+                    "ss": extra.grade_counts.ss,
+                    "s": extra.grade_counts.s,
+                    "a": extra.grade_counts.a,
+                    "b": extra.grade_counts.b,
+                    "c": extra.grade_counts.c,
+                    "d": extra.grade_counts.d,
+                    "f": extra.grade_counts.f,
+                });
+                if let Some(combo) = extra.maximum_combo {
+                    stats_json["maximum_combo"] = serde_json::json!(combo);
+                }
+            }
+            if let Ok(Some(country_rank)) = ranking
+                .country_rank(user.id, default_ruleset, category, partition)
+                .await
+            {
+                stats_json["country_rank"] = serde_json::json!(country_rank);
+            }
+            body["statistics"] = stats_json;
         }
     }
     body["statistics_rulesets"] = crate::models::statistics_rulesets_json(&state, user.id).await;
@@ -374,13 +395,14 @@ pub async fn search(
     let mut mode = String::new();
     let mut query = String::new();
     let mut page: u32 = 1;
-    for pair in raw.as_deref().unwrap_or("").split('&') {
-        let Some((key, value)) = pair.split_once('=') else {
-            continue;
-        };
-        match key {
-            "mode" => mode = value.to_owned(),
-            "query" => query = value.to_owned(),
+    // Decode percent-encoded/query-form values (usernames may contain
+    // characters encoded by the web client).
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(raw.as_deref().unwrap_or("")).unwrap_or_default();
+    for (key, value) in pairs {
+        match key.as_str() {
+            "mode" => mode = value,
+            "query" => query = value,
             "page" => page = value.parse().unwrap_or(1),
             _ => {}
         }
@@ -558,4 +580,77 @@ mod tests {
             .join("&");
         assert!(parse_lookup_ids(Some(&too_many)).is_err());
     }
+}
+
+/// Query parameters of `GET /api/v2/users/{user}/rank-history/{mode}`.
+#[derive(Debug, serde::Deserialize)]
+pub struct RankHistoryParams {
+    /// Optional lower bound (unix seconds); default returns the latest
+    /// points within the service limit.
+    since: Option<i64>,
+    /// Maximum points returned (1..=1000, default 365).
+    limit: Option<u32>,
+}
+
+/// `GET /api/v2/users/{user}/rank-history/{mode}` — persistent historical
+/// ranking snapshots for one player/ruleset (v0.10.0). Public; restricted
+/// accounts answer 404. Returns only points actually collected — periods
+/// before collection began are never fabricated.
+pub async fn get_user_rank_history(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path((lookup, mode)): Path<(String, String)>,
+    axum::extract::Query(params): axum::extract::Query<RankHistoryParams>,
+    RawQuery(raw): RawQuery,
+) -> Response {
+    let key_param = raw.as_deref().and_then(|raw| {
+        raw.split('&').find_map(|pair| {
+            let (k, v) = pair.split_once('=')?;
+            (k == "key").then(|| v.to_owned())
+        })
+    });
+    let key = match resolve_lookup(&lookup, key_param.as_deref()) {
+        Ok(key) => key,
+        Err(response) => return response,
+    };
+    let user = match find_profile_user(&state, &key).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(ruleset) = crate::models::ruleset_from_short_name(&mode) else {
+        return error_response(StatusCode::NOT_FOUND, "unknown ruleset");
+    };
+    let Some(history) = state.rank_history.as_ref() else {
+        return error_response(StatusCode::NOT_FOUND, "rank history is not configured");
+    };
+    let limit = params.limit.unwrap_or(365).clamp(1, 1000);
+    let points = match history.history(user.id, ruleset, params.since, limit).await {
+        Ok(points) => points,
+        Err(err) => {
+            debug!(%err, "rank history query failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let points_json: Vec<serde_json::Value> = points
+        .iter()
+        .map(|point| {
+            serde_json::json!({
+                "recorded_at": point.recorded_at.unix(),
+                "global_rank": point.global_rank,
+                "pp": point.pp,
+                "ranked_score": point.ranked_score,
+                "accuracy": point.accuracy,
+            })
+        })
+        .collect();
+    (
+        StatusCode::OK,
+        axum::Json(serde_json::json!({
+            "user_id": user.id.get(),
+            "ruleset": mode,
+            "category": "vanilla",
+            "partition": "lazer",
+            "points": points_json,
+        })),
+    )
+        .into_response()
 }

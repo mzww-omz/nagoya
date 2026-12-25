@@ -423,6 +423,20 @@ impl Storage {
         }
     }
 
+    fn media_repository(&self) -> Arc<dyn nagoya_core::MediaRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
+    fn rank_history_repository(&self) -> Arc<dyn nagoya_core::RankHistoryRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
     fn beatmap_cache(&self) -> Arc<dyn nagoya_beatmaps::BeatmapCache> {
         match self {
             Self::Memory(_) => Arc::new(MemoryBeatmapCache::new()),
@@ -437,6 +451,95 @@ impl Storage {
         match self {
             Self::Memory(_) => true,
             Self::Postgres(s) => s.ping().await.is_ok(),
+        }
+    }
+}
+
+/// Import authorized cover artwork from locally supplied beatmapset
+/// directories (`<set_id>/cover.{jpg,jpeg,png,webp}` or `cover.osz`).
+/// Image validation, archive bounds, metadata stripping and thumbnails are
+/// all enforced by the media service; existing covers are left untouched.
+async fn import_local_beatmap_covers(
+    media: &Arc<nagoya_core::MediaService>,
+    root: &std::path::Path,
+) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut set_dirs: Vec<(u64, std::path::PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let set_id = name.parse::<u64>().ok()?;
+            entry
+                .file_type()
+                .ok()
+                .filter(|kind| kind.is_dir())
+                .map(|_| (set_id, entry.path()))
+        })
+        .collect();
+    set_dirs.sort_by_key(|(id, _)| *id);
+    let max_bytes = media.config().max_upload_bytes;
+    for (set_id, dir) in set_dirs {
+        match media.beatmap_cover(set_id).await {
+            Ok(Some(_)) => continue,
+            Ok(None) => {}
+            Err(err) => {
+                warn!(%err, set_id, "beatmap cover lookup failed during local import");
+                continue;
+            }
+        }
+        let Ok(files) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut candidates: Vec<(u8, std::path::PathBuf)> = files
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                let stem = name.strip_prefix("cover.")?;
+                let rank = match stem {
+                    "jpg" | "jpeg" | "png" | "webp" => 0u8,
+                    "osz" | "zip" => 1u8,
+                    _ => return None,
+                };
+                entry
+                    .file_type()
+                    .ok()
+                    .filter(|kind| kind.is_file())
+                    .map(|_| (rank, entry.path()))
+            })
+            .collect();
+        candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let Some((rank, path)) = candidates.first() else {
+            continue;
+        };
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) if bytes.len() <= max_bytes => bytes,
+            Ok(_) => {
+                warn!(
+                    set_id,
+                    "local cover file exceeds the media upload bound; skipped"
+                );
+                continue;
+            }
+            Err(err) => {
+                warn!(%err, set_id, "local cover file read failed");
+                continue;
+            }
+        };
+        let result = if *rank == 1 {
+            media.set_beatmap_cover_from_archive(set_id, &bytes).await
+        } else {
+            media.set_beatmap_cover(set_id, &bytes).await
+        };
+        match result {
+            Ok(asset) => info!(
+                set_id,
+                media_id = asset.id.0,
+                "imported local beatmapset cover artwork"
+            ),
+            Err(err) => warn!(%err, set_id, "local beatmapset cover import rejected"),
         }
     }
 }
@@ -1247,6 +1350,16 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // Ranking service shared by the stable and lazer leaderboard
     // endpoints (v0.4.0 lazer; v0.4.2 stable).
     let ranking_service = Arc::new(nagoya_core::RankingService::new(storage.score_repository()));
+    let rank_history_service = Arc::new(nagoya_core::RankHistoryService::new(
+        ranking_service.clone(),
+        storage.rank_history_repository(),
+        storage.user_repository(),
+        nagoya_core::RankHistoryConfig {
+            retention_secs: (env_u64("NAGOYA_RANK_HISTORY_RETENTION_DAYS", 365, 1)? as i64)
+                .saturating_mul(86_400),
+        },
+    ));
+
     // Beatmapset provider for the discovery endpoints (v0.4.0) and the
     // stable filename-info contract (v0.4.2): only providers declaring
     // the sets port serve sets; other modes leave discovery disabled
@@ -1297,6 +1410,45 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         storage.news_repository(),
         storage.user_repository(),
     ));
+
+    // Media service (v0.10.0): typed media metadata + filesystem blob
+    // storage when NAGOYA_MEDIA_DIR is configured; unset disables media
+    // upload/retrieval honestly (404/503) and keeps default fallbacks.
+    let media_service: Option<Arc<nagoya_core::MediaService>> = match std::env::var(
+        "NAGOYA_MEDIA_DIR",
+    ) {
+        Ok(dir) => {
+            let blobs = nagoya_storage::FileMediaBlobStore::open(std::path::Path::new(&dir))
+                .map_err(|e| anyhow::anyhow!("invalid NAGOYA_MEDIA_DIR: {e}"))?;
+            let config = nagoya_core::MediaConfig {
+                max_upload_bytes: env_u64("NAGOYA_MEDIA_MAX_UPLOAD_BYTES", 8 * 1024 * 1024, 1024)?
+                    as usize,
+                max_source_pixels: env_u64("NAGOYA_MEDIA_MAX_SOURCE_PIXELS", 24_000_000, 10_000)?,
+                orphan_grace_secs: env_u64("NAGOYA_MEDIA_ORPHAN_GRACE_SECS", 3600, 0)? as i64,
+                ..nagoya_core::MediaConfig::default()
+            };
+            info!(%dir, max_upload_bytes = config.max_upload_bytes, "using the local filesystem media store");
+            Some(Arc::new(nagoya_core::MediaService::new(
+                storage.media_repository(),
+                storage.user_repository(),
+                storage.news_repository(),
+                Arc::new(blobs),
+                config,
+            )))
+        }
+        Err(_) => {
+            info!(
+                "NAGOYA_MEDIA_DIR unset: media uploads disabled (defaults/fallbacks remain active)"
+            );
+            None
+        }
+    };
+
+    if let Some(media) = &media_service {
+        if let Ok(dir) = std::env::var("NAGOYA_BEATMAPS_DIR") {
+            import_local_beatmap_covers(media, std::path::Path::new(&dir)).await;
+        }
+    }
 
     // Isolated legacy cipher provider (v0.4.3, ADR-0005): stable score
     // submission is enabled only when the Bouncy Castle helper binary is
@@ -1428,10 +1580,18 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     let maintenance_sessions = sessions.clone();
     let maintenance_tokens = storage.score_token_repository();
     let maintenance_multiplayer = multiplayer.clone();
+    let maintenance_media = media_service.clone();
     let maintenance = tokio::spawn(async move {
         let mut interval = tokio::time::interval(maintenance_interval);
         loop {
             interval.tick().await;
+            if let Some(media) = &maintenance_media {
+                match media.cleanup_orphans(nagoya_domain::Timestamp::now()).await {
+                    Ok(n) if n > 0 => info!(deleted = n, "cleaned up orphaned media"),
+                    Ok(_) => {}
+                    Err(err) => warn!(%err, "media orphan cleanup failed"),
+                }
+            }
             match maintenance_sessions.purge_expired().await {
                 Ok(n) if n > 0 => info!(purged = n, "purged expired sessions"),
                 Ok(_) => {}
@@ -1495,6 +1655,27 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         }
     });
 
+    // Ranking history snapshots (v0.10.0): configurable cadence; the
+    // first tick records the current ranking immediately (collection
+    // begins at deployment; earlier periods are never fabricated).
+    let rank_history_interval =
+        Duration::from_secs(env_u64("NAGOYA_RANK_HISTORY_INTERVAL_SECS", 3600, 60)?);
+    let snapshot_history = rank_history_service.clone();
+    let rank_history_task = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(rank_history_interval);
+        loop {
+            interval.tick().await;
+            match snapshot_history
+                .snapshot(nagoya_domain::Timestamp::now())
+                .await
+            {
+                Ok(n) if n > 0 => info!(points = n, "recorded ranking history snapshot"),
+                Ok(_) => {}
+                Err(err) => warn!(%err, "ranking history snapshot failed"),
+            }
+        }
+    });
+
     let lazer_state = {
         let state = LazerGatewayState::new(accounts, sessions, presence, session_ttl);
         let state = match std::env::var("NAGOYA_OAUTH_CLIENTS_FILE") {
@@ -1524,7 +1705,12 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             .with_multiplayer(multiplayer);
         let state = state.with_signalr(Arc::new(signalr_state));
         let state = state.with_ranking(ranking_service);
+        let state = state.with_rank_history(rank_history_service.clone());
         let state = state.with_news(news_service);
+        let state = match &media_service {
+            Some(media) => state.with_media(media.clone()),
+            None => state,
+        };
         let state = match &replay_service {
             Some(replays) => state.with_replays(replays.clone()),
             None => state,
@@ -1620,6 +1806,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     }
     maintenance.abort();
     multiplayer_tick.abort();
+    rank_history_task.abort();
     info!("nagoya server stopped");
     Ok(())
 }

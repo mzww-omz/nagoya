@@ -58,6 +58,20 @@ Configuration (environment variables):
 | `NAGOYA_SHUTDOWN_GRACE_SECS` | `10` | bounded graceful-shutdown connection drain |
 | `NAGOYA_TRUSTED_PROXIES` | unset | comma-separated trusted reverse-proxy IPs/CIDRs (e.g. `127.0.0.1,10.0.0.0/8`); `X-Forwarded-For` honored only from these peers (v0.9.0); malformed entries abort startup |
 | `NAGOYA_COOKIE_SECURE` | `true` | `Secure` attribute on web session cookies (v0.9.0); set `false` for local HTTP development |
+| `NAGOYA_MEDIA_DIR` | unset | local filesystem media directory (v0.10.0, avatars/covers/beatmap/news artwork); unset disables media upload/retrieval honestly (404/503), default fallbacks stay active |
+| `NAGOYA_MEDIA_MAX_UPLOAD_BYTES` | `8388608` | maximum media upload/archive bytes (v0.10.0; minimum 1024) |
+| `NAGOYA_MEDIA_MAX_SOURCE_PIXELS` | `24000000` | decoded source pixel bound per image (v0.10.0; decompression-bomb guard) |
+| `NAGOYA_MEDIA_ORPHAN_GRACE_SECS` | `3600` | unreferenced media younger than this is kept before orphan cleanup (v0.10.0) |
+| `NAGOYA_RANK_HISTORY_INTERVAL_SECS` | `3600` | ranking snapshot cadence (v0.10.0; minimum 60 s; first tick records immediately at startup) |
+| `NAGOYA_RANK_HISTORY_RETENTION_DAYS` | `365` | ranking snapshot retention window (v0.10.0; older rows pruned each snapshot) |
+
+When `NAGOYA_MEDIA_DIR` and `NAGOYA_BEATMAPS_DIR` are both set, startup
+also imports missing beatmap covers from `NAGOYA_BEATMAPS_DIR/<set_id>/cover.{jpg,jpeg,png,webp}`
+or `cover.osz` through the same validation pipeline (authorized local
+files only; existing covers are not overwritten). Media blobs are written
+atomically and require a writable directory. S3-compatible object storage
+is not implemented in v0.10.0 (the `MediaBlobStore` port leaves room for a
+future adapter).
 
 The server mounts both gateways on one port:
 
@@ -111,6 +125,30 @@ cargo run -p nagoya-server -- create-user \
 `--credential` can be supplied via `NAGOYA_CREDENTIAL` to avoid argv
 exposure. Account creation requires the same `NAGOYA_DATABASE_URL` as the
 server when using PostgreSQL.
+
+## Web frontend (`web/`)
+
+The production SvelteKit SPA consumes the Rust API through `web/src/lib/api.ts`;
+the approved component gallery stays in `web/prototype/` as the visual
+reference. See `web/README.md` for pages, components, API limitations and
+screenshots, and `docs/verification/web-frontend.md` for verification evidence.
+
+```sh
+cd web
+npm ci
+npm run check          # Svelte type check (0 errors / 0 warnings)
+npm run build          # static SPA build → web/build
+npm run dev            # Vite dev server, proxies /api,/oauth,/health,/ready
+# E2E requires a running backend + PostgreSQL; optional env supplies demo credentials:
+NAGOYA_E2E_USER=... NAGOYA_E2E_PASSWORD=... \
+NAGOYA_E2E_MOD_USER=... NAGOYA_E2E_MOD_PASSWORD=... \
+  npm run test:e2e
+npm run capture:screens   # production screenshots → web/screenshots/{desktop,mobile}
+```
+
+CI runs `npm ci`, `npm run check` and `npm run build` in the `web` job;
+Playwright captures and E2E were run locally against the real backend +
+PostgreSQL lab database.
 
 ## Trying the Bancho gateway with curl
 

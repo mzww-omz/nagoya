@@ -49,7 +49,7 @@ use crate::web_auth::{resolve_auth, verify_csrf, ResolvedAuth};
 /// response to send. The social service's `require_moderator` check is
 /// the authoritative authorization boundary — this helper only resolves
 /// identity and translates errors.
-async fn require_moderator_auth(
+pub(crate) async fn require_moderator_auth(
     state: &LazerGatewayState,
     headers: &HeaderMap,
 ) -> Result<(ResolvedAuth, Arc<nagoya_social::SocialService>), Response> {

@@ -15,6 +15,7 @@ mod client;
 mod country;
 mod ids;
 mod judgement;
+mod media;
 mod mods;
 mod multiplayer;
 mod ranking;
@@ -32,6 +33,7 @@ pub use ids::{
     BeatmapId, BeatmapsetId, RoomId, ScoreId, SessionId, UserId, Username, UsernameError,
 };
 pub use judgement::{JudgementResult, JudgementStatistics, LazerJudgementStats};
+pub use media::{ImageFormat, MediaAsset, MediaId, MediaKind, MediaVariant, NewMediaAsset};
 pub use mods::{legacy_bits, ModConfiguration};
 pub use multiplayer::{
     MatchCountdown, MatchPhase, MatchResult, MatchScoreEntry, MultiplayerRoom, PlayerSlot,
@@ -39,7 +41,7 @@ pub use multiplayer::{
     RoomSettingsError, RoomSnapshot, RoomState, SlotIndex, SlotScore, SlotState, Team, TeamMode,
     WinCondition, MAX_SLOTS,
 };
-pub use ranking::{PlayerStatistics, RankingCategory, RankingPartition};
+pub use ranking::{PlayerStatistics, RankHistoryPoint, RankingCategory, RankingPartition};
 pub use ruleset::{GameMode, Ruleset};
 pub use score::{
     AccuracySource, Grade, HitCounts, PerformanceAttributes, ReplayFormat, ReplayReference, Score,

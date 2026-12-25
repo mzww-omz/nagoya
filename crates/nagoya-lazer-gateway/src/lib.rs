@@ -1,3 +1,5 @@
+#![recursion_limit = "512"]
+
 //! # nagoya-lazer-gateway
 //!
 //! The osu!lazer gateway foundation (milestone 4). Lazer does **not** use
@@ -28,9 +30,11 @@ mod beatmaps;
 mod chat;
 mod clients;
 mod me;
+mod media;
 mod misc;
 mod models;
 mod moderation;
+mod news_admin;
 mod notifications_ws;
 mod oauth;
 mod openapi;
@@ -137,6 +141,12 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/users/{user}/scores/{score_type}",
             get(users::get_user_scores),
         )
+        // Ranking history (v0.10.0): persistent periodic snapshots; real
+        // values only from when collection started.
+        .route(
+            "/api/v2/users/{user}/rank-history/{mode}",
+            get(users::get_user_rank_history),
+        )
         .route("/api/v2/search", get(users::search))
         // Global rankings (v0.5.0): GetRankingsRequest target
         // `rankings/{mode}/{type}`; performance/score honored over real
@@ -174,6 +184,7 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             get(rooms::room_leaderboard),
         )
         .route("/api/v2/rooms/{room_id}/events", get(rooms::room_events))
+        .route("/api/v2/rooms/{room_id}/matches", get(rooms::room_matches))
         .route(
             "/api/v2/rooms/{room_id}/playlist/{playlist_item_id}/scores",
             get(rooms::playlist_scores).post(rooms::create_playlist_score_token),
@@ -313,6 +324,11 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/blocks/{user_id}",
             axum::routing::delete(chat::remove_block),
         )
+        .route("/api/v2/mutes", get(chat::list_mutes).post(chat::add_mute))
+        .route(
+            "/api/v2/mutes/{user_id}",
+            axum::routing::delete(chat::remove_mute),
+        )
         // User and chat-message reports (v0.8.0): osu-web
         // ReportsController@store + ppy/osu ChatReportRequest /
         // UserReportRequest (docs/protocol/lazer.md).
@@ -337,6 +353,27 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         .route(
             "/api/v2/auth/country",
             axum::routing::put(web_auth::set_country),
+        )
+        // Media (v0.10.0): public immutable variant delivery + owned
+        // avatar/profile-cover upload/removal + moderator artwork tools.
+        .route("/api/v2/media/{id}/{variant}", get(media::get_media))
+        .route(
+            "/api/v2/auth/avatar",
+            post(media::upload_avatar)
+                .delete(media::delete_avatar)
+                .layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)),
+        )
+        .route(
+            "/api/v2/auth/profile-cover",
+            post(media::upload_profile_cover)
+                .delete(media::delete_profile_cover)
+                .layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)),
+        )
+        .route(
+            "/api/v2/mod/beatmapsets/{set_id}/cover",
+            post(media::upload_beatmap_cover)
+                .delete(media::delete_beatmap_cover)
+                .layer(axum::extract::DefaultBodyLimit::max(36 * 1024 * 1024)),
         )
         // Moderation & administration API (v0.9.0): first-party
         // moderation dashboard endpoints backed by the shared social
@@ -380,6 +417,21 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             get(moderation::list_moderation_actions),
         )
         .route("/api/v2/mod/overview", get(moderation::moderation_overview))
+        // News management + artwork (v0.10.0, moderator only).
+        .route(
+            "/api/v2/mod/news",
+            get(news_admin::list_news).post(news_admin::create_news),
+        )
+        .route(
+            "/api/v2/mod/news/{id}",
+            axum::routing::put(news_admin::update_news).delete(news_admin::delete_news),
+        )
+        .route(
+            "/api/v2/mod/news/{id}/artwork",
+            post(news_admin::upload_news_art)
+                .delete(news_admin::delete_news_art)
+                .layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)),
+        )
         // Curated OpenAPI document for the web platform surface
         // (v0.8.0).
         .route("/api/v2/openapi.json", get(openapi::openapi))

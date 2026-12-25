@@ -251,6 +251,8 @@ mod tests {
             privileges: ClientPrivileges::player(),
             restricted: false,
             country_code: None,
+            avatar_media_id: None,
+            profile_cover_media_id: None,
             created_at: Timestamp::now(),
         }
     }

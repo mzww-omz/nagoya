@@ -45,11 +45,23 @@ pub(crate) fn user_compact_json(state: &LazerGatewayState, user: &User) -> Value
         }),
         None => Value::Null,
     };
+    let avatar_url = match user.avatar_media_id {
+        Some(id) => format!("/api/v2/media/{}/thumb", id.get()),
+        None => format!("https://a.ppy.sh/{}", user.id.get()),
+    };
+    let cover = match user.profile_cover_media_id {
+        Some(id) => json!({
+            "custom_url": Value::Null,
+            "url": format!("/api/v2/media/{}/original", id.get()),
+            "id": id.get(),
+        }),
+        None => json!({ "custom_url": Value::Null, "url": Value::Null, "id": Value::Null }),
+    };
     json!({
         "id": user.id.get(),
         "username": user.username.as_str(),
         "join_date": format!("{}+00:00", unix_to_iso(user.created_at.unix())),
-        "avatar_url": format!("https://a.ppy.sh/{}", user.id.get()),
+        "avatar_url": avatar_url,
         "is_active": true,
         "is_bot": false,
         "is_deleted": false,
@@ -60,7 +72,7 @@ pub(crate) fn user_compact_json(state: &LazerGatewayState, user: &User) -> Value
         "profile_colour": Value::Null,
         "last_visit": Value::Null,
         "country": country,
-        "cover": { "custom_url": Value::Null, "url": Value::Null, "id": Value::Null },
+        "cover": cover,
         "team": Value::Null,
     })
 }
@@ -206,7 +218,14 @@ pub(crate) async fn score_json(
     }
     if options.include_beatmapset {
         if let Ok(metadata) = provider_set_by_beatmap(state, score).await {
-            body["beatmapset"] = crate::beatmaps::beatmap_set_json(&metadata);
+            let mut set_json = crate::beatmaps::beatmap_set_json(&metadata);
+            crate::media::decorate_beatmapset_cover(
+                state,
+                metadata.beatmapset_id.get(),
+                &mut set_json,
+            )
+            .await;
+            body["beatmapset"] = set_json;
         }
     }
     body

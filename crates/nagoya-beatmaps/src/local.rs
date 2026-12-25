@@ -70,8 +70,8 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::provider::{
-    BeatmapFileProvider, BeatmapLookupError, BeatmapProvider, BeatmapSearchQuery,
-    BeatmapSearchResult, BeatmapSetProvider,
+    sort_beatmap_sets, BeatmapFileProvider, BeatmapLookupError, BeatmapProvider,
+    BeatmapSearchQuery, BeatmapSearchResult, BeatmapSetProvider,
 };
 
 /// Maximum total bytes of a single assembled .osz archive.
@@ -733,11 +733,11 @@ impl BeatmapSetProvider for LocalDirectoryProvider {
     ) -> Result<BeatmapSearchResult, BeatmapLookupError> {
         let needle = query.query.to_ascii_lowercase();
         let limit = query.limit.clamp(1, 100);
-        let matched: Vec<&BeatmapSetMetadata> = self
+        let mut matched: Vec<BeatmapSetMetadata> = self
             .order
             .iter()
             .filter_map(|id| self.sets.get(id))
-            .map(|entry| &entry.metadata)
+            .map(|entry| entry.metadata.clone())
             .filter(|set| {
                 if let Some(ruleset) = query.ruleset {
                     if !set.beatmaps.iter().any(|b| b.ruleset == ruleset) {
@@ -769,13 +769,9 @@ impl BeatmapSetProvider for LocalDirectoryProvider {
                         .any(|tag| tag.to_ascii_lowercase().contains(&needle))
             })
             .collect();
+        sort_beatmap_sets(&mut matched, query.sort);
         let total = matched.len();
-        let sets = matched
-            .into_iter()
-            .skip(query.offset)
-            .take(limit)
-            .cloned()
-            .collect();
+        let sets = matched.into_iter().skip(query.offset).take(limit).collect();
         Ok(BeatmapSearchResult { sets, total })
     }
 
@@ -969,6 +965,7 @@ mod tests {
                 statuses: None,
                 featured_artist: None,
                 set_ids: None,
+                sort: None,
                 limit: 50,
                 offset: 0,
             }))
@@ -983,6 +980,7 @@ mod tests {
                 statuses: None,
                 featured_artist: None,
                 set_ids: None,
+                sort: None,
                 limit: 50,
                 offset: 0,
             }))
@@ -996,6 +994,7 @@ mod tests {
                 statuses: None,
                 featured_artist: None,
                 set_ids: None,
+                sort: None,
                 limit: 50,
                 offset: 0,
             }))

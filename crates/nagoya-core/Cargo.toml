@@ -17,6 +17,10 @@ async-trait = "0.1"
 thiserror.workspace = true
 tokio = { version = "1", features = ["sync"] }
 tracing = "0.1"
+image.workspace = true
+sha2.workspace = true
+hex.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "time"] }

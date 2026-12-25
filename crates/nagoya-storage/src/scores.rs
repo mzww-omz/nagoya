@@ -860,6 +860,122 @@ impl ScoreRepository for PostgresStorage {
         })
     }
 
+    async fn player_extra_statistics(
+        &self,
+        user_id: nagoya_domain::UserId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<nagoya_core::ports::PlayerExtraStatistics, StorageError> {
+        let rows = sqlx::query(
+            "SELECT grade, COUNT(*) AS n FROM scores
+             WHERE user_id = $1 AND ruleset = $2 AND category = $3 AND client_kind = $4
+             GROUP BY grade",
+        )
+        .bind(user_id.get())
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .fetch_all(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        let mut extra = nagoya_core::ports::PlayerExtraStatistics::default();
+        for row in rows {
+            let grade_str: String = row
+                .try_get("grade")
+                .map_err(|e| StorageError::Other(e.to_string()))?;
+            let count: i64 = row
+                .try_get("n")
+                .map_err(|e| StorageError::Other(e.to_string()))?;
+            let Some(grade) = Grade::parse_stable(&grade_str) else {
+                return Err(StorageError::Other(format!(
+                    "unknown stored grade {grade_str}"
+                )));
+            };
+            let count = count.max(0) as u64;
+            match grade {
+                Grade::X | Grade::XH => extra.grade_counts.ss += count,
+                Grade::S | Grade::SH => extra.grade_counts.s += count,
+                Grade::A => extra.grade_counts.a += count,
+                Grade::B => extra.grade_counts.b += count,
+                Grade::C => extra.grade_counts.c += count,
+                Grade::D => extra.grade_counts.d += count,
+                Grade::F | Grade::N => extra.grade_counts.f += count,
+            }
+        }
+        let combo: Option<i32> = sqlx::query_scalar(
+            "SELECT MAX(max_combo) FROM scores
+             WHERE user_id = $1 AND ruleset = $2 AND category = $3 AND client_kind = $4",
+        )
+        .bind(user_id.get())
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .fetch_one(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        extra.maximum_combo = combo.map(|value| value.max(0) as u32);
+        Ok(extra)
+    }
+
+    async fn country_rank(
+        &self,
+        user_id: nagoya_domain::UserId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Option<u32>, StorageError> {
+        let row = sqlx::query(
+            "WITH target AS (
+                 SELECT country_code FROM users
+                 WHERE id = $1 AND NOT restricted AND country_code IS NOT NULL
+             ), ranked AS (
+                 SELECT ps.user_id,
+                        ROW_NUMBER() OVER (ORDER BY ps.weighted_pp DESC, ps.user_id ASC) AS pos
+                 FROM player_statistics ps
+                 JOIN users u ON u.id = ps.user_id
+                 WHERE ps.ruleset = $2 AND ps.category = $3 AND ps.partition = $4
+                   AND ps.weighted_pp > 0
+                   AND NOT u.restricted
+                   AND u.country_code = (SELECT country_code FROM target)
+             )
+             SELECT pos FROM ranked WHERE user_id = $1",
+        )
+        .bind(user_id.get())
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .fetch_optional(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        row.map(|row| {
+            row.try_get::<i64, _>("pos")
+                .map(|pos| pos.max(0) as u32)
+                .map_err(|e| StorageError::Other(e.to_string()))
+        })
+        .transpose()
+    }
+
+    async fn all_player_statistics(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Vec<nagoya_domain::PlayerStatistics>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT * FROM player_statistics
+             WHERE ruleset = $1 AND category = $2 AND partition = $3 AND weighted_pp > 0
+             ORDER BY weighted_pp DESC, user_id ASC",
+        )
+        .bind(ruleset.lazer_short_name())
+        .bind(category.as_str())
+        .bind(partition.as_str())
+        .fetch_all(self.pool())
+        .await
+        .map_err(|e| StorageError::Other(e.to_string()))?;
+        rows.iter().map(map_stats_row).collect()
+    }
+
     async fn replace_bucket_statistics(
         &self,
         ruleset: nagoya_domain::Ruleset,

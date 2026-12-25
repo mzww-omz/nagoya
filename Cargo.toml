@@ -30,6 +30,10 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 thiserror = "2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+sha2 = "0.10"
+hex = "0.4"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [profile.release]
 lto = "thin"

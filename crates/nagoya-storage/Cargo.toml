@@ -32,6 +32,8 @@ sqlx = { version = "0.8", default-features = false, features = [
 tokio = { version = "1", features = ["sync"], optional = true }
 
 [dev-dependencies]
+image.workspace = true
+zip.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
 nagoya-beatmaps = { path = "../nagoya-beatmaps" }
 nagoya-scoring = { path = "../nagoya-scoring" }

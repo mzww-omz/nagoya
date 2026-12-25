@@ -220,6 +220,7 @@ impl Drop for TestServer {
 
 struct RawResponse {
     status: u16,
+    head: String,
     body: Vec<u8>,
 }
 
@@ -270,6 +271,7 @@ async fn request(
         .unwrap_or(0);
     RawResponse {
         status,
+        head: head.to_owned(),
         body: raw[(head.len() + 4).min(raw.len())..].to_vec(),
     }
 }
@@ -323,6 +325,20 @@ async fn search_finds_local_content_and_honors_filters() {
         .get("/api/v2/beatmapsets/search?s=favourites", None, &[])
         .await;
     assert_eq!(category.json()["total"].as_u64(), Some(0));
+
+    // Supported honest sort orders succeed; unsupported orderings fail
+    // closed rather than silently returning unsorted data.
+    let sorted = server
+        .get("/api/v2/beatmapsets/search?sort=title", None, &[])
+        .await;
+    assert_eq!(sorted.status, 200);
+    assert_eq!(sorted.json()["total"].as_u64(), Some(1));
+    assert_eq!(sorted.json()["search"]["sort"].as_str(), Some("title"));
+    let unsupported_sort = server
+        .get("/api/v2/beatmapsets/search?sort=plays", None, &[])
+        .await;
+    assert_eq!(unsupported_sort.status, 200);
+    assert_eq!(unsupported_sort.json()["total"].as_u64(), Some(0));
 }
 
 #[tokio::test]
@@ -528,6 +544,58 @@ async fn leaderboard_reflects_submitted_scores_and_personal_best() {
         .await;
     assert_eq!(bob_board.json()["scores"].as_array().unwrap().len(), 1);
     assert!(bob_board.json().get("user_score").is_none());
+}
+
+#[tokio::test]
+async fn leaderboard_accepts_web_session_cookie() {
+    let server = TestServer::start().await;
+    server.register("cookiejar", "hunter2").await;
+
+    let login = request(
+        server.addr,
+        "POST",
+        "/api/v2/auth/login",
+        &[],
+        br#"{"username":"cookiejar","password":"hunter2"}"#,
+        Some("application/json"),
+    )
+    .await;
+    assert_eq!(login.status, 200, "login failed: {:?}", login.json());
+    let session_cookie = login
+        .head
+        .lines()
+        .filter_map(|line| line.strip_prefix("set-cookie: "))
+        .find_map(|value| value.split(';').next())
+        .filter(|pair| pair.starts_with("nagoya_session="))
+        .expect("login sets the session cookie");
+
+    // The browser cookie authenticates the read-only leaderboard
+    // endpoint (no bearer token), including the viewer's personal best.
+    let board = request(
+        server.addr,
+        "GET",
+        &format!("/api/v2/beatmaps/{BEATMAP_ID}/scores"),
+        &[("Cookie", session_cookie), ("x-api-version", "20261219")],
+        b"",
+        None,
+    )
+    .await;
+    assert_eq!(board.status, 200, "cookie leaderboard: {:?}", board.json());
+    assert!(board.json()["scores"].is_array());
+
+    let invalid = request(
+        server.addr,
+        "GET",
+        &format!("/api/v2/beatmaps/{BEATMAP_ID}/scores"),
+        &[
+            ("Cookie", "nagoya_session=not-a-valid-token"),
+            ("x-api-version", "20261219"),
+        ],
+        b"",
+        None,
+    )
+    .await;
+    assert_eq!(invalid.status, 401);
 }
 
 #[tokio::test]

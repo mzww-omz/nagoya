@@ -361,6 +361,7 @@ impl crate::provider::BeatmapSetProvider for MockSetProvider {
             .cloned()
             .collect();
         matched.sort_by_key(|set| set.beatmapset_id.get());
+        crate::provider::sort_beatmap_sets(&mut matched, query.sort);
         let total = matched.len();
         let limit = query.limit.clamp(1, 100);
         let sets_page = matched.into_iter().skip(query.offset).take(limit).collect();

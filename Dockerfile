@@ -25,8 +25,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Unprivileged runtime user; configuration and data directories are
-# mounted in by the operator.
-RUN useradd --system --uid 10001 --create-home nagoya
+# mounted in by the operator. The data directory is owned by the runtime
+# user so media/replay volumes work without a root entrypoint.
+RUN useradd --system --uid 10001 --create-home nagoya \
+    && mkdir -p /home/nagoya/data \
+    && chown -R nagoya:nagoya /home/nagoya
 USER nagoya
 WORKDIR /home/nagoya
 

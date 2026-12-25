@@ -11,12 +11,14 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use nagoya_auth::TokenDigest;
 use nagoya_core::ports::{
-    NewScoreToken, NewSession, NewUser, ScoreToken, ScoreTokenRepository, ScoreTokenState,
-    SessionRepository, StorageError, StoredUser, TokenConsumeResult, UserRepository,
+    MediaRepository, NewScoreToken, NewSession, NewUser, RankHistoryRepository, ScoreToken,
+    ScoreTokenRepository, ScoreTokenState, SessionRepository, StorageError, StoredUser,
+    TokenConsumeResult, UserRepository,
 };
 use nagoya_domain::{
-    ClientPrivileges, PlayerSession, ScoreId, SessionId, SessionState, Timestamp, User, UserId,
-    Username,
+    ClientPrivileges, MediaAsset, MediaId, NewMediaAsset, PlayerSession, RankHistoryPoint,
+    RankingCategory, RankingPartition, Ruleset, ScoreId, SessionId, SessionState, Timestamp, User,
+    UserId, Username,
 };
 
 /// The first user ID handed out by adapters.
@@ -55,6 +57,13 @@ pub(crate) struct Inner {
     /// News posts (v0.8.0): id -> post; IDs assigned from next_news_id.
     pub(crate) news_posts: HashMap<u64, nagoya_core::NewsPost>,
     pub(crate) next_news_id: u64,
+    /// Media assets (v0.10.0): id -> metadata; next id from next_media_id.
+    pub(crate) media_assets: HashMap<u64, MediaAsset>,
+    pub(crate) next_media_id: u64,
+    /// Beatmapset cover references: beatmapset id -> media id.
+    pub(crate) beatmap_covers: HashMap<u64, MediaId>,
+    /// Historical ranking snapshots (v0.10.0).
+    pub(crate) rank_history: Vec<RankHistoryPoint>,
     pub(crate) social: SocialInner,
     pub(crate) tokens_by_id: HashMap<u64, ScoreToken>,
     pub(crate) token_order: std::collections::VecDeque<u64>,
@@ -140,6 +149,7 @@ impl MemoryStorage {
                 next_session_id: 1,
                 next_score_id: 1,
                 next_news_id: 1,
+                next_media_id: 1,
                 social: SocialInner {
                     next_channel_id: 1,
                     next_message_id: 1,
@@ -206,6 +216,8 @@ impl UserRepository for MemoryStorage {
             privileges: ClientPrivileges::player(),
             restricted: false,
             country_code: None,
+            avatar_media_id: None,
+            profile_cover_media_id: None,
             created_at: new.created_at,
         };
         let row = UserRow {
@@ -293,6 +305,32 @@ impl UserRepository for MemoryStorage {
             return Ok(false);
         };
         row.user.country_code = country;
+        Ok(true)
+    }
+
+    async fn set_avatar_media(
+        &self,
+        user_id: UserId,
+        media_id: Option<MediaId>,
+    ) -> Result<bool, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(row) = inner.users_by_id.get_mut(&user_id.get()) else {
+            return Ok(false);
+        };
+        row.user.avatar_media_id = media_id;
+        Ok(true)
+    }
+
+    async fn set_profile_cover_media(
+        &self,
+        user_id: UserId,
+        media_id: Option<MediaId>,
+    ) -> Result<bool, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(row) = inner.users_by_id.get_mut(&user_id.get()) else {
+            return Ok(false);
+        };
+        row.user.profile_cover_media_id = media_id;
         Ok(true)
     }
 }
@@ -899,6 +937,103 @@ impl nagoya_core::ScoreRepository for MemoryStorage {
         Ok(totals)
     }
 
+    async fn player_extra_statistics(
+        &self,
+        user_id: nagoya_domain::UserId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<nagoya_core::ports::PlayerExtraStatistics, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut extra = nagoya_core::ports::PlayerExtraStatistics::default();
+        for score in inner.scores_by_id.values().filter(|s| {
+            s.user_id == user_id
+                && s.ruleset == ruleset
+                && s.ranking_category == category
+                && nagoya_domain::RankingPartition::of(&s.client_kind) == partition
+        }) {
+            extra.grade_counts.record(score.grade);
+            extra.maximum_combo =
+                Some(extra.maximum_combo.unwrap_or(0).max(score.client_max_combo));
+        }
+        Ok(extra)
+    }
+
+    async fn country_rank(
+        &self,
+        user_id: nagoya_domain::UserId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Option<u32>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(user_row) = inner.users_by_id.get(&user_id.get()) else {
+            return Ok(None);
+        };
+        if user_row.user.restricted {
+            return Ok(None);
+        }
+        let Some(country) = user_row.user.country_code else {
+            return Ok(None);
+        };
+        let mut entries: Vec<nagoya_domain::PlayerStatistics> = inner
+            .statistics
+            .values()
+            .filter(|stats| {
+                stats.ruleset == ruleset
+                    && stats.category == category
+                    && stats.partition == partition
+                    && stats.weighted_pp > 0.0
+            })
+            .filter(|stats| {
+                inner
+                    .users_by_id
+                    .get(&stats.user_id.get())
+                    .is_some_and(|row| {
+                        !row.user.restricted && row.user.country_code == Some(country)
+                    })
+            })
+            .cloned()
+            .collect();
+        entries.sort_by(|a, b| {
+            b.weighted_pp
+                .partial_cmp(&a.weighted_pp)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.user_id.cmp(&b.user_id))
+        });
+        Ok(entries
+            .iter()
+            .position(|stats| stats.user_id == user_id)
+            .map(|index| index as u32 + 1))
+    }
+
+    async fn all_player_statistics(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Vec<nagoya_domain::PlayerStatistics>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rows: Vec<nagoya_domain::PlayerStatistics> = inner
+            .statistics
+            .values()
+            .filter(|stats| {
+                stats.ruleset == ruleset
+                    && stats.category == category
+                    && stats.partition == partition
+                    && stats.weighted_pp > 0.0
+            })
+            .cloned()
+            .collect();
+        rows.sort_by(|a, b| {
+            b.weighted_pp
+                .partial_cmp(&a.weighted_pp)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.user_id.cmp(&b.user_id))
+        });
+        Ok(rows)
+    }
+
     async fn replace_bucket_statistics(
         &self,
         ruleset: nagoya_domain::Ruleset,
@@ -1320,6 +1455,14 @@ impl nagoya_core::NewsRepository for MemoryStorage {
         &self,
         new: &nagoya_core::NewNewsPost,
     ) -> Result<nagoya_core::NewsPost, StorageError> {
+        self.create_news_post_with_visibility(new, true).await
+    }
+
+    async fn create_news_post_with_visibility(
+        &self,
+        new: &nagoya_core::NewNewsPost,
+        visible: bool,
+    ) -> Result<nagoya_core::NewsPost, StorageError> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.news_posts.values().any(|p| p.slug == new.slug) {
             return Err(StorageError::Other(format!(
@@ -1340,7 +1483,8 @@ impl nagoya_core::NewsRepository for MemoryStorage {
             author_id: new.author_id,
             published_at: new.published_at,
             updated_at: new.published_at,
-            visible: true,
+            visible,
+            art_media_id: None,
         };
         inner.news_posts.insert(id, post.clone());
         Ok(post)
@@ -1349,6 +1493,28 @@ impl nagoya_core::NewsRepository for MemoryStorage {
     async fn find_news_post(&self, id: u64) -> Result<Option<nagoya_core::NewsPost>, StorageError> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         Ok(inner.news_posts.get(&id).cloned())
+    }
+
+    async fn save_news_post(
+        &self,
+        post: &nagoya_core::NewsPost,
+    ) -> Result<Option<nagoya_core::NewsPost>, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner
+            .news_posts
+            .values()
+            .any(|existing| existing.id != post.id && existing.slug == post.slug)
+        {
+            return Err(StorageError::Other(format!(
+                "duplicate key value violates unique constraint \"news_posts_slug_key\" (slug {})",
+                post.slug
+            )));
+        }
+        if !inner.news_posts.contains_key(&post.id) {
+            return Ok(None);
+        }
+        inner.news_posts.insert(post.id, post.clone());
+        Ok(Some(post.clone()))
     }
 
     async fn list_visible_news(
@@ -1385,6 +1551,36 @@ impl nagoya_core::NewsRepository for MemoryStorage {
         Ok(posts)
     }
 
+    async fn list_all_news(
+        &self,
+        limit: u32,
+        before: Option<(i64, u64)>,
+    ) -> Result<Vec<nagoya_core::NewsPost>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut posts: Vec<nagoya_core::NewsPost> = inner
+            .news_posts
+            .values()
+            .filter(|p| match before {
+                Some((at, id)) => (p.published_at.unix(), p.id) < (at, id),
+                None => true,
+            })
+            .cloned()
+            .collect();
+        posts.sort_by(|a, b| {
+            b.published_at
+                .unix()
+                .cmp(&a.published_at.unix())
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        posts.truncate(limit as usize);
+        Ok(posts)
+    }
+
+    async fn delete_news_post(&self, id: u64) -> Result<bool, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner.news_posts.remove(&id).is_some())
+    }
+
     async fn news_years(&self) -> Result<Vec<i64>, StorageError> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut years: Vec<i64> = inner
@@ -1397,5 +1593,207 @@ impl nagoya_core::NewsRepository for MemoryStorage {
         years.dedup();
         years.reverse();
         Ok(years)
+    }
+}
+
+#[async_trait]
+impl MediaRepository for MemoryStorage {
+    async fn create_media_asset(&self, new: &NewMediaAsset) -> Result<MediaAsset, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let id = inner.next_media_id;
+        inner.next_media_id = id
+            .checked_add(1)
+            .ok_or_else(|| StorageError::Other("media ID space exhausted".to_owned()))?;
+        let asset = MediaAsset {
+            id: MediaId(id),
+            owner_id: new.owner_id,
+            kind: new.kind,
+            format: new.format,
+            width: new.width,
+            height: new.height,
+            byte_size: new.byte_size,
+            sha256: new.sha256.clone(),
+            created_at: new.created_at,
+            updated_at: new.updated_at,
+        };
+        inner.media_assets.insert(id, asset.clone());
+        Ok(asset)
+    }
+
+    async fn find_media_asset(&self, id: MediaId) -> Result<Option<MediaAsset>, StorageError> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .media_assets
+            .get(&id.0)
+            .cloned())
+    }
+
+    async fn delete_media_asset(&self, id: MediaId) -> Result<bool, StorageError> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .media_assets
+            .remove(&id.0)
+            .is_some())
+    }
+
+    async fn media_reference_count(&self, id: MediaId) -> Result<u64, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut count = 0u64;
+        count += inner
+            .users_by_id
+            .values()
+            .filter(|row| {
+                row.user.avatar_media_id == Some(id) || row.user.profile_cover_media_id == Some(id)
+            })
+            .count() as u64;
+        count += inner
+            .beatmap_covers
+            .values()
+            .filter(|media| **media == id)
+            .count() as u64;
+        count += inner
+            .news_posts
+            .values()
+            .filter(|post| post.art_media_id == Some(id))
+            .count() as u64;
+        Ok(count)
+    }
+
+    async fn list_unreferenced_media(
+        &self,
+        older_than: Timestamp,
+        limit: u32,
+    ) -> Result<Vec<MediaAsset>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let referenced = |id: MediaId| {
+            inner.users_by_id.values().any(|row| {
+                row.user.avatar_media_id == Some(id) || row.user.profile_cover_media_id == Some(id)
+            }) || inner.beatmap_covers.values().any(|media| *media == id)
+                || inner
+                    .news_posts
+                    .values()
+                    .any(|post| post.art_media_id == Some(id))
+        };
+        let mut assets: Vec<MediaAsset> = inner
+            .media_assets
+            .values()
+            .filter(|asset| asset.created_at.unix() <= older_than.unix() && !referenced(asset.id))
+            .cloned()
+            .collect();
+        assets.sort_by_key(|asset| (asset.created_at.unix(), asset.id.0));
+        assets.truncate(limit as usize);
+        Ok(assets)
+    }
+
+    async fn get_beatmap_cover(&self, beatmapset_id: u64) -> Result<Option<MediaId>, StorageError> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .beatmap_covers
+            .get(&beatmapset_id)
+            .copied())
+    }
+
+    async fn get_beatmap_covers(
+        &self,
+        beatmapset_ids: &[u64],
+    ) -> Result<HashMap<u64, MediaId>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(beatmapset_ids
+            .iter()
+            .filter_map(|id| inner.beatmap_covers.get(id).map(|media| (*id, *media)))
+            .collect())
+    }
+
+    async fn set_beatmap_cover(
+        &self,
+        beatmapset_id: u64,
+        media_id: MediaId,
+        _updated_at: Timestamp,
+    ) -> Result<Option<MediaId>, StorageError> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .beatmap_covers
+            .insert(beatmapset_id, media_id))
+    }
+
+    async fn remove_beatmap_cover(
+        &self,
+        beatmapset_id: u64,
+    ) -> Result<Option<MediaId>, StorageError> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .beatmap_covers
+            .remove(&beatmapset_id))
+    }
+}
+
+#[async_trait]
+impl RankHistoryRepository for MemoryStorage {
+    async fn record_rank_history(&self, points: &[RankHistoryPoint]) -> Result<u64, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inserted = 0u64;
+        for point in points {
+            let exists = inner.rank_history.iter().any(|existing| {
+                existing.user_id == point.user_id
+                    && existing.ruleset == point.ruleset
+                    && existing.category == point.category
+                    && existing.partition == point.partition
+                    && existing.recorded_at == point.recorded_at
+            });
+            if !exists {
+                inner.rank_history.push(point.clone());
+                inserted += 1;
+            }
+        }
+        inner
+            .rank_history
+            .sort_by_key(|point| point.recorded_at.unix());
+        Ok(inserted)
+    }
+
+    async fn list_rank_history(
+        &self,
+        user_id: UserId,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+        since: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<RankHistoryPoint>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rows: Vec<RankHistoryPoint> = inner
+            .rank_history
+            .iter()
+            .filter(|point| {
+                point.user_id == user_id
+                    && point.ruleset == ruleset
+                    && point.category == category
+                    && point.partition == partition
+                    && since.is_none_or(|at| point.recorded_at.unix() >= at)
+            })
+            .cloned()
+            .collect();
+        rows.sort_by_key(|b| std::cmp::Reverse(b.recorded_at.unix()));
+        rows.truncate(limit as usize);
+        Ok(rows)
+    }
+
+    async fn prune_rank_history(&self, before: Timestamp) -> Result<u64, StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let total = inner.rank_history.len();
+        inner
+            .rank_history
+            .retain(|point| point.recorded_at.unix() >= before.unix());
+        Ok((total - inner.rank_history.len()) as u64)
     }
 }

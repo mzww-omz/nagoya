@@ -42,12 +42,18 @@ services:
       # NAGOYA_NOTIFICATIONS_WS_URL: wss://example.com/api/v2/notifications/ws
       # Self-service registration (default enabled):
       # NAGOYA_REGISTRATION_ENABLED: "false"
+      # v0.10.0 media storage (filesystem backend) + ranking history:
+      NAGOYA_MEDIA_DIR: /home/nagoya/data/media
+      NAGOYA_RANK_HISTORY_INTERVAL_SECS: "3600"
+      NAGOYA_RANK_HISTORY_RETENTION_DAYS: "365"
     ports:
       # Bind to localhost only; terminate TLS on a reverse proxy.
       - "127.0.0.1:8080:8080"
     volumes:
-      # Operator data: replays, avatars, beatmap content, OAuth registry.
-      - nagoya-data:/data
+      # Operator data: media (avatars/covers/artwork), replays, beatmap
+      # content, OAuth registry. The image creates the mounted directory
+      # owned by the unprivileged runtime user.
+      - nagoya-data:/home/nagoya/data
       # - ./oauth-clients.json:/run/nagoya/oauth-clients.json:ro
     restart: unless-stopped
 
