@@ -409,7 +409,10 @@ the same language through one token source and typed Svelte 5 components:
   `RankingRow`, `ScoreRow`, `GradeIndicator`, `ModIndicator`,
   `DifficultyIndicator`, `RulesetIndicator`, `PlayerIdentity`, `Avatar`,
   `CountryFlag`; supporting primitives are `Icon`, `RulesetTabs`,
-  `StatePanel`, `NewsCard` and `RoomCard`.
+  `StatePanel`, `NewsCard` and `RoomCard`. v0.10.0 adds
+  `ImageUploadField`, `NotificationBell`, `NotificationRow` and
+  `RankHistoryChart`, all composed from the same tokens/surfaces and
+  existing primitives (no new palette, shape or type scale).
 - **Production page grammar:** settings/account/session, moderation, news
   article and server-status pages reuse the same `b4`/`b3` panels, pill
   controls, Nunito body metadata, Quicksand headings/numerals and
@@ -422,11 +425,14 @@ the same language through one token source and typed Svelte 5 components:
   navigation geometry and responsive no-overflow widths. Reference captures
   live in `web/prototype/screenshots/` (approved gallery) and
   `web/screenshots/` (production pages, desktop and mobile).
-- **Honest asset fallbacks:** the production API does not emit beatmap
-  covers, profile covers or same-origin avatar URLs; the approved missing-
-  artwork panels and initials/gradient fallbacks are used instead of
-  fabricated imagery. Authorized CC0 hero artwork is credited in
-  `web/static/assets/CREDITS.md`.
+- **Media and honest asset fallbacks (v0.10.0):** uploaded avatars,
+  profile covers, beatmap covers and news artwork are served from the
+  same-origin `/api/v2/media/...` endpoints and render through the existing
+  card/hero/profile/news layouts without redesigning those components.
+  When no media exists, the approved fallbacks remain: initials avatars,
+  gradient profile covers, music-icon beatmap panels and typographic news
+  cards. No fabricated imagery is generated in production. Authorized CC0
+  hero artwork is credited in `web/static/assets/CREDITS.md`.
 
 ## Do's and Don'ts
 

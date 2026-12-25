@@ -58,6 +58,20 @@ Configuration (environment variables):
 | `NAGOYA_SHUTDOWN_GRACE_SECS` | `10` | bounded graceful-shutdown connection drain |
 | `NAGOYA_TRUSTED_PROXIES` | unset | comma-separated trusted reverse-proxy IPs/CIDRs (e.g. `127.0.0.1,10.0.0.0/8`); `X-Forwarded-For` honored only from these peers (v0.9.0); malformed entries abort startup |
 | `NAGOYA_COOKIE_SECURE` | `true` | `Secure` attribute on web session cookies (v0.9.0); set `false` for local HTTP development |
+| `NAGOYA_MEDIA_DIR` | unset | local filesystem media directory (v0.10.0, avatars/covers/beatmap/news artwork); unset disables media upload/retrieval honestly (404/503), default fallbacks stay active |
+| `NAGOYA_MEDIA_MAX_UPLOAD_BYTES` | `8388608` | maximum media upload/archive bytes (v0.10.0; minimum 1024) |
+| `NAGOYA_MEDIA_MAX_SOURCE_PIXELS` | `24000000` | decoded source pixel bound per image (v0.10.0; decompression-bomb guard) |
+| `NAGOYA_MEDIA_ORPHAN_GRACE_SECS` | `3600` | unreferenced media younger than this is kept before orphan cleanup (v0.10.0) |
+| `NAGOYA_RANK_HISTORY_INTERVAL_SECS` | `3600` | ranking snapshot cadence (v0.10.0; minimum 60 s; first tick records immediately at startup) |
+| `NAGOYA_RANK_HISTORY_RETENTION_DAYS` | `365` | ranking snapshot retention window (v0.10.0; older rows pruned each snapshot) |
+
+When `NAGOYA_MEDIA_DIR` and `NAGOYA_BEATMAPS_DIR` are both set, startup
+also imports missing beatmap covers from `NAGOYA_BEATMAPS_DIR/<set_id>/cover.{jpg,jpeg,png,webp}`
+or `cover.osz` through the same validation pipeline (authorized local
+files only; existing covers are not overwritten). Media blobs are written
+atomically and require a writable directory. S3-compatible object storage
+is not implemented in v0.10.0 (the `MediaBlobStore` port leaves room for a
+future adapter).
 
 The server mounts both gateways on one port:
 

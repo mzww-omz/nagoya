@@ -16,6 +16,14 @@ Per Rust workspace convention, executable tests live next to their crates:
 | Social service rules | `crates/nagoya-storage/tests/social_service.rs` | 25 service-level tests: friends/blocks/mutes, permissions, rate limits, UUID idempotency (incl. concurrent race), retention, history filters, reports, moderation |
 | Cross-client social | `crates/nagoya-lazer-gateway/tests/social_cross_client.rs` | 10 scenarios over real HTTP with both gateways on one shared SocialService: auth, channel join, stable↔lazer delivery, friend persistence, blocking, muting, unauthorized access, rate limits, queue bounds |
 | Social PostgreSQL adapter | `crates/nagoya-storage/tests/social_postgres.rs` | Live PostgreSQL: social graph, channels/membership/messages, UUID dedup, pagination, pruning, reports, audit log, silences, account flags, session revocation (gated on `NAGOYA_TEST_DATABASE_URL`) |
+| Media core unit tests | `crates/nagoya-core/src/media.rs` (`#[cfg(test)]`) | Decoded-image normalization, EXIF/GPS stripping, thumbnails, corrupt/oversized rejection, bounded archive extraction + traversal rejection |
+| Media service lifecycle | `crates/nagoya-storage/tests/media_service.rs` | Avatar/profile cover/beatmap cover/news artwork upload-replace-remove, reference cleanup, invalid inputs, orphan sweep |
+| Media PostgreSQL + filesystem | `crates/nagoya-storage/tests/media_postgres.rs` | Migration 0019, typed metadata + filesystem blob lifecycle, atomic files, reconnect persistence, cleanup (gated on `NAGOYA_TEST_DATABASE_URL`) |
+| Rank history + statistics | `crates/nagoya-storage/tests/rank_history.rs` | All-score grade/combo aggregation, country rank/restricted exclusion, snapshot idempotency/prune, memory adapters |
+| Rank history PostgreSQL | `crates/nagoya-storage/tests/rank_history_postgres.rs` | Migration 0020, SQL grade/combo/country aggregation, snapshots, restricted exclusion, prune, reconnect persistence (gated) |
+| Media/community HTTP | `crates/nagoya-lazer-gateway/tests/media.rs` | Media auth/CSRF/ownership, image/format rejection, cache/ETag/304, beatmap archive decor, news management/artwork, notifications/friends/blocks/mutes cookie+CSRF |
+| Rank history HTTP | `crates/nagoya-lazer-gateway/tests/rank_history_api.rs` | Public history API order/limit, honest empty ruleset, restricted 404, unknown ruleset |
+| Web platform + OpenAPI | `crates/nagoya-lazer-gateway/tests/web_platform.rs` | Status/registration and curated OpenAPI path/ref coverage (incl. v0.10 endpoints) |
 | Fuzz targets (nightly) | `fuzz/` | cargo-fuzz targets for the decoder |
 
 ## Fixtures policy

@@ -710,7 +710,63 @@ Status: **verification milestone on `fix/v0.9.1`** (branched from
       svelte-check, web production build, Python suites, cargo-deny,
       gitleaks — all PASS (details in the verification report §8).
 
+## Milestone 18 — Media & Community (v0.10.0 branch `feat/v0.10.0`)
+
+Status: **implementation complete on `feat/v0.10.0`**; integration-tested
+with synthetic clients over real HTTP and real PostgreSQL 16 + filesystem
+media storage; browser E2E and screenshots verified against the approved
+design system. Actual-client re-verification for new media/web features is
+NOT TESTED (web-only surfaces are not used by the game client; lazer/stable
+existing actual-client evidence remains valid). Full evidence:
+`docs/verification/v0.10.0-media-community.md`.
+
+- [x] Phase 0 baseline integration: `feat/v0.10.0` from approved web
+      rebuild on verified v0.9.1 baseline; no main merge or history rewrite.
+- [x] Phase 1 media infrastructure (P0):
+  - filesystem media blob store (atomic writes, numeric server-assigned
+    paths, temp sweep) + memory adapter; metadata port in memory and
+    PostgreSQL (`0019_media.sql`).
+  - decoded-image validation and resource limits, JPEG/PNG/WebP input,
+    metadata/GPS stripping via re-encode, per-kind resize + thumbnails.
+  - bounded archive cover extraction with traversal/absolute-name/size
+    guards; no remote URL fetching.
+  - public immutable delivery with cache headers, ETag/304, nosniff;
+    reference-checked replacement/removal and bounded orphan cleanup.
+  - optional S3-compatible adapter documented as non-goal/future; no
+    mandatory external infrastructure.
+- [x] Phase 2 avatars & covers (P0): upload/replace/remove endpoints
+  (bearer or cookie + CSRF), persistent user references, profile/API URLs,
+  settings crop/preview/progress UI, consistent Avatar usage and fallbacks.
+- [x] Phase 3 beatmap artwork (P0): moderator cover upload/remove (image or
+  `.osz` archive), validation against known beatmapsets, `covers` decoration
+  across API surfaces, approved card/detail rendering, local authorized
+  `cover.*` startup import, no scraping.
+- [x] Phase 4 statistics & ranking history (P1): all-score grade
+  distribution + true maximum combo + country rank; periodic snapshots
+  (`0020_rank_history.sql`, memory/PostgreSQL, restricted excluded before
+  rank assignment, idempotent, retention-bounded); history API; themed
+  compact chart with honest empty state; play time omitted as unsupported.
+- [x] Phase 5 web notifications (P1): real bell popover + notifications page,
+  unread/read states, mark one/all read, resource links, cookie auth + CSRF;
+  reuses existing notification service/persistence; bell no longer opens
+  news.
+- [x] Phase 6 community features (P1):
+  - friends page (search, add/remove, block/unblock, mute/unmute, privacy
+    note); mutes HTTP endpoints; cookie+CSRF support.
+  - multiplayer room participant roster + durable match history API/UI +
+    playlist cover thumbnails; private visibility preserved.
+  - news artwork + moderator management UI/API with drafts, publish/
+    unpublish, safe Markdown rendering; CLI compatibility preserved.
+- [x] Phase 7 design preservation: new UI uses frozen tokens and approved
+  components; component gallery unchanged; visual assertions pass; new
+  screenshots captured at desktop/mobile.
+- [x] Phase 8 verification: core/storage/gateway tests, real PostgreSQL
+  migration + integration suite, clippy/fmt, full workspace tests, release
+  build, svelte-check/build, 27/27 Playwright E2E, screenshots and
+  Docker/compose smoke test. See verification report.
+
 ## Later milestones (not part of v0.4.2)
+
 
 - Bancho TCP transport (port 13381-style listener).
 - Lazer SignalR spectator/multiplayer hubs (realtime room state

@@ -1,7 +1,8 @@
 # Nagoya web frontend — production integration verification
 
 - **Date:** 2026-12-25
-- **Branch:** `feat/web-rebuild`
+- **Branch:** `feat/web-rebuild` (baseline; the v0.10.0 Media & Community
+  follow-up report is `docs/verification/v0.10.0-media-community.md`)
 - **Scope:** approved design system → production SvelteKit 2 / Svelte 5 /
   TypeScript frontend + live Nagoya backend + PostgreSQL.
 - **Design source of truth:** `web/prototype/` (approved seven-component

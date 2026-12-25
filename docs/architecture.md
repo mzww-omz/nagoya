@@ -32,6 +32,11 @@ nagoya-server          executable: wiring, CLI, lifecycle (owns all deps)
  │    │                      ADR-0011) — transport-independent replay storage
  │    ├── favourites module  FavouriteService + FavouriteRepository port
  │    │                      (v0.5.0) — per-user beatmapset marks
+ │    ├── media module       MediaService + MediaRepository / MediaBlobStore
+ │    │                      ports (v0.10.0) — validated images, thumbnails,
+ │    │                      references, orphan cleanup, bounded archive import
+ │    ├── rank_history module RankHistoryService + RankHistoryRepository port
+ │    │                      (v0.10.0) — periodic snapshots, retention pruning
  │    ├── nagoya-performance pp/difficulty calculation (pinned rosu-pp)
  │    ├── nagoya-ranking     ordering, pagination, aggregation (pure logic)
  │    ├── score token port   ScoreTokenRepository (v0.4.1, ADR-0010) —
@@ -42,7 +47,8 @@ nagoya-server          executable: wiring, CLI, lifecycle (owns all deps)
  │                           ADR-0016) — ephemeral authoritative room
  │                           state; durable results/chat via port
  ├── nagoya-bancho-protocol  reusable Bancho codec (no axum/sqlx/services)
- └── nagoya-storage          adapters: in-memory, PostgreSQL (SQLx)
+ └── nagoya-storage          adapters: in-memory, PostgreSQL (SQLx),
+                            FileMediaBlobStore (media filesystem store)
 ```
 
 Crates are created incrementally as they acquire real responsibilities.
@@ -107,6 +113,33 @@ messages) is shared. Stable consumes social events via push outboxes;
 lazer consumes the same event stream merged with history
 (docs/protocol/chat.md, ADR-0008).
 
+## Media, history and community (v0.10.0)
+
+```text
+browser / moderator
+   | multipart upload / JSON (cookie+CSRF or bearer)
+   v
+nagoya-lazer-gateway (media.rs, news_admin.rs, rooms.rs, chat.rs, users.rs)
+   | transport translation + auth checks
+   v
+nagoya-core::MediaService ── MediaRepository ── nagoya-storage (memory / PostgreSQL 0019)
+        |                 └─ MediaBlobStore ─── FileMediaBlobStore / MemoryMediaBlobStore
+        | decoded-image validation, normalize/re-encode (strip metadata), thumbnails,
+        | reference lifecycle, orphan cleanup, bounded archive extraction
+        v
+GET /api/v2/media/{id}/{variant}  (public immutable cache + ETag/304)
+
+nagoya-core::RankHistoryService ── RankingService / ScoreRepository
+        └─ RankHistoryRepository ── memory / PostgreSQL 0020
+   periodic snapshots (restricted excluded before ranking, retention prune)
+        └─ GET /api/v2/users/{user}/rank-history/{mode}
+
+Community surfaces reuse SocialService + MultiplayerService (no parallel
+stores): notifications/relations cookie+CSRF support, mute endpoints,
+room participant roster, durable `/rooms/{id}/matches`, and moderator news
+management on the existing NewsService/NewsRepository.
+```
+
 ## Key design decisions
 
 - **Presence is ephemeral, accounts are persistent** (project §9):
@@ -147,3 +180,4 @@ lazer consumes the same event stream merged with history
 | [0018](adr/0018-lazer-multiplayer-hub.md) | Lazer realtime multiplayer hub on the shared service (v0.7.0) |
 | [0019](adr/0019-backend-only-repository.md) | Backend-only repository scope and removal of standalone client development |
 | [0020](adr/0020-web-platform-foundation.md) | First-party web platform: one backend, Nagoya-defined web contracts, static SPA (v0.8.0) |
+| [0021](adr/0021-media-subsystem-and-community.md) | Media subsystem, ranking history and community web surfaces (v0.10.0) |
