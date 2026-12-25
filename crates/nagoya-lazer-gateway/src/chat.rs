@@ -131,6 +131,13 @@ fn social_error_response(err: &SocialError) -> Response {
             StatusCode::UNPROCESSABLE_ENTITY,
             "notification details must be a JSON object".to_owned(),
         ),
+        // v0.11.0: internal generation path only; gateways never
+        // expose arbitrary notification creation, so this surfaces
+        // as a honest 422 if it ever reaches a client boundary.
+        SocialError::NotificationDisabled => error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the recipient disabled this notification category".to_owned(),
+        ),
         SocialError::RateLimited(retry) => error(
             StatusCode::TOO_MANY_REQUESTS,
             format!("rate limit exceeded; retry after {retry:?}"),

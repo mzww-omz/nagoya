@@ -303,6 +303,10 @@ pub struct MultiplayerService {
     pub(crate) config: MultiplayerConfig,
     pub(crate) next_room_id: AtomicU64,
     pub(crate) buckets: Mutex<HashMap<(UserId, BucketKind), TokenBucket>>,
+    /// Invite authorization policy (v0.11.0); `None` keeps the
+    /// pre-v0.11.0 behavior (any participant may invite any online
+    /// user).
+    pub(crate) invite_policy: Option<Arc<dyn crate::ports::InvitePolicy>>,
 }
 
 impl MultiplayerService {
@@ -322,7 +326,16 @@ impl MultiplayerService {
             config,
             next_room_id: AtomicU64::new(1),
             buckets: Mutex::new(HashMap::new()),
+            invite_policy: None,
         }
+    }
+
+    /// Attach the invite authorization policy (v0.11.0). Without it,
+    /// any participant may invite any online user (pre-v0.11.0
+    /// behavior).
+    pub fn with_invite_policy(mut self, policy: Arc<dyn crate::ports::InvitePolicy>) -> Self {
+        self.invite_policy = Some(policy);
+        self
     }
 
     /// The event router (gateways register sessions and drain outboxes).
@@ -1621,6 +1634,15 @@ impl MultiplayerService {
             return Err(MultiplayerError::Forbidden(
                 "the target is not online".to_owned(),
             ));
+        }
+        // v0.11.0: the target's invite permissions (and the
+        // friendship graph behind them) gate the invitation.
+        if let Some(policy) = &self.invite_policy {
+            if !policy.allows_invite(actor, target).await {
+                return Err(MultiplayerError::Forbidden(
+                    "the target does not accept invitations from you".to_owned(),
+                ));
+            }
         }
         self.router.deliver(
             &[target],

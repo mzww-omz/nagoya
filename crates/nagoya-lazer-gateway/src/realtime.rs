@@ -332,6 +332,23 @@ fn multiplayer_event_frame(event: &nagoya_multiplayer::MultiplayerEvent) -> Opti
     Some(json!({ "event": name, "data": data }))
 }
 
+/// v0.11.0: whether `viewer` may see `target`'s presence transitions
+/// (the target's presence visibility preference; friends context).
+/// Without a preferences service the pre-v0.11.0 behavior applies.
+async fn presence_visible_to(
+    state: &LazerGatewayState,
+    viewer: UserId,
+    target: UserId,
+) -> bool {
+    let Some(preferences) = &state.preferences else {
+        return true;
+    };
+    match preferences.get(target).await {
+        Ok(prefs) => prefs.presence_visible_to(Some(viewer), target, true),
+        Err(_) => true,
+    }
+}
+
 async fn handle_socket(
     state: Arc<LazerGatewayState>,
     session: PlayerSession,
@@ -455,6 +472,11 @@ async fn handle_socket(
             presence = presence_events.recv() => {
                 match presence {
                     Ok(nagoya_core::PresenceEvent::UserJoined(id)) if friends.contains(&id) => {
+                        // v0.11.0: the friend's presence visibility
+                        // toward this viewer gates the event.
+                        if !presence_visible_to(&state, user_id, id).await {
+                            continue;
+                        }
                         if send_json(&mut socket, json!({
                             "event": "presence",
                             "data": { "user_id": id.get(), "online": true },
@@ -463,6 +485,9 @@ async fn handle_socket(
                         }
                     }
                     Ok(nagoya_core::PresenceEvent::UserLeft(id)) if friends.contains(&id) => {
+                        if !presence_visible_to(&state, user_id, id).await {
+                            continue;
+                        }
                         if send_json(&mut socket, json!({
                             "event": "presence",
                             "data": { "user_id": id.get(), "online": false },

@@ -1694,6 +1694,7 @@ name = "nagoya-server"
 version = "0.4.2"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
  "clap",
  "nagoya-auth",

@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { api, ApiError, type Relation, type UserCompact } from '$lib/api';
   import { session } from '$lib/auth';
+  import { onRealtimeEvent, type RealtimeEvent } from '$lib/realtime';
   import Icon from '$lib/components/Icon.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import PlayerIdentity from '$lib/components/PlayerIdentity.svelte';
@@ -81,6 +83,47 @@
       void loadAll();
     }
   });
+
+  /**
+   * Apply realtime hints (v0.11.0): friend presence updates the
+   * resolved user entries in place; friend-list changes and
+   * reconnects re-fetch the authoritative REST lists (skipping
+   * reloads the local action already performed).
+   */
+  function applyRealtime(event: RealtimeEvent) {
+    switch (event.event) {
+      case 'presence': {
+        const id = event.data?.user_id;
+        const online = event.data?.online;
+        const existing = typeof id === 'number' ? users[id] : null;
+        if (typeof id === 'number' && typeof online === 'boolean' && existing) {
+          users = { ...users, [id]: { ...existing, is_online: online } };
+        }
+        break;
+      }
+      case 'friend.added': {
+        const id = event.data?.user_id;
+        if (typeof id === 'number' && !friends.some((relation) => relation.target_id === id)) {
+          void loadAll();
+        }
+        break;
+      }
+      case 'friend.removed': {
+        const id = event.data?.user_id;
+        if (typeof id === 'number' && friends.some((relation) => relation.target_id === id)) {
+          void loadAll();
+        }
+        break;
+      }
+      case 'reconnected':
+        if (requestedFor >= 0) void loadAll();
+        break;
+      default:
+        break;
+    }
+  }
+
+  onMount(() => onRealtimeEvent(applyRealtime));
 
   function hasRelation(kind: RelationKind, id: number): boolean {
     const list = kind === 'friend' ? friends : kind === 'block' ? blocks : mutes;

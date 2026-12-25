@@ -26,6 +26,8 @@ mod postgres_multiplayer;
 #[cfg(feature = "postgres")]
 mod postgres_news;
 #[cfg(feature = "postgres")]
+mod postgres_preferences;
+#[cfg(feature = "postgres")]
 mod postgres_rank_history;
 #[cfg(feature = "postgres")]
 mod postgres_social;

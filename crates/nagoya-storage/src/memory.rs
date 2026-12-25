@@ -64,6 +64,8 @@ pub(crate) struct Inner {
     pub(crate) beatmap_covers: HashMap<u64, MediaId>,
     /// Historical ranking snapshots (v0.10.0).
     pub(crate) rank_history: Vec<RankHistoryPoint>,
+    /// Per-user notification/privacy preferences (v0.11.0): user id -> prefs.
+    pub(crate) preferences: HashMap<i32, nagoya_domain::UserPreferences>,
     pub(crate) social: SocialInner,
     pub(crate) tokens_by_id: HashMap<u64, ScoreToken>,
     pub(crate) token_order: std::collections::VecDeque<u64>,
@@ -1795,5 +1797,32 @@ impl RankHistoryRepository for MemoryStorage {
             .rank_history
             .retain(|point| point.recorded_at.unix() >= before.unix());
         Ok((total - inner.rank_history.len()) as u64)
+    }
+}
+
+
+#[async_trait]
+impl nagoya_core::PreferenceRepository for MemoryStorage {
+    async fn get_preferences(
+        &self,
+        user_id: nagoya_domain::UserId,
+    ) -> Result<nagoya_domain::UserPreferences, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(inner
+            .preferences
+            .get(&user_id.get())
+            .copied()
+            .unwrap_or_default())
+    }
+
+    async fn set_preferences(
+        &self,
+        user_id: nagoya_domain::UserId,
+        preferences: &nagoya_domain::UserPreferences,
+        _updated_at: Timestamp,
+    ) -> Result<(), StorageError> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.preferences.insert(user_id.get(), *preferences);
+        Ok(())
     }
 }

@@ -361,6 +361,24 @@ impl From<CredentialKindArg> for CredentialKind {
 }
 
 /// Storage handle: either adapter behind the core ports.
+/// Invite authorization policy (v0.11.0): the target's invite
+/// permissions evaluated over the social friendship graph.
+struct SocialInvitePolicy {
+    social: Arc<SocialService>,
+    preferences: Arc<nagoya_core::PreferenceService>,
+}
+
+#[async_trait::async_trait]
+impl nagoya_multiplayer::InvitePolicy for SocialInvitePolicy {
+    async fn allows_invite(&self, actor: nagoya_domain::UserId, target: nagoya_domain::UserId) -> bool {
+        let prefs = self.preferences.get(target).await.unwrap_or_default();
+        // Same direction as the PM policy: the target must have
+        // friended the actor.
+        let sender_is_friend = self.social.is_friend(target, actor).await.unwrap_or(false);
+        prefs.allows_invite_from(sender_is_friend)
+    }
+}
+
 enum Storage {
     Memory(Arc<MemoryStorage>),
     Postgres(Arc<nagoya_storage::PostgresStorage>),
@@ -424,6 +442,13 @@ impl Storage {
     }
 
     fn media_repository(&self) -> Arc<dyn nagoya_core::MediaRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
+    fn preference_repository(&self) -> Arc<dyn nagoya_core::PreferenceRepository> {
         match self {
             Self::Memory(s) => s.clone(),
             Self::Postgres(s) => s.clone(),
@@ -1292,12 +1317,19 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         )?,
         ..SocialConfig::default()
     };
-    let social = Arc::new(SocialService::new(
-        storage.social_repository(),
-        storage.user_repository(),
-        Arc::new(MessageRouter::new()),
-        social_config,
+    // Per-user notification/privacy preferences (v0.11.0).
+    let preferences = Arc::new(nagoya_core::PreferenceService::new(
+        storage.preference_repository(),
     ));
+    let social = Arc::new(
+        SocialService::new(
+            storage.social_repository(),
+            storage.user_repository(),
+            Arc::new(MessageRouter::new()),
+            social_config,
+        )
+        .with_preferences(preferences.clone()),
+    );
 
     // The shared multiplayer service (v0.6.0): one instance consumed by
     // the gateways — authoritative room state is ephemeral (in this
@@ -1308,12 +1340,18 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         countdown_seconds: env_u64("NAGOYA_MULTIPLAYER_COUNTDOWN_SECS", 5, 1)? as i64,
         ..nagoya_multiplayer::MultiplayerConfig::default()
     };
-    let multiplayer = Arc::new(nagoya_multiplayer::MultiplayerService::new(
-        storage.multiplayer_repository(),
-        storage.user_repository(),
-        Arc::new(nagoya_multiplayer::MultiplayerRouter::new()),
-        multiplayer_config,
-    ));
+    let multiplayer = Arc::new(
+        nagoya_multiplayer::MultiplayerService::new(
+            storage.multiplayer_repository(),
+            storage.user_repository(),
+            Arc::new(nagoya_multiplayer::MultiplayerRouter::new()),
+            multiplayer_config,
+        )
+        .with_invite_policy(Arc::new(SocialInvitePolicy {
+            social: social.clone(),
+            preferences: preferences.clone(),
+        })),
+    );
     // Default public channels (idempotent; operators can create more
     // with `nagoya create-channel`).
     for (name, topic) in [
@@ -1706,7 +1744,8 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             })
             .with_beatmaps(beatmap_provider)
             .with_social(social)
-            .with_multiplayer(multiplayer);
+            .with_multiplayer(multiplayer)
+            .with_preferences(preferences);
         let state = state.with_signalr(Arc::new(signalr_state));
         let state = state.with_ranking(ranking_service);
         let state = state.with_rank_history(rank_history_service.clone());

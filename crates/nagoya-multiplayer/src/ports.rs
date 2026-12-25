@@ -213,3 +213,14 @@ pub trait MultiplayerRepository: Send + Sync {
         playlist_item_id: u64,
     ) -> Result<Option<RoomEvent>, StorageError>;
 }
+
+/// Invite authorization policy (v0.11.0). Declared next to the
+/// service that consumes it (ADR-0003); the composition root
+/// implements it over the social friendship graph and the
+/// preference service, so `nagoya-multiplayer` keeps no dependency
+/// on `nagoya-social`.
+#[async_trait]
+pub trait InvitePolicy: Send + Sync {
+    /// Whether `actor` may invite `target` to a multiplayer room.
+    async fn allows_invite(&self, actor: UserId, target: UserId) -> bool;
+}

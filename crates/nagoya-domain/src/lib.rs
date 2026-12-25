@@ -18,6 +18,7 @@ mod judgement;
 mod media;
 mod mods;
 mod multiplayer;
+mod preferences;
 mod ranking;
 mod ruleset;
 mod score;
@@ -35,6 +36,7 @@ pub use ids::{
 pub use judgement::{JudgementResult, JudgementStatistics, LazerJudgementStats};
 pub use media::{ImageFormat, MediaAsset, MediaId, MediaKind, MediaVariant, NewMediaAsset};
 pub use mods::{legacy_bits, ModConfiguration};
+pub use preferences::{InvitePermission, PmPermission, PresenceVisibility, UserPreferences, Visibility};
 pub use multiplayer::{
     MatchCountdown, MatchPhase, MatchResult, MatchScoreEntry, MultiplayerRoom, PlayerSlot,
     PlaylistError, PlaylistItem, QueueMode, Readiness, RoomChatMessage, RoomKind, RoomSettings,

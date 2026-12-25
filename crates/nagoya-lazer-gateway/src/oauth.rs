@@ -127,6 +127,10 @@ pub struct LazerGatewayState {
     pub realtime_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
     /// Timing configuration for the browser realtime socket (v0.11.0).
     pub realtime_config: crate::realtime::RealtimeConfig,
+    /// Per-user notification/privacy preferences (v0.11.0); `None`
+    /// disables preference enforcement (behavior-preserving defaults
+    /// apply everywhere).
+    pub preferences: Option<Arc<nagoya_core::PreferenceService>>,
 }
 
 impl LazerGatewayState {
@@ -174,6 +178,7 @@ impl LazerGatewayState {
             realtime_origins: None,
             realtime_shutdown: None,
             realtime_config: crate::realtime::RealtimeConfig::default(),
+            preferences: None,
         }
     }
 
@@ -211,6 +216,13 @@ impl LazerGatewayState {
     /// (v0.11.0); used by tests.
     pub fn with_realtime_config(mut self, config: crate::realtime::RealtimeConfig) -> Self {
         self.realtime_config = config;
+        self
+    }
+
+    /// Attach the preferences service (v0.11.0); enables the
+    /// preferences endpoints and privacy enforcement.
+    pub fn with_preferences(mut self, preferences: Arc<nagoya_core::PreferenceService>) -> Self {
+        self.preferences = Some(preferences);
         self
     }
 

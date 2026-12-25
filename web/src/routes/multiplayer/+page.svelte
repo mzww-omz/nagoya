@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api, type Room } from '$lib/api';
   import { session } from '$lib/auth';
+  import { onRealtimeEvent, type RealtimeEvent } from '$lib/realtime';
   import Icon from '$lib/components/Icon.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import RoomCard from '$lib/components/RoomCard.svelte';
@@ -77,6 +78,21 @@
 
   onMount(() => {
     void load();
+    // v0.11.0: realtime room hints refresh the list (debounced);
+    // the manual refresh button remains available.
+    let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = onRealtimeEvent((event: RealtimeEvent) => {
+      if (event.event !== 'reconnected' && !event.event.startsWith('room.')) return;
+      if (reloadTimer !== undefined) clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => {
+        reloadTimer = undefined;
+        void load();
+      }, 600);
+    });
+    return () => {
+      unsubscribe();
+      if (reloadTimer !== undefined) clearTimeout(reloadTimer);
+    };
   });
 </script>
 

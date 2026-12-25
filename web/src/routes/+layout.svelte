@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { refreshSession } from '$lib/auth';
+  import { startRealtime } from '$lib/realtime';
   import { themeForPath } from '$lib/navigation';
   import GlobalNav from '$lib/components/GlobalNav.svelte';
 
@@ -11,6 +12,10 @@
 
   onMount(() => {
     void refreshSession();
+    // v0.11.0: shared browser realtime connection (hint channel;
+    // REST remains authoritative and every surface keeps its
+    // polling fallback).
+    startRealtime();
   });
 
   $effect(() => {

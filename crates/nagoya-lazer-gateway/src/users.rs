@@ -126,14 +126,14 @@ pub async fn lookup_users(
     else {
         return unauthorized();
     };
-    match state.sessions.resolve(&token).await {
-        Ok(Some(_)) => {}
+    let viewer = match state.sessions.resolve(&token).await {
+        Ok(Some(session)) => session.user_id,
         Ok(None) => return unauthorized(),
         Err(err) => {
             debug!(%err, "session resolution failed for user lookup");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
-    }
+    };
     let ids = match parse_lookup_ids(raw.as_deref()) {
         Ok(ids) => ids,
         Err(()) => return bad_request(),
@@ -149,7 +149,16 @@ pub async fn lookup_users(
         if user.restricted {
             continue;
         }
-        let is_online = state.presence.get(user.id).is_some();
+        // v0.11.0: presence visibility toward the authenticated viewer.
+        let viewer_is_friend = match &state.social {
+            Some(social) => {
+                social.is_friend(user.id, viewer).await.unwrap_or(false)
+                    || social.is_friend(viewer, user.id).await.unwrap_or(false)
+            }
+            None => false,
+        };
+        let is_online =
+            crate::models::visible_online(&state, user.id, Some(viewer), viewer_is_friend).await;
         let is_supporter = user
             .privileges
             .contains(nagoya_domain::ClientPrivileges::SUPPORTER);
@@ -234,8 +243,9 @@ pub async fn get_user(
     State(state): State<Arc<LazerGatewayState>>,
     Path(lookup): Path<String>,
     RawQuery(raw): RawQuery,
+    headers: HeaderMap,
 ) -> Response {
-    profile_response(state, &lookup, None, raw.as_deref()).await
+    profile_response(state, &lookup, None, raw.as_deref(), &headers).await
 }
 
 /// `GET /api/v2/users/{user}/{mode}` — the user profile for a ruleset.
@@ -243,8 +253,9 @@ pub async fn get_user_with_mode(
     State(state): State<Arc<LazerGatewayState>>,
     Path((lookup, mode)): Path<(String, String)>,
     RawQuery(raw): RawQuery,
+    headers: HeaderMap,
 ) -> Response {
-    profile_response(state, &lookup, Some(&mode), raw.as_deref()).await
+    profile_response(state, &lookup, Some(&mode), raw.as_deref(), &headers).await
 }
 
 /// The shared profile implementation (v0.5.0).
@@ -261,6 +272,7 @@ async fn profile_response(
     lookup: &str,
     mode: Option<&str>,
     raw_query: Option<&str>,
+    headers: &HeaderMap,
 ) -> Response {
     let ruleset = match mode {
         None => None,
@@ -284,7 +296,27 @@ async fn profile_response(
         Err(response) => return response,
     };
 
-    let mut body = crate::models::user_compact_json(&state, &user);
+    // v0.11.0 privacy enforcement: profile visibility (hidden
+    // profiles answer 404 like restricted accounts — treated as
+    // nonexistent) and presence visibility on `is_online`.
+    let (viewer, viewer_is_friend, viewer_is_moderator) =
+        crate::models::viewer_privacy_context(&state, headers, user.id).await;
+    if let Some(preferences) = &state.preferences {
+        match preferences.get(user.id).await {
+            Ok(prefs) => {
+                if !prefs.profile_visible_to(viewer, user.id, viewer_is_friend, viewer_is_moderator)
+                {
+                    return error_response(StatusCode::NOT_FOUND, "user not found");
+                }
+            }
+            Err(err) => {
+                debug!(%err, "profile preference lookup failed; serving public default");
+            }
+        }
+    }
+    let is_online =
+        crate::models::visible_online(&state, user.id, viewer, viewer_is_friend).await;
+    let mut body = crate::models::user_compact_json_with_online(&state, &user, is_online);
     // osu-web `UserTransformer` emits the ordered profile sections and
     // the client only renders sections listed here. Nagoya lists only
     // the sections it can back with real data: `top_ranks` (pinned /
@@ -391,6 +423,7 @@ async fn count_user_scores(
 pub async fn search(
     State(state): State<Arc<LazerGatewayState>>,
     RawQuery(raw): RawQuery,
+    headers: HeaderMap,
 ) -> Response {
     let mut mode = String::new();
     let mut query = String::new();
@@ -424,10 +457,25 @@ pub async fn search(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let data: Vec<serde_json::Value> = users
-        .iter()
-        .map(|user| crate::models::user_compact_json(&state, user))
-        .collect();
+    // v0.11.0 privacy enforcement: private/friends-only profiles are
+    // excluded for viewers without access; presence visibility is
+    // applied per result.
+    let mut data = Vec::with_capacity(users.len());
+    for user in &users {
+        let (viewer, viewer_is_friend, viewer_is_moderator) =
+            crate::models::viewer_privacy_context(&state, &headers, user.id).await;
+        if let Some(preferences) = &state.preferences {
+            if let Ok(prefs) = preferences.get(user.id).await {
+                if !prefs.profile_visible_to(viewer, user.id, viewer_is_friend, viewer_is_moderator)
+                {
+                    continue;
+                }
+            }
+        }
+        let is_online =
+            crate::models::visible_online(&state, user.id, viewer, viewer_is_friend).await;
+        data.push(crate::models::user_compact_json_with_online(&state, user, is_online));
+    }
     (
         StatusCode::OK,
         axum::Json(serde_json::json!({

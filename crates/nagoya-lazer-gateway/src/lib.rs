@@ -363,6 +363,12 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/auth/country",
             axum::routing::put(web_auth::set_country),
         )
+        // Notification & privacy preferences (v0.11.0, Nagoya
+        // extension): persistent, server-enforced per-user controls.
+        .route(
+            "/api/v2/auth/preferences",
+            get(web_auth::get_preferences).put(web_auth::put_preferences),
+        )
         // Media (v0.10.0): public immutable variant delivery + owned
         // avatar/profile-cover upload/removal + moderator artwork tools.
         .route("/api/v2/media/{id}/{variant}", get(media::get_media))

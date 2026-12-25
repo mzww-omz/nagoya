@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { page } from '$app/state';
   import {
     api,
@@ -11,6 +12,7 @@
   } from '$lib/api';
   import { rulesetInfo } from '$lib/domain';
   import { formatDateTime, formatNumber, formatPercent, formatRelative } from '$lib/format';
+  import { onRealtimeEvent, type RealtimeEvent } from '$lib/realtime';
   import Icon from '$lib/components/Icon.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import PlayerIdentity from '$lib/components/PlayerIdentity.svelte';
@@ -104,6 +106,35 @@
   }
 
   const host = $derived(room ? { id: room.host.id, username: room.host.username } : null);
+
+  // v0.11.0: realtime room hints reload the authoritative REST
+  // state (debounced so event bursts collapse into one reload).
+  let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  function scheduleReload() {
+    if (reloadTimer !== undefined) clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => {
+      reloadTimer = undefined;
+      if (loadedId > 0) void load(loadedId);
+    }, 400);
+  }
+
+  function applyRealtime(event: RealtimeEvent) {
+    if (event.event === 'reconnected') {
+      scheduleReload();
+      return;
+    }
+    if (!event.event.startsWith('room.')) return;
+    const id = event.data?.room_id;
+    if (typeof id === 'number' && id === roomId) scheduleReload();
+  }
+
+  onMount(() => {
+    const unsubscribe = onRealtimeEvent(applyRealtime);
+    return () => {
+      unsubscribe();
+      if (reloadTimer !== undefined) clearTimeout(reloadTimer);
+    };
+  });
   const kindLabel = $derived(
     room
       ? room.type === 'playlists'
