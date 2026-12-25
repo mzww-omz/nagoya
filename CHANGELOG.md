@@ -78,6 +78,10 @@ v0.10.0 builds on the approved web platform (`feat/web-rebuild`) and
   view, and `/mod/news` management UI with safe Markdown preview using the
   existing escaping renderer. Existing `publish-news` CLI and `NewNewsPost`
   remain compatible.
+- **Archive dependency hardening** — bounded beatmap-archive extraction uses
+  `zip` 9.10.1 (clearing the zip 2.6.1 RustSec advisories) and validates
+  local/central header consistency before reading entries, in addition to
+  bounded sizes and traversal/name checks.
 - **OpenAPI/protocol documentation** — curated OpenAPI 3.0.3 extended with
   all v0.10 web/media/moderation/social endpoints and schemas; ADR-0021
   records the media/rank-history/community design.

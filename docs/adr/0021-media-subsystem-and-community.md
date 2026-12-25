@@ -59,7 +59,10 @@ breaking the hexagonal boundaries (ADR-0001, ADR-0003, ADR-0020):
 - Untrusted `.osz`/zip archives for beatmap artwork are read in memory with
   hard bounds (512 entries, 8 MiB per entry, total upload bound); traversal,
   absolute paths, backslashes, drive prefixes and NULs reject the archive.
-  No remote URL fetching or SSRF surface exists.
+  The archive reader uses `zip` 9.10.1 (clearing zip 2.6.1 security
+  advisories) and validates local/central header consistency before entry
+  inspection; no entry is ever extracted to disk. No remote URL fetching or
+  SSRF surface exists.
 - `GET /api/v2/media/{id}/{variant}` serves public immutable variants with
   `Cache-Control: public, max-age=31536000, immutable`, ETag/304 and
   `X-Content-Type-Options: nosniff`. Media IDs are immutable and never

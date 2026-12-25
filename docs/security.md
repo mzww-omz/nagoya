@@ -338,7 +338,10 @@ score submission contract (ADR-0005/ADR-0013).
 - **Untrusted archives:** `.osz`/zip cover extraction is bounded (512
   entries, 8 MiB per entry, upload byte bound) and performed in memory;
   absolute paths, backslashes, drive prefixes, NULs, `.`/`..` components
-  and traversal are rejected; no archive entry is ever written to disk.
+  and traversal are rejected; archive header consistency (local vs central
+  directory) is validated and no archive entry is ever written to disk.
+  The `zip` dependency is pinned to 9.10.1 (clears zip 2.6.1 RustSec
+  advisories; enforced by the CI dependency/license policy gate).
 - **Authorization:** avatar/profile-cover upload/removal changes only the
   authenticated user's own references (bearer or HttpOnly cookie + CSRF for
   cookie writes). Beatmap artwork and all `/api/v2/mod/news*` operations are

@@ -543,6 +543,9 @@ pub fn extract_cover_from_archive(
     }
     let mut archive = zip::ZipArchive::new(Cursor::new(archive_bytes))
         .map_err(|_| MediaError::InvalidArchive("not a valid zip archive".to_owned()))?;
+    archive
+        .validate_header_consistency()
+        .map_err(|_| MediaError::InvalidArchive("archive headers are inconsistent".to_owned()))?;
     if archive.len() > config.max_archive_entries {
         return Err(MediaError::InvalidArchive(format!(
             "archive has too many entries (max {})",
@@ -557,7 +560,10 @@ pub fn extract_cover_from_archive(
         if !entry.is_file() {
             continue;
         }
-        let name = entry.name().to_owned();
+        let name = entry
+            .name()
+            .map_err(|_| MediaError::InvalidArchive("invalid archive entry name".to_owned()))?
+            .into_owned();
         if !safe_archive_entry_name(&name) {
             return Err(MediaError::InvalidArchive(
                 "archive entry name is not safe".to_owned(),
