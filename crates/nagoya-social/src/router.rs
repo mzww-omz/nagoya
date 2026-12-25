@@ -80,6 +80,25 @@ pub enum SocialEvent {
     /// `new` event). Gateways deliver the stored notification payload;
     /// it is also available through the REST bundle (reconnect catch-up).
     Notification { notification: Notification },
+    /// A friend relationship was added by this user. Delivered to the
+    /// acting user's own sessions so every connected client (browser
+    /// realtime socket, additional tabs) converges on the same friend
+    /// list without polling (v0.11.0).
+    FriendAdded {
+        friend_id: UserId,
+        friend_name: String,
+    },
+    /// A friend relationship was removed by this user (v0.11.0; see
+    /// [`SocialEvent::FriendAdded`]).
+    FriendRemoved { friend_id: UserId },
+    /// Notifications were marked read (one or all). Delivered to the
+    /// acting user's sessions so other connected clients update read
+    /// state and the unread count without polling (v0.11.0). Gateways
+    /// with their own read-state flow (the lazer client) ignore it.
+    NotificationsRead {
+        ids: Vec<u64>,
+        unread_count: u64,
+    },
 }
 
 impl SocialEvent {
@@ -93,7 +112,10 @@ impl SocialEvent {
             Self::Notification { notification } => Some((1, notification.id.0)),
             Self::KickedFromChannel { .. }
             | Self::ChannelInfoUpdated { .. }
-            | Self::ChannelJoined { .. } => None,
+            | Self::ChannelJoined { .. }
+            | Self::FriendAdded { .. }
+            | Self::FriendRemoved { .. }
+            | Self::NotificationsRead { .. } => None,
         }
     }
 }
@@ -309,6 +331,43 @@ impl MessageRouter {
         notification: Notification,
     ) -> DeliveryReport {
         self.fanout(&[user_id], SocialEvent::Notification { notification })
+    }
+
+    /// Notify a user's own sessions that they added a friend (v0.11.0).
+    pub fn deliver_friend_added(
+        &self,
+        user_id: UserId,
+        friend_id: UserId,
+        friend_name: &str,
+    ) -> DeliveryReport {
+        self.fanout(
+            &[user_id],
+            SocialEvent::FriendAdded {
+                friend_id,
+                friend_name: friend_name.to_owned(),
+            },
+        )
+    }
+
+    /// Notify a user's own sessions that they removed a friend (v0.11.0).
+    pub fn deliver_friend_removed(&self, user_id: UserId, friend_id: UserId) -> DeliveryReport {
+        self.fanout(&[user_id], SocialEvent::FriendRemoved { friend_id })
+    }
+
+    /// Notify a user's own sessions that notifications were marked read
+    /// (v0.11.0). `ids` lists the acknowledged notification IDs (empty
+    /// for mark-all); `unread_count` is the authoritative remaining
+    /// unread count after the update.
+    pub fn deliver_notifications_read(
+        &self,
+        user_id: UserId,
+        ids: Vec<u64>,
+        unread_count: u64,
+    ) -> DeliveryReport {
+        self.fanout(
+            &[user_id],
+            SocialEvent::NotificationsRead { ids, unread_count },
+        )
     }
 
     /// Re-insert events at the front of a session's outbox in their

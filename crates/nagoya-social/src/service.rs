@@ -373,10 +373,17 @@ impl SocialService {
                 "cannot friend a blocked user".to_owned(),
             ));
         }
-        Ok(self
+        let added = self
             .repo
             .add_friend(user_id, friend_id, Timestamp::now())
-            .await?)
+            .await?;
+        if added {
+            // v0.11.0: converge every connected client of the acting
+            // user on the new friend list without polling.
+            self.router
+                .deliver_friend_added(user_id, friend_id, target.username.as_str());
+        }
+        Ok(added)
     }
 
     /// Remove a friend. Returns `Ok(false)` when the relationship did
@@ -386,7 +393,13 @@ impl SocialService {
         user_id: UserId,
         friend_id: UserId,
     ) -> Result<bool, SocialError> {
-        Ok(self.repo.remove_friend(user_id, friend_id).await?)
+        let removed = self.repo.remove_friend(user_id, friend_id).await?;
+        if removed {
+            // v0.11.0: converge every connected client of the acting
+            // user on the new friend list without polling.
+            self.router.deliver_friend_removed(user_id, friend_id);
+        }
+        Ok(removed)
     }
 
     /// The user's friend list with resolved usernames.
@@ -1736,7 +1749,18 @@ impl SocialService {
                 "at most 100 notifications can be acknowledged at once".to_owned(),
             ));
         }
-        Ok(self.repo.mark_notifications_read(user_id, ids).await?)
+        let marked = self.repo.mark_notifications_read(user_id, ids).await?;
+        if marked > 0 {
+            // v0.11.0: push the authoritative unread count to the
+            // user's other connected clients (browser realtime
+            // socket); clients that performed the call apply the same
+            // transition idempotently.
+            let unread = self.repo.unread_notification_count(user_id).await?;
+            let raw_ids: Vec<u64> = ids.iter().map(|id| id.0).collect();
+            self.router
+                .deliver_notifications_read(user_id, raw_ids, unread);
+        }
+        Ok(marked)
     }
 
     /// Acknowledge all of a user's notifications. Returns the number
@@ -1744,7 +1768,13 @@ impl SocialService {
     /// (ADR-0008).
     pub async fn mark_all_notifications_read(&self, user_id: UserId) -> Result<u64, SocialError> {
         self.load_social_user(user_id).await?;
-        Ok(self.repo.mark_all_notifications_read(user_id).await?)
+        let marked = self.repo.mark_all_notifications_read(user_id).await?;
+        if marked > 0 {
+            let unread = self.repo.unread_notification_count(user_id).await?;
+            self.router
+                .deliver_notifications_read(user_id, Vec::new(), unread);
+        }
+        Ok(marked)
     }
 }
 

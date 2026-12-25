@@ -738,6 +738,13 @@ pub async fn get_updates(
                 // Persistent notifications are fetched from the REST
                 // bundle; the WebSocket pushes them as `new` events.
             }
+            SocialEvent::FriendAdded { .. }
+            | SocialEvent::FriendRemoved { .. }
+            | SocialEvent::NotificationsRead { .. } => {
+                // v0.11.0 browser-realtime events: the lazer client
+                // reconciles friends and notification read state through
+                // its REST flow; no updates-entry is synthesized.
+            }
         }
     }
 

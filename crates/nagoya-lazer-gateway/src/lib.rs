@@ -40,6 +40,7 @@ mod oauth;
 mod openapi;
 mod params;
 mod rankings;
+mod realtime;
 mod rooms;
 pub mod scores;
 pub mod signalr;
@@ -48,6 +49,7 @@ mod web;
 mod web_auth;
 
 pub use clients::{ClientAuthError, ClientConfigError, ClientRegistry, OAuthClient, OAuthGrant};
+pub use realtime::RealtimeConfig;
 pub use oauth::LazerGatewayState;
 pub use scores::ScoreServices;
 pub use signalr::SignalrState;
@@ -231,6 +233,13 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/notifications/ws",
             get(notifications_ws::ws_handler),
         )
+        // Browser realtime socket (v0.11.0, Nagoya extension — no
+        // upstream client uses it). Cookie-session or bearer auth,
+        // strict Origin validation, heartbeat, bounded queues and
+        // graceful shutdown; reuses the shared social/multiplayer
+        // outboxes and the presence broadcast. Wire contract:
+        // realtime.rs module docs + docs/protocol/lazer.md.
+        .route("/api/v2/realtime/ws", get(realtime::ws_handler))
         // Beatmap discovery + leaderboards (v0.4.0). Contracts per
         // ppy/osu @ 88a1332 request classes and ppy/osu-web @ 110e9d0
         // routes/transformers (docs/protocol/lazer.md).

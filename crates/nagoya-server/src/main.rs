@@ -1676,6 +1676,10 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         }
     });
 
+    // Graceful shutdown signal (v0.8.0), created before the gateway
+    // state so browser realtime connections (v0.11.0) can observe it.
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
     let lazer_state = {
         let state = LazerGatewayState::new(accounts, sessions, presence, session_ttl);
         let state = match std::env::var("NAGOYA_OAUTH_CLIENTS_FILE") {
@@ -1740,9 +1744,30 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             Err(_) => state,
         };
         // v0.9.0: trusted proxies + cookie Secure attribute.
-        state
+        let state = state
             .with_trusted_proxies(trusted_proxies.clone())
-            .with_cookie_secure(cookie_secure)
+            .with_cookie_secure(cookie_secure);
+        // v0.11.0: browser realtime socket — Origin allowlist
+        // (NAGOYA_WEB_ORIGINS, comma-separated; unset = same-host
+        // origins only) + the graceful-shutdown signal.
+        let state = match std::env::var("NAGOYA_WEB_ORIGINS") {
+            Ok(raw) => {
+                let origins: Vec<String> = raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                if origins.is_empty() {
+                    warn!("NAGOYA_WEB_ORIGINS set but empty: ignoring (same-host origins only)");
+                    state
+                } else {
+                    state.with_realtime_origins(origins)
+                }
+            }
+            Err(_) => state,
+        };
+        state.with_realtime_shutdown(shutdown_rx.clone())
     };
 
     let app = axum::Router::new()
@@ -1758,7 +1783,6 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // then exits instead of hanging indefinitely on a stuck
     // connection (previously the drain was unbounded).
     let shutdown_grace = Duration::from_secs(env_u64("NAGOYA_SHUTDOWN_GRACE_SECS", 10, 1)?);
-    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         shutdown_signal().await;
         let _ = shutdown_tx.send(true);

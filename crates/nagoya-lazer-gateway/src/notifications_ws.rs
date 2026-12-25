@@ -158,12 +158,18 @@ async fn flush_outbox(
     } else {
         // Chat events wait for `chat.start` (existing actual-client
         // contract), but personal notification events (`new`) are
-        // delivered whenever the socket is connected.
+        // delivered whenever the socket is connected. v0.11.0
+        // browser-realtime events (friend/read-state) are dropped
+        // here: the lazer client reconciles them through REST and
+        // requeueing them would spin the drain loop.
         let mut notifications = Vec::new();
         let mut deferred = Vec::new();
         for event in events {
             match event {
                 SocialEvent::Notification { .. } => notifications.push(event),
+                SocialEvent::FriendAdded { .. }
+                | SocialEvent::FriendRemoved { .. }
+                | SocialEvent::NotificationsRead { .. } => {}
                 other => deferred.push(other),
             }
         }
@@ -228,6 +234,14 @@ async fn flush_outbox(
             SocialEvent::Notification { notification } => {
                 notifications.push(notification_event_json(&notification));
             }
+            SocialEvent::FriendAdded { .. }
+            | SocialEvent::FriendRemoved { .. }
+            | SocialEvent::NotificationsRead { .. } => {
+                // Dropped above when chat is inactive; when chat is
+                // active these v0.11.0 browser-realtime events still
+                // have no lazer client wire contract — the client
+                // reconciles friends/read state through REST.
+            }
         }
     }
 
@@ -273,7 +287,7 @@ async fn flush_outbox(
 /// `NewPrivateNotificationEvent` payload (`NotificationTransformer`
 /// field names; object_id/source_user_id are numeric in the socket
 /// contract, unlike the REST bundle's string object_id).
-fn notification_event_json(notification: &nagoya_social::Notification) -> serde_json::Value {
+pub(crate) fn notification_event_json(notification: &nagoya_social::Notification) -> serde_json::Value {
     json!({
         "id": notification.id.0,
         "name": notification.name,

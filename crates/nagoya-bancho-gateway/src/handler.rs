@@ -903,6 +903,14 @@ async fn handle_poll(state: Arc<BanchoGatewayState>, token_raw: &str, body: &[u8
                     // Stable Bancho has no persistent-notification
                     // transport; the event is lazer-specific.
                 }
+                SocialEvent::FriendAdded { .. }
+                | SocialEvent::FriendRemoved { .. }
+                | SocialEvent::NotificationsRead { .. } => {
+                    // v0.11.0 browser-realtime events: the stable
+                    // client refreshes friends/read state through its
+                    // own poll flow; no asynchronous packet is
+                    // synthesized for these events.
+                }
             }
         }
     }
