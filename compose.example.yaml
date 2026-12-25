@@ -46,6 +46,14 @@ services:
       NAGOYA_MEDIA_DIR: /home/nagoya/data/media
       NAGOYA_RANK_HISTORY_INTERVAL_SECS: "3600"
       NAGOYA_RANK_HISTORY_RETENTION_DAYS: "365"
+      # v0.11.0 abuse prevention + browser realtime (optional; defaults
+      # shown). Set NAGOYA_WEB_ORIGINS to your public web origins when
+      # the web frontend is served from a different origin than the API:
+      # NAGOYA_MEDIA_PER_USER_BYTES: "67108864"
+      # NAGOYA_MEDIA_GLOBAL_BYTES: "8589934592"
+      # NAGOYA_MEDIA_UPLOADS_PER_MINUTE: "12"
+      # NAGOYA_MEDIA_MAX_CONCURRENT_PROCESSING: "2"
+      # NAGOYA_WEB_ORIGINS: "https://example.com"
     ports:
       # Bind to localhost only; terminate TLS on a reverse proxy.
       - "127.0.0.1:8080:8080"
