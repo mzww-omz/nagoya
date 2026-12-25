@@ -484,6 +484,62 @@ fn document() -> Value {
                     "description": "Body {ids: [...]} marks those notifications read; an empty body marks all read. Bearer token or web session cookie (cookie writes require X-CSRF-Token). 204 on success.",
                     "responses": err_responses(json!({"204": {"description": "Acknowledged"}}))
                 }
+            },
+            "/api/v2/realtime/ws": {
+                "get": {
+                    "tags": ["realtime"],
+                    "summary": "Browser realtime socket (Nagoya extension)",
+                    "description": "v0.11.0 Nagoya extension — no upstream client uses this socket. WebSocket upgrade authenticated by the HttpOnly web session cookie or a bearer token (resolved before the upgrade; credentials never appear in URLs). Strict Origin validation (NAGOYA_WEB_ORIGINS allowlist, default same-host only). JSON text frames {event, data}: snapshot, notification.new, notifications.read, notifications.count, friend.added, friend.removed, presence, room.*. Events are hints; the REST API remains authoritative and clients must reconcile after reconnecting. Heartbeat pings; revoked/expired sessions receive close code 4001, server shutdown 1001.",
+                    "responses": err_responses(json!({"101": {"description": "WebSocket upgrade"}}))
+                }
+            },
+            "/api/v2/auth/preferences": {
+                "get": {
+                    "tags": ["accounts"],
+                    "summary": "Get notification & privacy preferences (v0.11.0)",
+                    "description": "Nagoya extension. Bearer token or web session cookie. Returns the behavior-preserving defaults when the user has no stored row.",
+                    "responses": err_responses(ok("Preferences", json!({"$ref": "#/components/schemas/UserPreferences"})))
+                },
+                "put": {
+                    "tags": ["accounts"],
+                    "summary": "Update notification & privacy preferences (v0.11.0)",
+                    "description": "Nagoya extension. Partial update: omitted fields keep their values. Enum fields are validated (422 on invalid values or unknown fields). Cookie writes require X-CSRF-Token.",
+                    "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserPreferences"}}}},
+                    "responses": err_responses(ok("Updated preferences", json!({"$ref": "#/components/schemas/UserPreferences"})))
+                }
+            },
+            "/api/v2/auth/media-usage": {
+                "get": {
+                    "tags": ["media"],
+                    "summary": "Own media usage against configured limits (v0.11.0)",
+                    "description": "Nagoya extension. Bearer token or web session cookie. Returns the user's stored asset count/bytes and the configured per-user limits.",
+                    "responses": err_responses(ok("Media usage", json!({"type": "object"})))
+                }
+            },
+            "/api/v2/mod/media/usage": {
+                "get": {
+                    "tags": ["moderation"],
+                    "summary": "Global media usage and limits (v0.11.0, moderator only)",
+                    "description": "Nagoya extension. Global asset count/bytes, configured limits and the heaviest owners. No filesystem paths or operational internals are exposed.",
+                    "responses": err_responses(ok("Global media usage", json!({"type": "object"})))
+                }
+            },
+            "/api/v2/mod/media/cleanup": {
+                "post": {
+                    "tags": ["moderation"],
+                    "summary": "Run the bounded orphan sweep (v0.11.0, moderator only)",
+                    "description": "Nagoya extension. Deletes only unreferenced assets older than the configured grace period; referenced assets are never deleted. Cookie writes require X-CSRF-Token.",
+                    "responses": err_responses(ok("Cleanup result", json!({"type": "object"})))
+                }
+            },
+            "/api/v2/mod/reports/bulk-resolve": {
+                "post": {
+                    "tags": ["moderation"],
+                    "summary": "Bulk report resolution (v0.11.0, moderator only)",
+                    "description": "Nagoya extension. Body {ids: [<=50], status: resolved|dismissed, note}. Each item resolves through the single-report path (including its audit record); the response reports per-item outcomes honestly — partial success is never presented as complete success. Cookie writes require X-CSRF-Token.",
+                    "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["ids", "status", "note"], "properties": {"ids": {"type": "array", "items": {"type": "integer"}, "maxItems": 50}, "status": {"type": "string", "enum": ["resolved", "dismissed"]}, "note": {"type": "string", "minLength": 1}}}}}},
+                    "responses": err_responses(ok("Per-item outcomes", json!({"type": "object"})))
+                }
             }
         },
         "components": {
@@ -516,6 +572,19 @@ fn document() -> Value {
                     "properties": {
                         "id": {"type": "integer"},
                         "username": {"type": "string"}
+                    }
+                },
+                "UserPreferences": {
+                    "type": "object",
+                    "description": "v0.11.0 Nagoya extension. Defaults preserve pre-v0.11.0 behavior.",
+                    "properties": {
+                        "notify_private_messages": {"type": "boolean", "default": true},
+                        "notify_mentions": {"type": "boolean", "default": true},
+                        "notify_social": {"type": "boolean", "default": true},
+                        "profile_visibility": {"type": "string", "enum": ["public", "friends", "private"], "default": "public"},
+                        "presence_visibility": {"type": "string", "enum": ["public", "friends", "hidden"], "default": "public"},
+                        "pm_permissions": {"type": "string", "enum": ["everyone", "friends", "none"], "default": "friends"},
+                        "invite_permissions": {"type": "string", "enum": ["everyone", "friends", "none"], "default": "everyone"}
                     }
                 },
                 "TokenRequest": {

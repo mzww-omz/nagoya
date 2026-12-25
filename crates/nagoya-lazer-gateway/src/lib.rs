@@ -408,6 +408,12 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/mod/reports/{report_id}/resolve",
             post(moderation::resolve_report),
         )
+        // Bounded bulk report resolution with per-item outcomes
+        // (v0.11.0, moderator only).
+        .route(
+            "/api/v2/mod/reports/bulk-resolve",
+            post(moderation::bulk_resolve_reports),
+        )
         .route(
             "/api/v2/mod/users/{user_id}/restrict",
             post(moderation::restrict_user),

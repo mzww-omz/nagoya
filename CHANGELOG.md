@@ -4,6 +4,86 @@ All notable changes to Nagoya are documented here. Versions follow the
 roadmap milestones; compatibility claims carry evidence levels per
 ADR-0006 (see [docs/compatibility.md](docs/compatibility.md)).
 
+## [Unreleased] — `feat/v0.11.0` — "Community Operations & Real-time"
+
+v0.11.0 is a production-oriented community operations and real-time
+milestone on top of v0.10.0 (merged via PR #22), moving Nagoya toward
+its first public release rather than expanding the feature set. All
+new browser-facing contracts are **Nagoya extensions** (no upstream
+client uses them); existing Stable/Lazer wire contracts are unchanged
+and default configurations preserve pre-v0.11.0 behavior exactly.
+Full evidence:
+[docs/verification/v0.11.0-community-operations.md](docs/verification/v0.11.0-community-operations.md).
+
+### Added
+
+- **Browser realtime socket (Phase A)** — `GET /api/v2/realtime/ws`
+  (Nagoya extension): cookie-session or bearer authentication resolved
+  before the upgrade, strict Origin validation (`NAGOYA_WEB_ORIGINS`,
+  default same-host only), heartbeat with stale-peer close, periodic
+  session revalidation (revoked/expired sessions receive close code
+  4001), per-send timeouts against slow consumers, bounded source
+  queues and graceful-shutdown close (1001). Events reuse the shared
+  infrastructure — the nagoya-social per-session outbox (new
+  `FriendAdded`/`FriendRemoved`/`NotificationsRead` variants), the
+  nagoya-multiplayer outbox (room participant/lifecycle hints) and
+  the PresenceService broadcast (friend online/offline) — translated
+  to JSON hints (`snapshot`, `notification.new`, `notifications.read`,
+  `notifications.count`, `friend.*`, `presence`, `room.*`). The REST
+  API remains authoritative; clients reconcile after reconnecting.
+- **Frontend realtime manager (Phase A)** — `web/src/lib/realtime.ts`:
+  single shared connection, exponential backoff with jitter,
+  synthetic `reconnected` reconciliation event, session-ended
+  handling. Integrated into the notification bell, notifications
+  page, friends page (live presence), multiplayer list and room
+  details; bounded polling remains as the fallback while disconnected.
+- **Notification & privacy preferences (Phase B)** — persistent,
+  server-enforced per-user preferences (migration `0021_user_preferences.sql`,
+  memory + PostgreSQL adapters): notification categories (direct
+  messages, channel mentions, community/moderation), profile
+  visibility, online-presence visibility, direct-message permissions
+  and multiplayer-invite permissions. Defaults preserve pre-v0.11.0
+  behavior on every axis. Enforcement applies to notification
+  generation, PM acceptance (the operator's global `pm_friends_only`
+  remains a floor), multiplayer invites (new `InvitePolicy` port),
+  profile views (404 like restricted accounts), user search, presence
+  indicators across profile/lookup/rankings/room surfaces and
+  realtime presence events; moderators retain mandatory access.
+  Endpoints: `GET/PUT /api/v2/auth/preferences`; settings UI sections
+  with persistent load/save and honest states.
+- **Media quotas & abuse prevention (Phase C)** — configurable
+  per-user (64 MiB) and global (8 GiB) storage budgets, per-user
+  upload rate limit (12/min, bounded token buckets), bounded
+  concurrent image processing (decoding moved to `spawn_blocking`
+  behind a semaphore) and per-owner upload serialization so quota
+  check-and-commit stays correct under concurrency. New errors:
+  `RateLimited` (429), `QuotaExceeded` (507). Operator/self
+  visibility: `GET /api/v2/auth/media-usage`,
+  `GET /api/v2/mod/media/usage` (no filesystem paths),
+  `POST /api/v2/mod/media/cleanup` (bounded orphan sweep; referenced
+  assets are never deleted). Existing decoded-image validation,
+  metadata stripping, pixel limits and archive protections unchanged.
+- **Moderation operations (Phase D)** — report resolution/dismissal
+  now records audit actions (`report_resolved`/`report_dismissed`
+  against the reported user with the bounded moderator note);
+  `POST /api/v2/mod/reports/bulk-resolve` (bounded at 50 ids) with
+  honest per-item outcomes — partial success is never presented as
+  complete success.
+
+### Changed
+
+- Workspace crate version 0.4.2 → 0.5.0; web package aligned to the
+  milestone (0.11.0).
+
+### Verification
+
+- See the v0.11.0 verification report for the complete gate status.
+  Actual-client laboratory runs are **BLOCKED** in this environment
+  (no client binaries; lab tooling targets macOS/Wine) — the
+  compatibility gate remains **OPEN**. All v0.11.0 changes are
+  behavior-preserving under default configurations, verified by the
+  full synthetic suite.
+
 ## [Unreleased] — `feat/v0.10.0` — "Media & Community" (2026-12-25)
 
 v0.10.0 builds on the approved web platform (`feat/web-rebuild`) and

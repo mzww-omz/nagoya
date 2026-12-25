@@ -275,6 +275,10 @@ pub enum ModerationActionKind {
     GrantModerator,
     RevokeModerator,
     Warning,
+    /// A user report was resolved (v0.11.0 audit coverage).
+    ReportResolved,
+    /// A user report was dismissed (v0.11.0 audit coverage).
+    ReportDismissed,
 }
 
 impl ModerationActionKind {
@@ -288,6 +292,8 @@ impl ModerationActionKind {
             Self::GrantModerator => "grant_moderator",
             Self::RevokeModerator => "revoke_moderator",
             Self::Warning => "warning",
+            Self::ReportResolved => "report_resolved",
+            Self::ReportDismissed => "report_dismissed",
         }
     }
 
@@ -301,6 +307,8 @@ impl ModerationActionKind {
             "grant_moderator" => Self::GrantModerator,
             "revoke_moderator" => Self::RevokeModerator,
             "warning" => Self::Warning,
+            "report_resolved" => Self::ReportResolved,
+            "report_dismissed" => Self::ReportDismissed,
             _ => return None,
         })
     }

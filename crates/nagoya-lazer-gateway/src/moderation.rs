@@ -291,6 +291,105 @@ pub async fn resolve_report(
     }
 }
 
+/// Maximum reports per bulk resolution request (v0.11.0).
+const MAX_BULK_REPORTS: usize = 50;
+
+/// `POST /api/v2/mod/reports/bulk-resolve` — bounded bulk report
+/// resolution (v0.11.0, moderator only). Each report is resolved
+/// through the same service path as the single endpoint (including
+/// its audit record); the response reports per-item outcomes
+/// honestly — partial success is never presented as complete
+/// success.
+pub async fn bulk_resolve_reports(
+    State(state): State<Arc<LazerGatewayState>>,
+    headers: HeaderMap,
+    request: axum::extract::Request,
+) -> Response {
+    let (auth, social) = match require_moderator_auth(&state, &headers).await {
+        Ok(pair) => pair,
+        Err(response) => return response,
+    };
+    if let Err(response) = verify_csrf(&headers, auth.method) {
+        return response;
+    }
+
+    #[derive(serde::Deserialize)]
+    struct BulkResolveRequest {
+        ids: Vec<u64>,
+        /// "resolved" or "dismissed".
+        status: String,
+        /// Resolution note applied to every item (audit trail).
+        note: String,
+    }
+
+    let body = match axum::Json::<BulkResolveRequest>::from_request(request, &state).await {
+        Ok(axum::Json(body)) => body,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "expected a JSON body with ids, status and note",
+            )
+        }
+    };
+    if body.ids.is_empty() || body.ids.len() > MAX_BULK_REPORTS {
+        return error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &format!("ids must contain 1..={MAX_BULK_REPORTS} report IDs"),
+        );
+    }
+    let Some(status) = ReportStatus::parse(&body.status) else {
+        return error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "status must be 'resolved' or 'dismissed'",
+        );
+    };
+    if status == ReportStatus::Open {
+        return error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "status must be 'resolved' or 'dismissed'",
+        );
+    }
+    let note = body.note.trim();
+    if note.is_empty() {
+        return error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "resolution note must not be empty",
+        );
+    }
+
+    let mut results = Vec::with_capacity(body.ids.len());
+    let mut succeeded = 0usize;
+    for raw_id in &body.ids {
+        let outcome = match social
+            .resolve_report(auth.user_id, ReportId(*raw_id), status, note)
+            .await
+        {
+            Ok(_) => {
+                succeeded += 1;
+                json!({ "id": raw_id, "ok": true })
+            }
+            Err(err) => {
+                json!({
+                    "id": raw_id,
+                    "ok": false,
+                    "error": err.to_string(),
+                })
+            }
+        };
+        results.push(outcome);
+    }
+    (
+        StatusCode::OK,
+        axum::Json(json!({
+            "requested": body.ids.len(),
+            "succeeded": succeeded,
+            "failed": body.ids.len() - succeeded,
+            "results": results,
+        })),
+    )
+        .into_response()
+}
+
 /// `POST /api/v2/mod/users/{id}/restrict` — restrict an account
 /// (moderator only). Restricted users are treated as nonexistent by
 /// social features.

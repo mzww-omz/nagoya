@@ -181,3 +181,4 @@ management on the existing NewsService/NewsRepository.
 | [0019](adr/0019-backend-only-repository.md) | Backend-only repository scope and removal of standalone client development |
 | [0020](adr/0020-web-platform-foundation.md) | First-party web platform: one backend, Nagoya-defined web contracts, static SPA (v0.8.0) |
 | [0021](adr/0021-media-subsystem-and-community.md) | Media subsystem, ranking history and community web surfaces (v0.10.0) |
+| [0022](adr/0022-browser-realtime-preferences-media-quotas.md) | Browser realtime, user preferences and media quotas (v0.11.0) |

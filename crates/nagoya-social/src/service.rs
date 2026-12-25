@@ -1221,10 +1221,32 @@ impl SocialService {
         if !updated {
             return Err(SocialError::NotFound);
         }
-        self.repo
+        let report = self
+            .repo
             .find_report(report_id)
             .await?
-            .ok_or(SocialError::NotFound)
+            .ok_or(SocialError::NotFound)?;
+        // v0.11.0 audit coverage: report resolution/dismissal is
+        // recorded against the reported user with the moderator note
+        // as context (never reporter identity beyond the audit
+        // audience, which is moderators only).
+        let kind = match status {
+            ReportStatus::Resolved => ModerationActionKind::ReportResolved,
+            ReportStatus::Dismissed => ModerationActionKind::ReportDismissed,
+            // Rejected at the top of this function; defensive return
+            // rather than a panic in a production path.
+            ReportStatus::Open => {
+                return Err(SocialError::Forbidden(
+                    "resolution status must be resolved or dismissed".to_owned(),
+                ))
+            }
+        };
+        // Bounded audit context (the note is operator input).
+        let context = format!("report #{}: {}", report_id.0, resolution);
+        let context: String = context.chars().take(512).collect();
+        self.log_action(moderator_id, report.target_id, kind, &context, None, None)
+            .await?;
+        Ok(report)
     }
 
     // --- moderation ---
