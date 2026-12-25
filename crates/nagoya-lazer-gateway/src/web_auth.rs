@@ -747,3 +747,182 @@ fn append_clear_cookies(headers: &mut HeaderMap, secure: bool) {
 fn error_response(status: StatusCode, message: &str) -> Response {
     (status, axum::Json(json!({ "error": message }))).into_response()
 }
+
+// --- Preferences (v0.11.0) ------------------------------------------------
+
+/// `GET /api/v2/auth/preferences` — the current user's notification
+/// and privacy preferences (v0.11.0, Nagoya extension). Returns the
+/// behavior-preserving defaults when the user has no stored row.
+/// Accepts bearer or cookie authentication (read-only).
+pub async fn get_preferences(
+    State(state): State<Arc<LazerGatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    let auth = match resolve_auth(&state, &headers).await {
+        Ok(Some(auth)) => auth,
+        Ok(None) => return error_response(StatusCode::UNAUTHORIZED, "authentication required"),
+        Err(status) => return status.into_response(),
+    };
+    let Some(preferences) = &state.preferences else {
+        return error_response(StatusCode::NOT_FOUND, "preferences are not configured");
+    };
+    match preferences.get(auth.user_id).await {
+        Ok(prefs) => (StatusCode::OK, axum::Json(preferences_json(&prefs))).into_response(),
+        Err(err) => {
+            warn!(%err, "preferences load failed");
+            error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to load preferences",
+            )
+        }
+    }
+}
+
+/// `PUT /api/v2/auth/preferences` — update the current user's
+/// preferences (v0.11.0). The body may contain any subset of the
+/// preference fields; omitted fields keep their current values.
+/// Enum fields are validated; invalid values answer 422. CSRF-
+/// protected when cookie-authenticated.
+pub async fn put_preferences(
+    State(state): State<Arc<LazerGatewayState>>,
+    headers: HeaderMap,
+    request: axum::extract::Request,
+) -> Response {
+    let auth = match resolve_auth(&state, &headers).await {
+        Ok(Some(auth)) => auth,
+        Ok(None) => return error_response(StatusCode::UNAUTHORIZED, "authentication required"),
+        Err(status) => return status.into_response(),
+    };
+    if let Err(response) = verify_csrf(&headers, auth.method) {
+        return response;
+    }
+    let Some(preferences) = &state.preferences else {
+        return error_response(StatusCode::NOT_FOUND, "preferences are not configured");
+    };
+
+    let body = match axum::Json::<serde_json::Value>::from_request(request, &state).await {
+        Ok(axum::Json(body)) => body,
+        Err(_) => {
+            return error_response(StatusCode::BAD_REQUEST, "expected a JSON object body");
+        }
+    };
+    let Some(object) = body.as_object() else {
+        return error_response(StatusCode::BAD_REQUEST, "expected a JSON object body");
+    };
+
+    let mut prefs = match preferences.get(auth.user_id).await {
+        Ok(prefs) => prefs,
+        Err(err) => {
+            warn!(%err, "preferences load failed");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to load preferences",
+            );
+        }
+    };
+
+    for (key, value) in object {
+        match key.as_str() {
+            "notify_private_messages" => {
+                let Some(enabled) = value.as_bool() else {
+                    return error_response(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "notify_private_messages must be a boolean",
+                    );
+                };
+                prefs.notify_private_messages = enabled;
+            }
+            "notify_mentions" => {
+                let Some(enabled) = value.as_bool() else {
+                    return error_response(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "notify_mentions must be a boolean",
+                    );
+                };
+                prefs.notify_mentions = enabled;
+            }
+            "notify_social" => {
+                let Some(enabled) = value.as_bool() else {
+                    return error_response(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "notify_social must be a boolean",
+                    );
+                };
+                prefs.notify_social = enabled;
+            }
+            "profile_visibility" => {
+                let Some(parsed) = value.as_str().and_then(nagoya_domain::Visibility::parse) else {
+                    return error_response(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "profile_visibility must be one of: public, friends, private",
+                    );
+                };
+                prefs.profile_visibility = parsed;
+            }
+            "presence_visibility" => {
+                let Some(parsed) = value
+                    .as_str()
+                    .and_then(nagoya_domain::PresenceVisibility::parse)
+                else {
+                    return error_response(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "presence_visibility must be one of: public, friends, hidden",
+                    );
+                };
+                prefs.presence_visibility = parsed;
+            }
+            "pm_permissions" => {
+                let Some(parsed) = value.as_str().and_then(nagoya_domain::PmPermission::parse)
+                else {
+                    return error_response(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "pm_permissions must be one of: everyone, friends, none",
+                    );
+                };
+                prefs.pm_permissions = parsed;
+            }
+            "invite_permissions" => {
+                let Some(parsed) = value
+                    .as_str()
+                    .and_then(nagoya_domain::InvitePermission::parse)
+                else {
+                    return error_response(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "invite_permissions must be one of: everyone, friends, none",
+                    );
+                };
+                prefs.invite_permissions = parsed;
+            }
+            other => {
+                return error_response(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &format!("unknown preference field '{other}'"),
+                );
+            }
+        }
+    }
+
+    match preferences.set(auth.user_id, &prefs).await {
+        Ok(()) => (StatusCode::OK, axum::Json(preferences_json(&prefs))).into_response(),
+        Err(err) => {
+            warn!(%err, "preferences save failed");
+            error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to save preferences",
+            )
+        }
+    }
+}
+
+/// The preferences JSON shape shared by GET and PUT responses.
+fn preferences_json(prefs: &nagoya_domain::UserPreferences) -> serde_json::Value {
+    json!({
+        "notify_private_messages": prefs.notify_private_messages,
+        "notify_mentions": prefs.notify_mentions,
+        "notify_social": prefs.notify_social,
+        "profile_visibility": prefs.profile_visibility.as_str(),
+        "presence_visibility": prefs.presence_visibility.as_str(),
+        "pm_permissions": prefs.pm_permissions.as_str(),
+        "invite_permissions": prefs.invite_permissions.as_str(),
+    })
+}

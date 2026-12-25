@@ -18,6 +18,7 @@ mod accounts;
 mod favourites;
 mod media;
 mod news;
+mod preferences;
 mod presence;
 mod rank_history;
 mod ranking;
@@ -36,11 +37,12 @@ pub use news::{
 pub use ports::{
     FavouriteRepository, GlobalRankingSort, MediaBlobStore, MediaRepository, NewScoreToken,
     NewSession, NewUser, NewsRepository, PlayerExtraStatistics, PlayerGradeCounts,
-    RankHistoryRepository, ReplayBlobStore, ScoreRecord, ScoreRepository, ScoreToken,
-    ScoreTokenRepository, ScoreTokenState, ScoreTotals, SessionRepository, StatsUpdate,
+    PreferenceRepository, RankHistoryRepository, ReplayBlobStore, ScoreRecord, ScoreRepository,
+    ScoreToken, ScoreTokenRepository, ScoreTokenState, ScoreTotals, SessionRepository, StatsUpdate,
     StorageError, StoredReplay, StoredUser, TokenConsumeResult, UserRepository, UserScoreKind,
     UserScoresQuery,
 };
+pub use preferences::PreferenceService;
 pub use presence::{PresenceEvent, PresenceService, StatusCommand, MAXQUEUED_EVENTS};
 pub use rank_history::{RankHistoryConfig, RankHistoryError, RankHistoryService};
 pub use ranking::{LeaderboardEntry, RankingError, RankingService, RecalculateReport};

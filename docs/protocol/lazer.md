@@ -770,3 +770,108 @@ supports only a fixed safe subset (headings, paragraphs, lists,
 blockquotes, fenced code, inline code, bold/italic, and http(s)/relative
 links with `rel="nofollow noopener noreferrer"`). No server-side HTML
 pipeline exists.
+
+## 10. Community operations and realtime (v0.11.0, ADR-0022)
+
+All endpoints in this section are **Nagoya extensions** — no upstream
+osu! client uses them. Existing Stable/Lazer wire contracts are
+unchanged, and default configurations preserve pre-v0.11.0 behavior
+exactly.
+
+### 10.1 Browser realtime socket — `GET /api/v2/realtime/ws`
+
+WebSocket upgrade for the first-party web frontend. Authentication is
+resolved **before** the upgrade (HttpOnly `nagoya_session` cookie or
+`Authorization: Bearer`; unauthenticated clients receive a plain 401;
+credentials never appear in URL query parameters). Origin validation
+is strict: with `NAGOYA_WEB_ORIGINS` set, only the listed origins
+pass; otherwise only same-host origins (scheme://host matching the
+`Host` header) pass; requests without an `Origin` header are governed
+by authentication alone.
+
+Frames are JSON text messages `{"event": string, "data": object}`:
+
+| Event | Data | Meaning |
+|---|---|---|
+| `snapshot` | `{unread_count, server_time}` | Sent once on connect; authoritative starting state |
+| `notification.new` | notification fields | A persistent notification was created |
+| `notifications.read` | `{ids, unread_count}` | Notifications were marked read (empty `ids` = all) |
+| `notifications.count` | `{unread_count}` | Authoritative unread count after a notification batch |
+| `friend.added` | `{user_id, username}` | The user added a friend |
+| `friend.removed` | `{user_id}` | The user removed a friend |
+| `presence` | `{user_id, online}` | A friend came online / went offline (presence-visibility filtered) |
+| `room.*` | `{room_id, ...}` | Multiplayer room participant/lifecycle hints (`player_joined`, `player_left`, `host_changed`, `updated`, `closed`, `match_started`, `match_completed`, `match_aborted`, `returned_to_lobby`, `invited`, `kicked`) |
+
+Events are **hints**: the REST API remains authoritative and clients
+must reconcile after reconnecting (the frontend manager emits a
+synthetic `reconnected` event for this). Transport hardening:
+heartbeat pings (30s) with stale-peer close (75s without inbound
+frames), session revalidation every 60s (revoked/expired sessions
+receive close code **4001**), per-send timeout (10s) against slow
+consumers, bounded source outboxes (drop-oldest), and graceful
+shutdown close (**1001**). Events reuse the shared nagoya-social /
+nagoya-multiplayer per-session outboxes and the PresenceService
+broadcast; authorization (blocks, privacy, restricted users,
+private-room membership) is enforced by those services at delivery
+time. Timing is configurable in tests via
+`LazerGatewayState::with_realtime_config`.
+
+### 10.2 Notification & privacy preferences
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v2/auth/preferences` | Current user's preferences (behavior-preserving defaults when no row exists) |
+| PUT | `/api/v2/auth/preferences` | Partial update; validated enums (422 on invalid values/unknown fields); CSRF-protected for cookie auth |
+
+Fields: `notify_private_messages`, `notify_mentions`,
+`notify_social` (booleans, default true); `profile_visibility`
+(`public`/`friends`/`private`, default `public`);
+`presence_visibility` (`public`/`friends`/`hidden`, default
+`public`); `pm_permissions` (`everyone`/`friends`/`none`, default
+`friends` — matches the pre-v0.11.0 friend-only DM default);
+`invite_permissions` (`everyone`/`friends`/`none`, default
+`everyone` — matches the pre-v0.11.0 invite behavior).
+
+Enforcement matrix (v0.11.0):
+
+| Surface | Preference | Behavior |
+|---|---|---|
+| Notification generation (`notify_user`) | category booleans | Disabled categories are never generated (no row, no realtime event) |
+| Direct messages | `pm_permissions` | `none` refuses; `friends` requires friendship; the operator's global `pm_friends_only` remains a floor |
+| Multiplayer invites | `invite_permissions` | Evaluated over the friendship graph via the `InvitePolicy` port |
+| Profile `GET /api/v2/users/{user}` | `profile_visibility` | Hidden profiles answer 404 (like restricted accounts); moderators and self always allowed |
+| User search | `profile_visibility` | Non-visible profiles are excluded from results |
+| Presence (`is_online`, realtime `presence`) | `presence_visibility` | `hidden` shows offline to everyone else; `friends` requires friendship; self always sees own state; surfaces without viewer context (rankings, room rosters) apply it conservatively |
+
+Known limitation: Bancho packet-level presence broadcast is unchanged
+in v0.11.0 (default `public` preserves existing client behavior); a
+generic-target audit schema for non-user moderation events (news,
+beatmap artwork) is deferred to v0.12.0.
+
+### 10.3 Media quotas and operator visibility
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v2/auth/media-usage` | Own stored asset count/bytes against the configured per-user limits |
+| GET | `/api/v2/mod/media/usage` | Moderator: global usage, configured limits, heaviest owners (no filesystem paths) |
+| POST | `/api/v2/mod/media/cleanup` | Moderator: bounded orphan sweep (referenced assets are never deleted); CSRF-protected |
+
+Limits (env): `NAGOYA_MEDIA_PER_USER_BYTES` (64 MiB),
+`NAGOYA_MEDIA_GLOBAL_BYTES` (8 GiB),
+`NAGOYA_MEDIA_UPLOADS_PER_MINUTE` (12),
+`NAGOYA_MEDIA_MAX_CONCURRENT_PROCESSING` (2). Uploads serialize per
+owner (striped locks) so quota check-and-commit is atomic under
+concurrency; decoding runs on blocking threads behind a semaphore.
+New error responses: `429` rate limited, `507` quota exceeded.
+
+### 10.4 Moderation operations
+
+- Report resolution/dismissal records audit actions
+  (`report_resolved` / `report_dismissed`) against the reported user
+  with the bounded moderator note as context.
+- `POST /api/v2/mod/reports/bulk-resolve` — body
+  `{ids: [<=50], status: resolved|dismissed, note}`; each item
+  resolves through the single-report path (including its audit
+  record); the response reports `requested`/`succeeded`/`failed` and
+  per-item `results` honestly — partial success is never presented as
+  complete success. Moderator only; CSRF-protected for cookie auth.

@@ -117,6 +117,20 @@ pub struct LazerGatewayState {
     /// (v0.9.0). Enabled in production (TLS termination required);
     /// disable for local HTTP development (`NAGOYA_COOKIE_SECURE=false`).
     pub cookie_secure: bool,
+    /// Allowed `Origin` values for the browser realtime socket
+    /// (v0.11.0, `NAGOYA_WEB_ORIGINS`). `None` = same-host origins
+    /// only (the default).
+    pub realtime_origins: Option<Vec<String>>,
+    /// Graceful-shutdown signal for browser realtime connections
+    /// (v0.11.0). When the watched value becomes `true`, live sockets
+    /// receive a close frame before the process exits.
+    pub realtime_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
+    /// Timing configuration for the browser realtime socket (v0.11.0).
+    pub realtime_config: crate::realtime::RealtimeConfig,
+    /// Per-user notification/privacy preferences (v0.11.0); `None`
+    /// disables preference enforcement (behavior-preserving defaults
+    /// apply everywhere).
+    pub preferences: Option<Arc<nagoya_core::PreferenceService>>,
 }
 
 impl LazerGatewayState {
@@ -161,6 +175,10 @@ impl LazerGatewayState {
             rank_history: None,
             trusted_proxies: nagoya_auth::TrustedProxies::default(),
             cookie_secure: true,
+            realtime_origins: None,
+            realtime_shutdown: None,
+            realtime_config: crate::realtime::RealtimeConfig::default(),
+            preferences: None,
         }
     }
 
@@ -176,6 +194,35 @@ impl LazerGatewayState {
     /// HTTP development.
     pub fn with_cookie_secure(mut self, secure: bool) -> Self {
         self.cookie_secure = secure;
+        self
+    }
+
+    /// Set the allowed `Origin` values for the browser realtime
+    /// socket (v0.11.0). When unset, only same-host origins are
+    /// accepted.
+    pub fn with_realtime_origins(mut self, origins: Vec<String>) -> Self {
+        self.realtime_origins = Some(origins);
+        self
+    }
+
+    /// Attach the graceful-shutdown signal for browser realtime
+    /// connections (v0.11.0).
+    pub fn with_realtime_shutdown(mut self, shutdown: tokio::sync::watch::Receiver<bool>) -> Self {
+        self.realtime_shutdown = Some(shutdown);
+        self
+    }
+
+    /// Override the browser realtime socket timing configuration
+    /// (v0.11.0); used by tests.
+    pub fn with_realtime_config(mut self, config: crate::realtime::RealtimeConfig) -> Self {
+        self.realtime_config = config;
+        self
+    }
+
+    /// Attach the preferences service (v0.11.0); enables the
+    /// preferences endpoints and privacy enforcement.
+    pub fn with_preferences(mut self, preferences: Arc<nagoya_core::PreferenceService>) -> Self {
+        self.preferences = Some(preferences);
         self
     }
 

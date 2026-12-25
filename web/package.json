@@ -1,7 +1,7 @@
 {
   "name": "nagoya-web",
   "private": true,
-  "version": "0.8.0",
+  "version": "0.11.0",
   "type": "module",
   "description": "Nagoya first-party web platform (SvelteKit frontend for the Nagoya game server API)",
   "license": "AGPL-3.0-only",

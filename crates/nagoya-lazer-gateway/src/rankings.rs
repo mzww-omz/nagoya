@@ -184,7 +184,13 @@ pub async fn get_rankings(
         let mut entry = crate::models::statistics_json(stats);
         if let Ok(Some(user)) = state.accounts.find_user(stats.user_id).await {
             if !user.restricted {
-                entry["user"] = crate::models::user_compact_json(&state, &user);
+                // v0.11.0: presence visibility (anonymous listing
+                // context — friends-only/hidden presence shows
+                // offline here; viewer-aware surfaces apply the
+                // full policy).
+                let is_online = crate::models::visible_online(&state, user.id, None, false).await;
+                entry["user"] =
+                    crate::models::user_compact_json_with_online(&state, &user, is_online);
             }
         }
         // v0.9.1: the 1-based position within the country-filtered

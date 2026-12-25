@@ -462,6 +462,17 @@ export interface NotificationsBundle {
   notification_endpoint?: string;
 }
 
+/** Per-user notification & privacy preferences (v0.11.0, Nagoya extension). */
+export interface UserPreferences {
+  notify_private_messages: boolean;
+  notify_mentions: boolean;
+  notify_social: boolean;
+  profile_visibility: 'public' | 'friends' | 'private';
+  presence_visibility: 'public' | 'friends' | 'hidden';
+  pm_permissions: 'everyone' | 'friends' | 'none';
+  invite_permissions: 'everyone' | 'friends' | 'none';
+}
+
 export interface NewsAdminPost extends NewsPost {
   author_id: number;
   visible: boolean;
@@ -615,6 +626,16 @@ export const api = {
     request<void>('/api/v2/notifications/mark-read', {
       method: 'POST',
       body: JSON.stringify(ids && ids.length > 0 ? { ids } : {})
+    }),
+
+  /** Notification & privacy preferences (v0.11.0, cookie or bearer). */
+  preferences: () => request<UserPreferences>('/api/v2/auth/preferences'),
+
+  /** Partial preferences update; omitted fields keep their values. */
+  updatePreferences: (patch: Partial<UserPreferences>) =>
+    request<UserPreferences>('/api/v2/auth/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(patch)
     }),
 
   /** Friends / blocks / mutes relations (cookie or bearer). */

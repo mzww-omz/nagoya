@@ -21,6 +21,11 @@
 //! | `NAGOYA_NOTIFICATIONS_WS_URL` | unset | public WebSocket URL advertised to lazer clients as `notification_endpoint` (realtime chat socket) |
 //! | `NAGOYA_REGISTRATION_ENABLED` | `true` | self-service registration (`POST /api/v2/users`); `false`/`0` disables |
 //! | `NAGOYA_SHUTDOWN_GRACE_SECS` | `10` | bounded graceful-shutdown connection drain |
+//! | `NAGOYA_WEB_ORIGINS` | unset | comma-separated allowed `Origin` values for the browser realtime socket (v0.11.0); unset = same-host origins only |
+//! | `NAGOYA_MEDIA_PER_USER_BYTES` | `67108864` | per-user stored media budget (v0.11.0) |
+//! | `NAGOYA_MEDIA_GLOBAL_BYTES` | `8589934592` | global media storage budget (v0.11.0) |
+//! | `NAGOYA_MEDIA_UPLOADS_PER_MINUTE` | `12` | per-user upload rate limit (v0.11.0) |
+//! | `NAGOYA_MEDIA_MAX_CONCURRENT_PROCESSING` | `2` | concurrent image decodes process-wide (v0.11.0) |
 //!
 //! Numeric settings are validated at startup: malformed values abort
 //! with a clear error instead of silently falling back to defaults
@@ -361,6 +366,28 @@ impl From<CredentialKindArg> for CredentialKind {
 }
 
 /// Storage handle: either adapter behind the core ports.
+/// Invite authorization policy (v0.11.0): the target's invite
+/// permissions evaluated over the social friendship graph.
+struct SocialInvitePolicy {
+    social: Arc<SocialService>,
+    preferences: Arc<nagoya_core::PreferenceService>,
+}
+
+#[async_trait::async_trait]
+impl nagoya_multiplayer::InvitePolicy for SocialInvitePolicy {
+    async fn allows_invite(
+        &self,
+        actor: nagoya_domain::UserId,
+        target: nagoya_domain::UserId,
+    ) -> bool {
+        let prefs = self.preferences.get(target).await.unwrap_or_default();
+        // Same direction as the PM policy: the target must have
+        // friended the actor.
+        let sender_is_friend = self.social.is_friend(target, actor).await.unwrap_or(false);
+        prefs.allows_invite_from(sender_is_friend)
+    }
+}
+
 enum Storage {
     Memory(Arc<MemoryStorage>),
     Postgres(Arc<nagoya_storage::PostgresStorage>),
@@ -424,6 +451,13 @@ impl Storage {
     }
 
     fn media_repository(&self) -> Arc<dyn nagoya_core::MediaRepository> {
+        match self {
+            Self::Memory(s) => s.clone(),
+            Self::Postgres(s) => s.clone(),
+        }
+    }
+
+    fn preference_repository(&self) -> Arc<dyn nagoya_core::PreferenceRepository> {
         match self {
             Self::Memory(s) => s.clone(),
             Self::Postgres(s) => s.clone(),
@@ -1292,12 +1326,19 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         )?,
         ..SocialConfig::default()
     };
-    let social = Arc::new(SocialService::new(
-        storage.social_repository(),
-        storage.user_repository(),
-        Arc::new(MessageRouter::new()),
-        social_config,
+    // Per-user notification/privacy preferences (v0.11.0).
+    let preferences = Arc::new(nagoya_core::PreferenceService::new(
+        storage.preference_repository(),
     ));
+    let social = Arc::new(
+        SocialService::new(
+            storage.social_repository(),
+            storage.user_repository(),
+            Arc::new(MessageRouter::new()),
+            social_config,
+        )
+        .with_preferences(preferences.clone()),
+    );
 
     // The shared multiplayer service (v0.6.0): one instance consumed by
     // the gateways — authoritative room state is ephemeral (in this
@@ -1308,12 +1349,18 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         countdown_seconds: env_u64("NAGOYA_MULTIPLAYER_COUNTDOWN_SECS", 5, 1)? as i64,
         ..nagoya_multiplayer::MultiplayerConfig::default()
     };
-    let multiplayer = Arc::new(nagoya_multiplayer::MultiplayerService::new(
-        storage.multiplayer_repository(),
-        storage.user_repository(),
-        Arc::new(nagoya_multiplayer::MultiplayerRouter::new()),
-        multiplayer_config,
-    ));
+    let multiplayer = Arc::new(
+        nagoya_multiplayer::MultiplayerService::new(
+            storage.multiplayer_repository(),
+            storage.user_repository(),
+            Arc::new(nagoya_multiplayer::MultiplayerRouter::new()),
+            multiplayer_config,
+        )
+        .with_invite_policy(Arc::new(SocialInvitePolicy {
+            social: social.clone(),
+            preferences: preferences.clone(),
+        })),
+    );
     // Default public channels (idempotent; operators can create more
     // with `nagoya create-channel`).
     for (name, topic) in [
@@ -1425,6 +1472,17 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
                     as usize,
                 max_source_pixels: env_u64("NAGOYA_MEDIA_MAX_SOURCE_PIXELS", 24_000_000, 10_000)?,
                 orphan_grace_secs: env_u64("NAGOYA_MEDIA_ORPHAN_GRACE_SECS", 3600, 0)? as i64,
+                // v0.11.0 abuse prevention: storage budgets, upload
+                // frequency and concurrent processing bounds.
+                per_user_bytes: env_u64("NAGOYA_MEDIA_PER_USER_BYTES", 64 * 1024 * 1024, 1024)?,
+                global_bytes: env_u64(
+                    "NAGOYA_MEDIA_GLOBAL_BYTES",
+                    8 * 1024 * 1024 * 1024,
+                    1024 * 1024,
+                )?,
+                uploads_per_minute: env_u64("NAGOYA_MEDIA_UPLOADS_PER_MINUTE", 12, 1)? as u32,
+                max_concurrent_processing: env_u64("NAGOYA_MEDIA_MAX_CONCURRENT_PROCESSING", 2, 1)?
+                    as usize,
                 ..nagoya_core::MediaConfig::default()
             };
             info!(%dir, max_upload_bytes = config.max_upload_bytes, "using the local filesystem media store");
@@ -1676,6 +1734,10 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         }
     });
 
+    // Graceful shutdown signal (v0.8.0), created before the gateway
+    // state so browser realtime connections (v0.11.0) can observe it.
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
     let lazer_state = {
         let state = LazerGatewayState::new(accounts, sessions, presence, session_ttl);
         let state = match std::env::var("NAGOYA_OAUTH_CLIENTS_FILE") {
@@ -1702,7 +1764,8 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             })
             .with_beatmaps(beatmap_provider)
             .with_social(social)
-            .with_multiplayer(multiplayer);
+            .with_multiplayer(multiplayer)
+            .with_preferences(preferences);
         let state = state.with_signalr(Arc::new(signalr_state));
         let state = state.with_ranking(ranking_service);
         let state = state.with_rank_history(rank_history_service.clone());
@@ -1740,9 +1803,30 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             Err(_) => state,
         };
         // v0.9.0: trusted proxies + cookie Secure attribute.
-        state
+        let state = state
             .with_trusted_proxies(trusted_proxies.clone())
-            .with_cookie_secure(cookie_secure)
+            .with_cookie_secure(cookie_secure);
+        // v0.11.0: browser realtime socket — Origin allowlist
+        // (NAGOYA_WEB_ORIGINS, comma-separated; unset = same-host
+        // origins only) + the graceful-shutdown signal.
+        let state = match std::env::var("NAGOYA_WEB_ORIGINS") {
+            Ok(raw) => {
+                let origins: Vec<String> = raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                if origins.is_empty() {
+                    warn!("NAGOYA_WEB_ORIGINS set but empty: ignoring (same-host origins only)");
+                    state
+                } else {
+                    state.with_realtime_origins(origins)
+                }
+            }
+            Err(_) => state,
+        };
+        state.with_realtime_shutdown(shutdown_rx.clone())
     };
 
     let app = axum::Router::new()
@@ -1758,7 +1842,6 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     // then exits instead of hanging indefinitely on a stuck
     // connection (previously the drain was unbounded).
     let shutdown_grace = Duration::from_secs(env_u64("NAGOYA_SHUTDOWN_GRACE_SECS", 10, 1)?);
-    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         shutdown_signal().await;
         let _ = shutdown_tx.send(true);

@@ -890,6 +890,22 @@ pub trait MediaRepository: Send + Sync {
         beatmapset_ids: &[u64],
     ) -> Result<std::collections::HashMap<u64, MediaId>, StorageError>;
 
+    /// Stored media usage of one owner: (asset count, total bytes).
+    /// v0.11.0 quota accounting.
+    async fn user_media_usage(&self, owner_id: UserId) -> Result<(u64, u64), StorageError>;
+
+    /// Global stored media usage: (asset count, total bytes).
+    /// v0.11.0 quota accounting.
+    async fn total_media_usage(&self) -> Result<(u64, u64), StorageError>;
+
+    /// The heaviest media owners: (user id, asset count, bytes),
+    /// descending by bytes, capped at `limit` (v0.11.0 operator
+    /// visibility).
+    async fn list_media_usage_by_owner(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<(UserId, u64, u64)>, StorageError>;
+
     /// Attach or replace a beatmapset cover reference. Returns the previous
     /// media ID when one existed.
     async fn set_beatmap_cover(
@@ -960,4 +976,26 @@ pub trait RankHistoryRepository: Send + Sync {
 
     /// Delete snapshots older than `before`. Returns rows removed.
     async fn prune_rank_history(&self, before: Timestamp) -> Result<u64, StorageError>;
+}
+
+/// Per-user notification and privacy preferences (v0.11.0, Nagoya
+/// extension). Adapters return [`UserPreferences::default`] for users
+/// without a stored row, so upgrades are behavior-preserving.
+/// Adapters: in-memory and PostgreSQL (migration 0021).
+#[async_trait]
+pub trait PreferenceRepository: Send + Sync {
+    /// The user's preferences, or the behavior-preserving defaults
+    /// when no row exists.
+    async fn get_preferences(
+        &self,
+        user_id: UserId,
+    ) -> Result<nagoya_domain::UserPreferences, StorageError>;
+
+    /// Upsert the user's preferences.
+    async fn set_preferences(
+        &self,
+        user_id: UserId,
+        preferences: &nagoya_domain::UserPreferences,
+        updated_at: Timestamp,
+    ) -> Result<(), StorageError>;
 }

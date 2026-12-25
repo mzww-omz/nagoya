@@ -854,10 +854,16 @@ async fn room_json_view(
                             }
                         }
                     };
+                    // v0.11.0: presence visibility (anonymous
+                    // context for room rosters).
+                    let is_online =
+                        crate::models::visible_online(state, stored.id, None, false).await;
                     out.push(ParticipantJson {
                         user_id: stored.id.get(),
                         username: stored.username.as_str().to_owned(),
-                        user: crate::models::user_compact_json(state, &stored),
+                        user: crate::models::user_compact_json_with_online(
+                            state, &stored, is_online,
+                        ),
                         slot,
                         readiness: player.readiness.as_str(),
                         team: player.team.as_str(),
@@ -1682,6 +1688,9 @@ pub async fn room_leaderboard(
     let mut viewer_json = None;
     for (index, (entry, user)) in filtered.iter().enumerate() {
         let position = index as u32 + 1;
+        // v0.11.0: presence visibility toward the viewer.
+        let is_online = crate::models::visible_online(&state, user.id, viewer, false).await;
+        let user_json = crate::models::user_compact_json_with_online(&state, user, is_online);
         let body = serde_json::json!({
             "accuracy": if entry.completed > 0 { entry.accuracy } else { 0.0 },
             "attempts": entry.attempts,
@@ -1691,7 +1700,7 @@ pub async fn room_leaderboard(
             "total_score": entry.total_score,
             "user_id": entry.user_id.get(),
             "position": position,
-            "user": crate::models::user_compact_json(&state, user),
+            "user": user_json,
         });
         if viewer == Some(entry.user_id) {
             viewer_json = Some(body.clone());
@@ -1947,7 +1956,11 @@ pub async fn room_events(
     for user_id in user_ids {
         match state.accounts.find_user(user_id).await {
             Ok(Some(user)) if !user.restricted => {
-                users.push(crate::models::user_compact_json(&state, &user));
+                // v0.11.0: presence visibility (anonymous context).
+                let is_online = crate::models::visible_online(&state, user.id, None, false).await;
+                users.push(crate::models::user_compact_json_with_online(
+                    &state, &user, is_online,
+                ));
             }
             Ok(_) => {}
             Err(err) => {
@@ -2014,7 +2027,10 @@ pub async fn room_matches(
         for entry in &result.entries {
             let user = match state.accounts.find_user(entry.user_id).await {
                 Ok(Some(stored)) if !stored.restricted => {
-                    crate::models::user_compact_json(&state, &stored)
+                    // v0.11.0: presence visibility (anonymous context).
+                    let is_online =
+                        crate::models::visible_online(&state, stored.id, None, false).await;
+                    crate::models::user_compact_json_with_online(&state, &stored, is_online)
                 }
                 _ => serde_json::Value::Null,
             };

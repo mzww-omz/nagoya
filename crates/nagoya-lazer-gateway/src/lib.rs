@@ -40,6 +40,7 @@ mod oauth;
 mod openapi;
 mod params;
 mod rankings;
+mod realtime;
 mod rooms;
 pub mod scores;
 pub mod signalr;
@@ -49,6 +50,7 @@ mod web_auth;
 
 pub use clients::{ClientAuthError, ClientConfigError, ClientRegistry, OAuthClient, OAuthGrant};
 pub use oauth::LazerGatewayState;
+pub use realtime::RealtimeConfig;
 pub use scores::ScoreServices;
 pub use signalr::SignalrState;
 
@@ -231,6 +233,13 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/notifications/ws",
             get(notifications_ws::ws_handler),
         )
+        // Browser realtime socket (v0.11.0, Nagoya extension — no
+        // upstream client uses it). Cookie-session or bearer auth,
+        // strict Origin validation, heartbeat, bounded queues and
+        // graceful shutdown; reuses the shared social/multiplayer
+        // outboxes and the presence broadcast. Wire contract:
+        // realtime.rs module docs + docs/protocol/lazer.md.
+        .route("/api/v2/realtime/ws", get(realtime::ws_handler))
         // Beatmap discovery + leaderboards (v0.4.0). Contracts per
         // ppy/osu @ 88a1332 request classes and ppy/osu-web @ 110e9d0
         // routes/transformers (docs/protocol/lazer.md).
@@ -354,9 +363,20 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
             "/api/v2/auth/country",
             axum::routing::put(web_auth::set_country),
         )
+        // Notification & privacy preferences (v0.11.0, Nagoya
+        // extension): persistent, server-enforced per-user controls.
+        .route(
+            "/api/v2/auth/preferences",
+            get(web_auth::get_preferences).put(web_auth::put_preferences),
+        )
         // Media (v0.10.0): public immutable variant delivery + owned
         // avatar/profile-cover upload/removal + moderator artwork tools.
         .route("/api/v2/media/{id}/{variant}", get(media::get_media))
+        // Media usage visibility (v0.11.0): own usage against the
+        // configured limits; moderator global usage + orphan sweep.
+        .route("/api/v2/auth/media-usage", get(media::get_my_media_usage))
+        .route("/api/v2/mod/media/usage", get(media::get_mod_media_usage))
+        .route("/api/v2/mod/media/cleanup", post(media::run_media_cleanup))
         .route(
             "/api/v2/auth/avatar",
             post(media::upload_avatar)
@@ -387,6 +407,12 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         .route(
             "/api/v2/mod/reports/{report_id}/resolve",
             post(moderation::resolve_report),
+        )
+        // Bounded bulk report resolution with per-item outcomes
+        // (v0.11.0, moderator only).
+        .route(
+            "/api/v2/mod/reports/bulk-resolve",
+            post(moderation::bulk_resolve_reports),
         )
         .route(
             "/api/v2/mod/users/{user_id}/restrict",

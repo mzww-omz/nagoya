@@ -477,3 +477,124 @@ pub async fn delete_beatmap_cover(
         Err(err) => media_error(err),
     }
 }
+
+/// `GET /api/v2/auth/media-usage` — the current user's stored media
+/// usage against the configured limits (v0.11.0). Cookie or bearer
+/// auth; read-only.
+pub async fn get_my_media_usage(
+    State(state): State<Arc<LazerGatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    let auth = match resolve_auth(&state, &headers).await {
+        Ok(Some(auth)) => auth,
+        Ok(None) => {
+            return error_response(StatusCode::UNAUTHORIZED, "authentication required");
+        }
+        Err(status) => return status.into_response(),
+    };
+    let media = match media_service(&state) {
+        Ok(media) => media,
+        Err(response) => return response,
+    };
+    match media.user_usage(auth.user_id).await {
+        Ok((count, bytes)) => {
+            let config = media.config();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "assets": count,
+                    "bytes": bytes,
+                    "limits": {
+                        "per_user_bytes": config.per_user_bytes,
+                        "max_upload_bytes": config.max_upload_bytes,
+                        "uploads_per_minute": config.uploads_per_minute,
+                    },
+                })),
+            )
+                .into_response()
+        }
+        Err(err) => media_error(err),
+    }
+}
+
+/// `GET /api/v2/mod/media/usage` — global media usage, configured
+/// limits and the heaviest owners (v0.11.0, moderator only). No
+/// filesystem paths or other operational internals are exposed.
+pub async fn get_mod_media_usage(
+    State(state): State<Arc<LazerGatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    // Read-only: moderator authorization without the CSRF check
+    // (which applies to state-changing cookie requests only).
+    if let Err(response) = crate::moderation::require_moderator_auth(&state, &headers).await {
+        return response;
+    }
+    let media = match media_service(&state) {
+        Ok(media) => media,
+        Err(response) => return response,
+    };
+    let (total_count, total_bytes) = match media.total_usage().await {
+        Ok(usage) => usage,
+        Err(err) => return media_error(err),
+    };
+    let top = match media.top_users(20).await {
+        Ok(top) => top,
+        Err(err) => return media_error(err),
+    };
+    let config = media.config();
+    let owners: Vec<serde_json::Value> = top
+        .iter()
+        .map(|(user_id, count, bytes)| {
+            json!({
+                "user_id": user_id.get(),
+                "assets": count,
+                "bytes": bytes,
+            })
+        })
+        .collect();
+    (
+        StatusCode::OK,
+        Json(json!({
+            "assets": total_count,
+            "bytes": total_bytes,
+            "limits": {
+                "per_user_bytes": config.per_user_bytes,
+                "global_bytes": config.global_bytes,
+                "max_upload_bytes": config.max_upload_bytes,
+                "uploads_per_minute": config.uploads_per_minute,
+                "max_concurrent_processing": config.max_concurrent_processing,
+                "orphan_grace_secs": config.orphan_grace_secs,
+            },
+            "top_owners": owners,
+        })),
+    )
+        .into_response()
+}
+
+/// `POST /api/v2/mod/media/cleanup` — run the bounded orphan sweep
+/// (v0.11.0, moderator only). Only unreferenced assets older than
+/// the configured grace period are removed; referenced assets are
+/// never deleted. CSRF-protected when cookie-authenticated.
+pub async fn run_media_cleanup(
+    State(state): State<Arc<LazerGatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = require_moderator(&state, &headers).await {
+        return response;
+    }
+    let media = match media_service(&state) {
+        Ok(media) => media,
+        Err(response) => return response,
+    };
+    match media.cleanup_orphans(nagoya_domain::Timestamp::now()).await {
+        Ok(deleted) => (
+            StatusCode::OK,
+            Json(json!({
+                "deleted": deleted,
+                "grace_secs": media.config().orphan_grace_secs,
+            })),
+        )
+            .into_response(),
+        Err(err) => media_error(err),
+    }
+}

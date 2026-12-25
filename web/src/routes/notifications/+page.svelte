@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { api, ApiError, type NotificationsBundle } from '$lib/api';
+  import { onMount } from 'svelte';
+  import { api, ApiError, type NotificationItem, type NotificationsBundle } from '$lib/api';
   import { session } from '$lib/auth';
+  import { onRealtimeEvent, type RealtimeEvent } from '$lib/realtime';
   import Icon from '$lib/components/Icon.svelte';
   import NotificationRow from '$lib/components/NotificationRow.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
@@ -75,6 +77,67 @@
       void load();
     }
   });
+
+  /**
+   * Apply a realtime hint (v0.11.0). Deduplicated by notification ID;
+   * `reconnected` re-fetches the authoritative REST bundle.
+   */
+  function applyRealtime(event: RealtimeEvent) {
+    if (event.event === 'reconnected') {
+      if (requestedFor >= 0) void load();
+      return;
+    }
+    if (!bundle) return;
+    switch (event.event) {
+      case 'snapshot': {
+        const count = event.data?.unread_count;
+        if (typeof count === 'number') bundle = { ...bundle, unread_count: count };
+        break;
+      }
+      case 'notification.new': {
+        const data = event.data;
+        if (typeof data?.id !== 'number') break;
+        if (bundle.notifications.some((entry) => entry.id === data.id)) break;
+        const item: NotificationItem = {
+          id: data.id,
+          name: String(data.name ?? ''),
+          created_at: String(data.created_at ?? ''),
+          object_type: data.object_type ?? undefined,
+          object_id: data.object_id != null ? String(data.object_id) : undefined,
+          source_user_id: typeof data.source_user_id === 'number' ? data.source_user_id : undefined,
+          is_read: false,
+          details: data.details ?? {}
+        };
+        bundle = {
+          ...bundle,
+          notifications: [item, ...bundle.notifications].slice(0, 100),
+          unread_count: bundle.unread_count + 1
+        };
+        break;
+      }
+      case 'notifications.count': {
+        const count = event.data?.unread_count;
+        if (typeof count === 'number') bundle = { ...bundle, unread_count: count };
+        break;
+      }
+      case 'notifications.read': {
+        const ids: number[] = Array.isArray(event.data?.ids) ? event.data.ids : [];
+        const count = event.data?.unread_count;
+        bundle = {
+          ...bundle,
+          unread_count: typeof count === 'number' ? count : bundle.unread_count,
+          notifications: bundle.notifications.map((entry) =>
+            ids.length === 0 || ids.includes(entry.id) ? { ...entry, is_read: true } : entry
+          )
+        };
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  onMount(() => onRealtimeEvent(applyRealtime));
 </script>
 
 <svelte:head>

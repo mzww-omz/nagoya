@@ -52,6 +52,9 @@ All configuration is via environment variables or CLI flags
 | `NAGOYA_AVATARS_DIR` | unset | Operator-provided avatar files served on the legacy avatar host; unset = honest 404 |
 | `NAGOYA_MEDIA_DIR` | unset | v0.10.0: writable local filesystem directory for user media (avatars, profile covers, beatmap covers, news artwork); unset disables media uploads/retrieval (honest 404/503) |
 | `NAGOYA_MEDIA_MAX_UPLOAD_BYTES` / `NAGOYA_MEDIA_MAX_SOURCE_PIXELS` / `NAGOYA_MEDIA_ORPHAN_GRACE_SECS` | `8388608` / `24000000` / `3600` | Upload/archive byte bound, decoded source-pixel guard and orphan grace period |
+| `NAGOYA_MEDIA_PER_USER_BYTES` / `NAGOYA_MEDIA_GLOBAL_BYTES` | `67108864` / `8589934592` | v0.11.0: per-user and global stored media budgets (quota exceeded answers 507) |
+| `NAGOYA_MEDIA_UPLOADS_PER_MINUTE` / `NAGOYA_MEDIA_MAX_CONCURRENT_PROCESSING` | `12` / `2` | v0.11.0: per-user upload rate limit (429 when exceeded) and process-wide concurrent image decodes |
+| `NAGOYA_WEB_ORIGINS` | unset | v0.11.0: comma-separated allowed `Origin` values for the browser realtime socket (`/api/v2/realtime/ws`); unset = same-host origins only |
 | `NAGOYA_RANK_HISTORY_INTERVAL_SECS` / `NAGOYA_RANK_HISTORY_RETENTION_DAYS` | `3600` / `365` | v0.10.0 ranking snapshot cadence (min 60 s) and retention pruning window |
 
 Numeric settings are **validated at startup** (v0.8.0): malformed
@@ -302,12 +305,44 @@ stable-MD5 accounts (ADR-0005).
   formats; uploaded filenames are never used as paths. Back up this
   directory together with PostgreSQL: metadata lives in `media_assets` /
   user, beatmap-cover and news references (migration 0019), while bytes
-  live in the directory. Monitor disk usage; sizing is operator-managed
-  (no automatic quota/eviction yet). Deletion/replacement removes
+  live in the directory. Monitor disk usage; v0.11.0 adds enforced
+  budgets (`NAGOYA_MEDIA_PER_USER_BYTES`, `NAGOYA_MEDIA_GLOBAL_BYTES`)
+  and rate limits — see below. Deletion/replacement removes
   unreferenced assets and the maintenance task sweeps old orphans after
   the configured grace period. Serve media through Nagoya itself (the
   public `/api/v2/media/...` responses carry immutable caching headers);
   no CDN is required.
+
+### Media quotas, backup and recovery (v0.11.0)
+
+- **Quota configuration**: `NAGOYA_MEDIA_PER_USER_BYTES` (default
+  64 MiB) caps each user's stored media; `NAGOYA_MEDIA_GLOBAL_BYTES`
+  (default 8 GiB) caps total storage; `NAGOYA_MEDIA_UPLOADS_PER_MINUTE`
+  (default 12) rate-limits uploads per user (429 when exceeded);
+  `NAGOYA_MEDIA_MAX_CONCURRENT_PROCESSING` (default 2) bounds concurrent
+  image decodes. Quota exhaustion answers **507** with the used/limit
+  bytes; rate limiting answers **429** with a retry hint. Uploads by
+  the same user serialize so concurrent requests cannot exceed the
+  quota.
+- **Visibility**: users see their own usage vs limits at
+  `GET /api/v2/auth/media-usage`; moderators see global usage, limits
+  and the heaviest owners at `GET /api/v2/mod/media/usage` (no
+  filesystem paths are exposed) and can run the bounded orphan sweep
+  at `POST /api/v2/mod/media/cleanup`.
+- **Backup**: back up `NAGOYA_MEDIA_DIR` together with the PostgreSQL
+  database (metadata and references live in `media_assets`,
+  `beatmapset_covers`, `users.avatar_media_id` /
+  `profile_cover_media_id`, `news_posts.art_media_id`). Blob paths are
+  `<media_dir>/<media_id>/<variant>.<ext>`; a consistent snapshot of
+  both stores is required (stop writes or use filesystem snapshots).
+- **Restoration**: restore the database and the media directory
+  together; media IDs in metadata must match the restored blob paths.
+  Missing blobs answer honest 404s; orphaned metadata rows are removed
+  by the orphan sweep after the grace period.
+- **Recovery from quota exhaustion**: raise the relevant budget, or
+  have users remove media (avatar/cover removal frees quota
+  immediately when unreferenced); run the moderator orphan cleanup to
+  reclaim unreferenced assets.
 - **No S3 dependency**: filesystem storage is the supported self-hosting
   backend in v0.10.0. The `MediaBlobStore` port is the extension point
   for future object-storage adapters.

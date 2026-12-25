@@ -50,7 +50,7 @@ pub use events::{
 };
 pub use playlist_ops::InviteDetails;
 pub use ports::{
-    MultiplayerRepository, NewMatchResult, NewRoomChatMessage, NewRoomScoreAttempt,
+    InvitePolicy, MultiplayerRepository, NewMatchResult, NewRoomChatMessage, NewRoomScoreAttempt,
     PlaylistHighScore, RoomScoreLink,
 };
 pub use router::{

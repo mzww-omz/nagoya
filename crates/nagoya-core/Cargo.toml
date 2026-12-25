@@ -15,7 +15,7 @@ nagoya-scoring = { path = "../nagoya-scoring" }
 nagoya-performance = { path = "../nagoya-performance" }
 async-trait = "0.1"
 thiserror.workspace = true
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["sync", "rt"] }
 tracing = "0.1"
 image.workspace = true
 sha2.workspace = true

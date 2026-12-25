@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nagoya_core::ports::{MediaRepository, StorageError};
-use nagoya_domain::{ImageFormat, MediaAsset, MediaId, MediaKind, NewMediaAsset, Timestamp};
+use nagoya_domain::{
+    ImageFormat, MediaAsset, MediaId, MediaKind, NewMediaAsset, Timestamp, UserId,
+};
 use sqlx::Row;
 
 use crate::postgres::PostgresStorage;
@@ -47,6 +49,58 @@ fn map_row(row: &sqlx::postgres::PgRow) -> Result<MediaAsset, StorageError> {
 
 #[async_trait]
 impl MediaRepository for PostgresStorage {
+    async fn user_media_usage(&self, owner_id: UserId) -> Result<(u64, u64), StorageError> {
+        let row = sqlx::query(
+            "SELECT COUNT(*) AS count, COALESCE(SUM(byte_size), 0)::bigint AS bytes
+             FROM media_assets WHERE owner_id = $1",
+        )
+        .bind(owner_id.get())
+        .fetch_one(self.pool())
+        .await
+        .map_err(err)?;
+        let count: i64 = row.try_get("count").map_err(err)?;
+        let bytes: i64 = row.try_get("bytes").map_err(err)?;
+        Ok((count.max(0) as u64, bytes.max(0) as u64))
+    }
+
+    async fn total_media_usage(&self) -> Result<(u64, u64), StorageError> {
+        let row = sqlx::query(
+            "SELECT COUNT(*) AS count, COALESCE(SUM(byte_size), 0)::bigint AS bytes FROM media_assets",
+        )
+        .fetch_one(self.pool())
+        .await
+        .map_err(err)?;
+        let count: i64 = row.try_get("count").map_err(err)?;
+        let bytes: i64 = row.try_get("bytes").map_err(err)?;
+        Ok((count.max(0) as u64, bytes.max(0) as u64))
+    }
+
+    async fn list_media_usage_by_owner(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<(UserId, u64, u64)>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT owner_id, COUNT(*) AS count, COALESCE(SUM(byte_size), 0)::bigint AS bytes
+             FROM media_assets WHERE owner_id IS NOT NULL
+             GROUP BY owner_id ORDER BY bytes DESC, owner_id ASC LIMIT $1",
+        )
+        .bind(i64::from(limit))
+        .fetch_all(self.pool())
+        .await
+        .map_err(err)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let owner_id: i32 = row.try_get("owner_id").map_err(err)?;
+            let count: i64 = row.try_get("count").map_err(err)?;
+            let bytes: i64 = row.try_get("bytes").map_err(err)?;
+            let Some(owner) = UserId::new(owner_id) else {
+                continue;
+            };
+            out.push((owner, count.max(0) as u64, bytes.max(0) as u64));
+        }
+        Ok(out)
+    }
+
     async fn create_media_asset(&self, new: &NewMediaAsset) -> Result<MediaAsset, StorageError> {
         let row = sqlx::query(&format!(
             "INSERT INTO media_assets

@@ -18,6 +18,7 @@ mod judgement;
 mod media;
 mod mods;
 mod multiplayer;
+mod preferences;
 mod ranking;
 mod ruleset;
 mod score;
@@ -40,6 +41,9 @@ pub use multiplayer::{
     PlaylistError, PlaylistItem, QueueMode, Readiness, RoomChatMessage, RoomKind, RoomSettings,
     RoomSettingsError, RoomSnapshot, RoomState, SlotIndex, SlotScore, SlotState, Team, TeamMode,
     WinCondition, MAX_SLOTS,
+};
+pub use preferences::{
+    InvitePermission, PmPermission, PresenceVisibility, UserPreferences, Visibility,
 };
 pub use ranking::{PlayerStatistics, RankHistoryPoint, RankingCategory, RankingPartition};
 pub use ruleset::{GameMode, Ruleset};

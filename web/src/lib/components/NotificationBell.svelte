@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, ApiError, type NotificationsBundle } from '$lib/api';
+  import { api, ApiError, type NotificationItem, type NotificationsBundle } from '$lib/api';
   import { session } from '$lib/auth';
+  import { onRealtimeEvent, realtimeStatus, type RealtimeEvent } from '$lib/realtime';
   import Icon from './Icon.svelte';
   import NotificationRow from './NotificationRow.svelte';
 
@@ -74,6 +75,72 @@
     }
   }
 
+  /**
+   * Apply a realtime hint to the loaded bundle (v0.11.0). Events are
+   * deduplicated by notification ID; the REST bundle remains
+   * authoritative and `reconnected` triggers a full reconciliation.
+   */
+  function applyRealtime(event: RealtimeEvent) {
+    const id = userId;
+    if (!id) return;
+    if (event.event === 'reconnected') {
+      void load(false);
+      return;
+    }
+    if (loadedFor !== id || !bundle) return;
+    switch (event.event) {
+      case 'snapshot': {
+        const count = event.data?.unread_count;
+        if (typeof count === 'number') {
+          bundle = { ...bundle, unread_count: count };
+        }
+        break;
+      }
+      case 'notification.new': {
+        const data = event.data;
+        if (typeof data?.id !== 'number') break;
+        if (bundle.notifications.some((entry) => entry.id === data.id)) break;
+        const item: NotificationItem = {
+          id: data.id,
+          name: String(data.name ?? ''),
+          created_at: String(data.created_at ?? ''),
+          object_type: data.object_type ?? undefined,
+          object_id: data.object_id != null ? String(data.object_id) : undefined,
+          source_user_id: typeof data.source_user_id === 'number' ? data.source_user_id : undefined,
+          is_read: false,
+          details: data.details ?? {}
+        };
+        bundle = {
+          ...bundle,
+          notifications: [item, ...bundle.notifications].slice(0, 100),
+          unread_count: bundle.unread_count + 1
+        };
+        break;
+      }
+      case 'notifications.count': {
+        const count = event.data?.unread_count;
+        if (typeof count === 'number') {
+          bundle = { ...bundle, unread_count: count };
+        }
+        break;
+      }
+      case 'notifications.read': {
+        const ids: number[] = Array.isArray(event.data?.ids) ? event.data.ids : [];
+        const count = event.data?.unread_count;
+        bundle = {
+          ...bundle,
+          unread_count: typeof count === 'number' ? count : bundle.unread_count,
+          notifications: bundle.notifications.map((entry) =>
+            ids.length === 0 || ids.includes(entry.id) ? { ...entry, is_read: true } : entry
+          )
+        };
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
   $effect(() => {
     const id = userId;
     if (id !== loadedFor) {
@@ -102,8 +169,11 @@
   });
 
   onMount(() => {
+    // v0.11.0: realtime hints; the 30s poll below remains the
+    // fallback while the transport is unavailable.
+    const unsubscribe = onRealtimeEvent(applyRealtime);
     pollTimer = setInterval(() => {
-      if (userId && !loading) void load(false);
+      if (userId && !loading && $realtimeStatus !== 'connected') void load(false);
     }, 30_000);
     const onFocus = () => {
       if (userId) void load(false);
@@ -113,6 +183,7 @@
       if (document.visibilityState === 'visible' && userId) void load(false);
     });
     return () => {
+      unsubscribe();
       if (pollTimer) clearInterval(pollTimer);
       window.removeEventListener('focus', onFocus);
     };

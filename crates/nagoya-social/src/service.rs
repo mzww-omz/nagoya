@@ -103,6 +103,8 @@ pub enum SocialError {
     Empty,
     #[error("notification details must be a JSON object")]
     InvalidNotificationDetails,
+    #[error("the recipient disabled this notification category")]
+    NotificationDisabled,
     #[error("rate limit exceeded; retry after {0:?}")]
     RateLimited(std::time::Duration),
     #[error("the operation requires a moderator")]
@@ -211,6 +213,10 @@ pub struct SocialService {
     message_buckets: Mutex<HashMap<UserId, TokenBucket>>,
     /// Per-user report rate buckets.
     report_buckets: Mutex<HashMap<UserId, TokenBucket>>,
+    /// Per-user notification/privacy preferences (v0.11.0); `None`
+    /// keeps the pre-v0.11.0 behavior (all categories generated,
+    /// global PM policy only).
+    preferences: Option<Arc<nagoya_core::PreferenceService>>,
 }
 
 impl SocialService {
@@ -228,7 +234,18 @@ impl SocialService {
             config,
             message_buckets: Mutex::new(HashMap::new()),
             report_buckets: Mutex::new(HashMap::new()),
+            preferences: None,
         }
+    }
+
+    /// Attach the preferences service (v0.11.0). Enables per-user
+    /// notification-category filtering in [`SocialService::notify_user`]
+    /// and per-user PM permissions in
+    /// [`SocialService::send_private_message`]. Without it, behavior
+    /// is unchanged.
+    pub fn with_preferences(mut self, preferences: Arc<nagoya_core::PreferenceService>) -> Self {
+        self.preferences = Some(preferences);
+        self
     }
 
     /// The router (gateways register/drain sessions on it).
@@ -373,10 +390,17 @@ impl SocialService {
                 "cannot friend a blocked user".to_owned(),
             ));
         }
-        Ok(self
+        let added = self
             .repo
             .add_friend(user_id, friend_id, Timestamp::now())
-            .await?)
+            .await?;
+        if added {
+            // v0.11.0: converge every connected client of the acting
+            // user on the new friend list without polling.
+            self.router
+                .deliver_friend_added(user_id, friend_id, target.username.as_str());
+        }
+        Ok(added)
     }
 
     /// Remove a friend. Returns `Ok(false)` when the relationship did
@@ -386,7 +410,13 @@ impl SocialService {
         user_id: UserId,
         friend_id: UserId,
     ) -> Result<bool, SocialError> {
-        Ok(self.repo.remove_friend(user_id, friend_id).await?)
+        let removed = self.repo.remove_friend(user_id, friend_id).await?;
+        if removed {
+            // v0.11.0: converge every connected client of the acting
+            // user on the new friend list without polling.
+            self.router.deliver_friend_removed(user_id, friend_id);
+        }
+        Ok(removed)
     }
 
     /// The user's friend list with resolved usernames.
@@ -913,7 +943,16 @@ impl SocialService {
         if self.repo.is_blocked(target.id, sender_id).await? {
             return Err(SocialError::Blocked);
         }
-        if self.config.pm_friends_only && !self.repo.is_friend(target.id, sender_id).await? {
+        let sender_is_friend = self.repo.is_friend(target.id, sender_id).await?;
+        if let Some(preferences) = &self.preferences {
+            // v0.11.0: per-user PM permissions. The operator's global
+            // `pm_friends_only` policy remains a floor (a user can
+            // restrict further, never silently override it).
+            let prefs = preferences.get(target.id).await?;
+            if !prefs.allows_pm_from(sender_is_friend, self.config.pm_friends_only) {
+                return Err(SocialError::Blocked);
+            }
+        } else if self.config.pm_friends_only && !sender_is_friend {
             return Err(SocialError::Blocked);
         }
         if self.active_silence(target.id).await?.is_some() {
@@ -1182,10 +1221,32 @@ impl SocialService {
         if !updated {
             return Err(SocialError::NotFound);
         }
-        self.repo
+        let report = self
+            .repo
             .find_report(report_id)
             .await?
-            .ok_or(SocialError::NotFound)
+            .ok_or(SocialError::NotFound)?;
+        // v0.11.0 audit coverage: report resolution/dismissal is
+        // recorded against the reported user with the moderator note
+        // as context (never reporter identity beyond the audit
+        // audience, which is moderators only).
+        let kind = match status {
+            ReportStatus::Resolved => ModerationActionKind::ReportResolved,
+            ReportStatus::Dismissed => ModerationActionKind::ReportDismissed,
+            // Rejected at the top of this function; defensive return
+            // rather than a panic in a production path.
+            ReportStatus::Open => {
+                return Err(SocialError::Forbidden(
+                    "resolution status must be resolved or dismissed".to_owned(),
+                ))
+            }
+        };
+        // Bounded audit context (the note is operator input).
+        let context = format!("report #{}: {}", report_id.0, resolution);
+        let context: String = context.chars().take(512).collect();
+        self.log_action(moderator_id, report.target_id, kind, &context, None, None)
+            .await?;
+        Ok(report)
     }
 
     // --- moderation ---
@@ -1651,6 +1712,17 @@ impl SocialService {
             Some(stored) if !stored.user.restricted => {}
             _ => return Err(SocialError::NotFound),
         }
+        // v0.11.0: the recipient's notification preferences gate
+        // generation per category. Distinct from delivery: the
+        // persisted row is never created when the category is
+        // disabled, so REST listings and realtime events both
+        // honor the preference.
+        if let Some(preferences) = &self.preferences {
+            let prefs = preferences.get(new.user_id).await?;
+            if !prefs.notification_enabled(&new.name) {
+                return Err(SocialError::NotificationDisabled);
+            }
+        }
         // The source must also exist and not be restricted (restricted
         // or unknown sources are treated as nonexistent per ADR-0008
         // and omitted). Note: a source restricted *after* creation
@@ -1736,7 +1808,18 @@ impl SocialService {
                 "at most 100 notifications can be acknowledged at once".to_owned(),
             ));
         }
-        Ok(self.repo.mark_notifications_read(user_id, ids).await?)
+        let marked = self.repo.mark_notifications_read(user_id, ids).await?;
+        if marked > 0 {
+            // v0.11.0: push the authoritative unread count to the
+            // user's other connected clients (browser realtime
+            // socket); clients that performed the call apply the same
+            // transition idempotently.
+            let unread = self.repo.unread_notification_count(user_id).await?;
+            let raw_ids: Vec<u64> = ids.iter().map(|id| id.0).collect();
+            self.router
+                .deliver_notifications_read(user_id, raw_ids, unread);
+        }
+        Ok(marked)
     }
 
     /// Acknowledge all of a user's notifications. Returns the number
@@ -1744,7 +1827,13 @@ impl SocialService {
     /// (ADR-0008).
     pub async fn mark_all_notifications_read(&self, user_id: UserId) -> Result<u64, SocialError> {
         self.load_social_user(user_id).await?;
-        Ok(self.repo.mark_all_notifications_read(user_id).await?)
+        let marked = self.repo.mark_all_notifications_read(user_id).await?;
+        if marked > 0 {
+            let unread = self.repo.unread_notification_count(user_id).await?;
+            self.router
+                .deliver_notifications_read(user_id, Vec::new(), unread);
+        }
+        Ok(marked)
     }
 }
 

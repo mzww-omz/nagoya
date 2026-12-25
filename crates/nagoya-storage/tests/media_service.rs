@@ -245,3 +245,146 @@ async fn rejects_bad_inputs_and_cleans_up_orphans() {
         .unwrap()
         .is_some());
 }
+
+// --- v0.11.0 quota & abuse-prevention tests --------------------------------
+
+async fn setup_with_config(
+    config: MediaConfig,
+) -> (Arc<MemoryStorage>, Arc<MediaService>, nagoya_domain::User) {
+    let storage = Arc::new(MemoryStorage::new());
+    let accounts = AccountService::new(
+        storage.clone(),
+        AuthRateLimit {
+            capacity: 100,
+            refill_per_sec: 10.0,
+        },
+    );
+    let user = accounts
+        .register("media-user", "correct-horse-9", CredentialKind::RawPassword)
+        .await
+        .unwrap();
+    let blobs = Arc::new(MemoryMediaBlobStore::new());
+    let media = Arc::new(MediaService::new(
+        storage.clone(),
+        storage.clone(),
+        storage.clone(),
+        blobs,
+        config,
+    ));
+    (storage, media, user)
+}
+
+#[tokio::test]
+async fn per_user_quota_is_enforced() {
+    let config = MediaConfig {
+        per_user_bytes: 1, // any real image exceeds this
+        ..MediaConfig::default()
+    };
+    let (_storage, media, user) = setup_with_config(config).await;
+    let err = media.set_avatar(user.id, &png(64, 64)).await.unwrap_err();
+    assert!(matches!(err, MediaError::QuotaExceeded { .. }), "{err:?}");
+}
+
+#[tokio::test]
+async fn global_budget_is_enforced_for_ownerless_uploads() {
+    let config = MediaConfig {
+        global_bytes: 1,
+        ..MediaConfig::default()
+    };
+    let (_storage, media, _user) = setup_with_config(config).await;
+    // Moderator beatmap artwork (no owner) still respects the global budget.
+    let err = media.set_beatmap_cover(1, &png(64, 64)).await.unwrap_err();
+    assert!(matches!(err, MediaError::QuotaExceeded { .. }), "{err:?}");
+}
+
+#[tokio::test]
+async fn upload_rate_limit_kicks_in() {
+    let config = MediaConfig {
+        uploads_per_minute: 2,
+        ..MediaConfig::default()
+    };
+    let (_storage, media, user) = setup_with_config(config).await;
+    media.set_avatar(user.id, &png(32, 32)).await.unwrap();
+    media.set_avatar(user.id, &png(32, 32)).await.unwrap();
+    let err = media.set_avatar(user.id, &png(32, 32)).await.unwrap_err();
+    assert!(matches!(err, MediaError::RateLimited(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn concurrent_uploads_never_exceed_the_quota() {
+    // A quota that fits exactly one small avatar; eight concurrent
+    // uploads must yield exactly one success and seven quota errors —
+    // never two successes (check-and-commit is serialized per owner).
+    let probe_config = MediaConfig::default();
+    let (_s, probe, user) = setup_with_config(probe_config).await;
+    let asset = probe.set_avatar(user.id, &png(32, 32)).await.unwrap();
+    let one_avatar_bytes = asset.byte_size;
+
+    let config = MediaConfig {
+        per_user_bytes: one_avatar_bytes,
+        uploads_per_minute: 100,
+        ..MediaConfig::default()
+    };
+    let (storage, media, user) = setup_with_config(config).await;
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let media = media.clone();
+        let user_id = user.id;
+        handles.push(tokio::spawn(async move {
+            media.set_avatar(user_id, &png(32, 32)).await
+        }));
+    }
+    let mut successes = 0;
+    let mut quota_errors = 0;
+    for handle in handles {
+        match handle.await.unwrap() {
+            Ok(_) => successes += 1,
+            Err(MediaError::QuotaExceeded { .. }) => quota_errors += 1,
+            Err(other) => panic!("unexpected error: {other:?}"),
+        }
+    }
+    assert_eq!(successes, 1, "exactly one upload fits the quota");
+    assert_eq!(quota_errors, 7);
+    let (_, used) = media.user_usage(user.id).await.unwrap();
+    assert!(used <= one_avatar_bytes, "usage {used} exceeds quota");
+    let _ = storage;
+}
+
+#[tokio::test]
+async fn usage_reporting_reflects_stored_assets() {
+    let (_storage, media, user) = setup().await;
+    let (count, bytes) = media.user_usage(user.id).await.unwrap();
+    assert_eq!((count, bytes), (0, 0));
+    let asset = media.set_avatar(user.id, &png(64, 64)).await.unwrap();
+    let (count, bytes) = media.user_usage(user.id).await.unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(bytes, asset.byte_size);
+    let (total_count, total_bytes) = media.total_usage().await.unwrap();
+    assert_eq!((total_count, total_bytes), (1, asset.byte_size));
+    let top = media.top_users(10).await.unwrap();
+    assert_eq!(top.len(), 1);
+    assert_eq!(top[0].0, user.id);
+    assert_eq!(top[0].2, asset.byte_size);
+}
+
+#[tokio::test]
+async fn orphan_cleanup_never_deletes_referenced_assets() {
+    let (storage, media, user) = setup().await;
+    // A referenced asset (avatar attached to the user) survives the sweep.
+    let asset = media.set_avatar(user.id, &png(64, 64)).await.unwrap();
+    let deleted = media.cleanup_orphans(Timestamp::now()).await.unwrap();
+    assert_eq!(deleted, 0);
+    assert!(storage.find_media_asset(asset.id).await.unwrap().is_some());
+
+    // An unreferenced asset (raw upload, never attached) is swept with
+    // a zero grace period.
+    let orphan = media
+        .upload(Some(user.id), MediaKind::Avatar, &png(64, 64))
+        .await
+        .unwrap();
+    let deleted = media.cleanup_orphans(Timestamp::now()).await.unwrap();
+    assert_eq!(deleted, 1);
+    assert!(storage.find_media_asset(orphan.id).await.unwrap().is_none());
+    // The referenced avatar is still there.
+    assert!(storage.find_media_asset(asset.id).await.unwrap().is_some());
+}
