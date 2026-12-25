@@ -19,7 +19,7 @@
   });
 </script>
 
-<a class="news-card {feature ? 'news-card--feature' : ''}" href="/news/{post.id}">
+<a class="news-card {feature ? 'news-card--feature' : ''} {post.artwork_thumb_url ? 'news-card--media' : ''}" href="/news/{post.id}">
   <span class="news-card__date" aria-hidden="true">
     <span class="news-card__day">{day}</span>
     <span class="news-card__month">{month}</span>
@@ -34,6 +34,11 @@
     <span class="news-card__preview">{previewText}</span>
     <span class="news-card__more">read announcement →</span>
   </span>
+  {#if post.artwork_thumb_url || post.artwork_url}
+    <span class="news-card__art" aria-hidden="true">
+      <img src={post.artwork_thumb_url ?? post.artwork_url} alt="" loading="lazy" />
+    </span>
+  {/if}
 </a>
 
 <style>
@@ -51,5 +56,42 @@
 
   .news-card .news-card__body {
     display: flex;
+  }
+
+  .news-card--media {
+    grid-template-columns: 54px minmax(0, 1fr) 116px;
+  }
+
+  .news-card .news-card__art {
+    display: block;
+    align-self: stretch;
+    min-height: 76px;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--b3);
+  }
+
+  .news-card .news-card__art img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 76px;
+    object-fit: cover;
+  }
+
+  .news-card--feature.news-card--media {
+    grid-template-columns: 62px minmax(0, 1fr) 148px;
+  }
+
+  @media (max-width: 600px) {
+    .news-card--media,
+    .news-card--feature.news-card--media {
+      grid-template-columns: 46px minmax(0, 1fr) 76px;
+    }
+
+    .news-card--media .news-card__art,
+    .news-card--media .news-card__art img {
+      min-height: 58px;
+    }
   }
 </style>

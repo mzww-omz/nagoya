@@ -71,3 +71,56 @@ test('all major pages fit at 390px without horizontal overflow', async ({ page }
   }
   expect(errors).toEqual([]);
 });
+
+
+const E2E_USER = process.env.NAGOYA_E2E_USER;
+const E2E_PASSWORD = process.env.NAGOYA_E2E_PASSWORD;
+const E2E_MOD_USER = process.env.NAGOYA_E2E_MOD_USER;
+const E2E_MOD_PASSWORD = process.env.NAGOYA_E2E_MOD_PASSWORD;
+
+async function mobileLogin(page: import('@playwright/test').Page, username: string, password: string, next: string) {
+  await gotoReady(page, `/login?next=${encodeURIComponent(next)}`);
+  await page.fill('#login-username', username);
+  await page.fill('#login-password', password);
+  await page.getByRole('button', { name: /^log in$/i }).click();
+  await page.waitForURL((url) => !url.pathname.startsWith('/login'));
+  await page.waitForLoadState('networkidle');
+}
+
+test('authenticated v0.10 pages fit at 390px and notification panel stays in viewport', async ({ page }) => {
+  test.skip(!E2E_USER || !E2E_PASSWORD, 'NAGOYA_E2E_USER / NAGOYA_E2E_PASSWORD not configured');
+  const errors = trackPageErrors(page);
+  await mobileLogin(page, E2E_USER!, E2E_PASSWORD!, '/settings');
+
+  for (const route of ['/settings', '/friends', '/notifications']) {
+    await gotoReady(page, route);
+    const metrics = await page.evaluate(() => ({
+      sw: document.documentElement.scrollWidth,
+      cw: document.documentElement.clientWidth,
+      h1: document.querySelector('h1')?.textContent?.trim()
+    }));
+    expect(metrics.sw, `${route} horizontal overflow at 390px`).toBeLessThanOrEqual(metrics.cw);
+    expect(metrics.h1).toBeTruthy();
+  }
+
+  // Open the real notification popover and ensure it stays within the viewport.
+  await gotoReady(page, '/');
+  await page.locator('[data-notification-toggle]').click();
+  await expect(page.locator('#notification-panel')).toBeVisible();
+  const box = await page.locator('#notification-panel').boundingBox();
+  expect(box).not.toBeNull();
+  expect(Math.round(box!.x)).toBeGreaterThanOrEqual(0);
+  expect(Math.round(box!.x + box!.width)).toBeLessThanOrEqual(390);
+
+  if (E2E_MOD_USER && E2E_MOD_PASSWORD) {
+    await page.context().clearCookies();
+    await mobileLogin(page, E2E_MOD_USER!, E2E_MOD_PASSWORD!, '/mod/news');
+    await expect(page.locator('h1')).toHaveText('news management');
+    const metrics = await page.evaluate(() => ({
+      sw: document.documentElement.scrollWidth,
+      cw: document.documentElement.clientWidth
+    }));
+    expect(metrics.sw, '/mod/news horizontal overflow at 390px').toBeLessThanOrEqual(metrics.cw);
+  }
+  expect(errors).toEqual([]);
+});

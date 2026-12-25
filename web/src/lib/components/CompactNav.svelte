@@ -3,6 +3,7 @@
   import { PRIMARY_NAV } from '$lib/navigation';
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
+import NotificationBell from './NotificationBell.svelte';
 
   let {
     pathname,
@@ -79,9 +80,7 @@
       <a class="nav-icon-btn" href="/beatmaps" aria-label="Search beatmaps" title="Search beatmaps">
         <Icon name="search" />
       </a>
-      <a class="nav-icon-btn" href="/news" aria-label="News" title="News">
-        <Icon name="bell" />
-      </a>
+      <NotificationBell />
 
       {#if user}
         <div class="nav-user">
@@ -97,7 +96,7 @@
               mobileOpen = false;
             }}
           >
-            <Avatar user={{ username: user.username }} size={pinned ? 30 : 38} />
+            <Avatar user={{ username: user.username, avatar_url: user.avatar_url ?? undefined }} size={pinned ? 30 : 38} />
           </button>
           {#if userMenuOpen}
             <div class="user-menu" id="user-menu">
@@ -110,6 +109,12 @@
               <a class="user-menu__item" href="/users/{user.id}" onclick={() => (userMenuOpen = false)}>
                 <Icon name="user" /> profile
               </a>
+              <a class="user-menu__item" href="/friends" onclick={() => (userMenuOpen = false)}>
+                <Icon name="users" /> friends
+              </a>
+              <a class="user-menu__item" href="/notifications" onclick={() => (userMenuOpen = false)}>
+                <Icon name="comment-dots" /> notifications
+              </a>
               <a class="user-menu__item" href="/settings" onclick={() => (userMenuOpen = false)}>
                 <Icon name="settings" /> settings
               </a>
@@ -119,6 +124,9 @@
               {#if user.is_moderator}
                 <a class="user-menu__item" href="/mod" onclick={() => (userMenuOpen = false)}>
                   <Icon name="shield-halved" /> moderation
+                </a>
+                <a class="user-menu__item" href="/mod/news" onclick={() => (userMenuOpen = false)}>
+                  <Icon name="news" /> manage news
                 </a>
               {/if}
               <a class="user-menu__item" href="/status" onclick={() => (userMenuOpen = false)}>
@@ -168,13 +176,21 @@
               <Icon name={item.icon} /> {item.label}
             </a>
           {/each}
+          {#if user}
+            <a class="mobile-panel__link" href="/friends" onclick={() => (mobileOpen = false)}>
+              <Icon name="users" /> friends
+            </a>
+            <a class="mobile-panel__link" href="/notifications" onclick={() => (mobileOpen = false)}>
+              <Icon name="bell" /> notifications
+            </a>
+          {/if}
           <a class="mobile-panel__link" href="/status" onclick={() => (mobileOpen = false)}>
             <Icon name="status" /> server status
           </a>
         </div>
         {#if user}
           <div class="mobile-panel__user">
-            <Avatar user={{ username: user.username }} size={32} />
+            <Avatar user={{ username: user.username, avatar_url: user.avatar_url ?? undefined }} size={32} />
             <a href="/users/{user.id}" onclick={() => (mobileOpen = false)}>{user.username}</a>
             <span class="mobile-panel__user-meta">{user.is_moderator ? 'moderator' : 'member'}</span>
           </div>
@@ -185,6 +201,9 @@
             {#if user.is_moderator}
               <a class="btn btn--secondary btn--sm" href="/mod" onclick={() => (mobileOpen = false)}>
                 moderation
+              </a>
+              <a class="btn btn--secondary btn--sm" href="/mod/news" onclick={() => (mobileOpen = false)}>
+                manage news
               </a>
             {/if}
             <button type="button" class="btn btn--secondary btn--sm" onclick={logout}>log out</button>

@@ -94,6 +94,11 @@
               <span>updated {formatDateTime(post.updated_at)}</span>
             {/if}
           </div>
+          {#if post.artwork_url || post.artwork_thumb_url}
+            <figure class="article__art">
+              <img src={post.artwork_url ?? post.artwork_thumb_url} alt="Artwork for {post.title}" />
+            </figure>
+          {/if}
           <div class="markdown-body">{@html renderMarkdown(post.content_markdown ?? post.preview)}</div>
         </article>
 
@@ -131,6 +136,21 @@
     padding: 18px 20px;
     border-radius: var(--radius-lg);
     background: var(--b4);
+  }
+
+  .article__art {
+    margin: 14px 0 0;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--b3);
+    aspect-ratio: 16 / 9;
+  }
+
+  .article__art img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
 
   .article-layout aside .news-list :global(.news-card) {

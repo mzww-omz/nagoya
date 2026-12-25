@@ -59,7 +59,7 @@ test.describe('Nagoya production frontend', () => {
 
     if (beatmaps && beatmaps.beatmapsets.length > 0) {
       await expect(page.locator('.beatmap-card').first()).toBeVisible();
-      await expect(page.locator('.beatmap-card').first().locator('.beatmap-card__cover--fallback')).toBeVisible();
+      await expect(page.locator('.beatmap-card').first().locator('.beatmap-card__cover').first()).toBeVisible();
     } else if (beatmaps === null) {
       await expect(page.getByText(/beatmap browsing is not configured/i)).toBeVisible();
     }
@@ -280,10 +280,22 @@ test.describe('Nagoya production frontend', () => {
 
     test.skip(!profile, 'Profile API response is unavailable');
     await expect(page.getByRole('tablist', { name: 'Profile ruleset' })).toBeVisible();
-    await expect(page.locator('.stat-strip .stat-strip__item')).toHaveCount(4);
+    await expect(page.locator('.stat-strip .stat-strip__item')).toHaveCount(5);
+    await expect(page.locator('.stat-strip__label').filter({ hasText: 'country rank' })).toBeVisible();
     await expect(page.getByRole('heading', { name: /performance details/i })).toBeVisible();
+    await expect(page.locator('.info-row__label').filter({ hasText: 'Country rank' })).toBeVisible();
+    await expect(page.locator('.info-row__label').filter({ hasText: 'Maximum combo' })).toBeVisible();
     await expect(page.getByRole('heading', { name: /grade distribution/i })).toBeVisible();
-    await expect(page.getByText(/rank history isn't recorded/i)).toBeVisible();
+    await expect(page.getByText(/not a best or recent sample/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'rank history', exact: true })).toBeVisible();
+    const history = await apiJson<{ points: unknown[] }>(`/api/v2/users/${player!.id}/rank-history/osu`);
+    if (history && history.points.length > 0) {
+      await expect(page.getByTestId('rank-history-chart')).toBeVisible();
+      await expect(page.getByText(/Recorded periodically from when collection began/i)).toBeVisible();
+    } else {
+      await expect(page.getByText(/no rank snapshots yet/i)).toBeVisible();
+    }
+    await expect(page.getByText(/rank history isn't recorded/i)).toHaveCount(0);
 
     if ((profile!.scores_best_count ?? 0) > 0) {
       await expect(page.locator('.score-row').first()).toBeVisible();
@@ -339,8 +351,11 @@ test.describe('Nagoya production frontend', () => {
     await expect(page.getByRole('heading', { name: 'participants & results' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'playlist', exact: true })).toBeVisible();
     await expect(page.locator('.playlist-item').first()).toBeVisible();
+    await expect(page.locator('.playlist-item__cover').first()).toBeVisible();
     await expect(page.getByRole('heading', { name: 'match history' })).toBeVisible();
-    await expect(page.getByText('Match history is not retained', { exact: true })).toBeVisible();
+    await expect(page.locator('.room-roster')).toBeVisible();
+    await expect(page.locator('.room-roster__row').first()).toBeVisible();
+    await expect(page.getByText(/no match history recorded/i)).toBeVisible();
     expect(errors).toEqual([]);
   });
 

@@ -6,7 +6,8 @@
     type Beatmap,
     type Room,
     type RoomEvents,
-    type RoomLeaderboard
+    type RoomLeaderboard,
+    type RoomMatch
   } from '$lib/api';
   import { rulesetInfo } from '$lib/domain';
   import { formatDateTime, formatNumber, formatPercent, formatRelative } from '$lib/format';
@@ -28,6 +29,8 @@
   let events = $state<RoomEvents | null>(null);
   let eventsUnavailable = $state(false);
   let historyNote = $state<string | null>(null);
+  let matches = $state<RoomMatch[] | null>(null);
+  let matchesError = $state<string | null>(null);
 
   const roomId = $derived(Number(page.params.id));
 
@@ -55,6 +58,8 @@
     events = null;
     eventsUnavailable = false;
     historyNote = null;
+    matches = null;
+    matchesError = null;
     try {
       const response = await api.room(id);
       room = response;
@@ -67,6 +72,12 @@
           beatmaps = {};
         }
       }
+      try {
+        const result = await api.roomMatches(id);
+        matches = result.matches;
+      } catch (err) {
+        matchesError = err instanceof Error ? err.message : 'failed to load match history';
+      }
       if (response.type !== 'playlists') {
         try {
           events = await api.roomEvents(id);
@@ -74,8 +85,6 @@
           eventsUnavailable = true;
           historyNote = 'Room event history is not available for this room.';
         }
-      } else {
-        historyNote = 'Match history is not retained for playlist rooms. Aggregate room results are shown above.';
       }
       try {
         leaderboard = await api.roomLeaderboard(id);
@@ -121,9 +130,13 @@
       .sort((a, b) => a.playlist_order - b.playlist_order)
       .map((item) => {
         const beatmap = beatmaps[item.beatmap_id];
-        return { item, beatmap, href: beatmap ? setLink(beatmap) : null };
+        const covers = beatmap?.beatmapset?.covers;
+        const cover = covers?.list ?? covers?.card ?? covers?.['card@2x'] ?? covers?.cover ?? null;
+        return { item, beatmap, href: beatmap ? setLink(beatmap) : null, cover };
       })
   );
+
+  const participants = $derived(room?.participants ?? []);
 
   const eventView = $derived(
     [...(events?.events ?? [])].reverse().map((event) => ({
@@ -232,6 +245,37 @@
             <h2>participants &amp; results</h2>
             {#if leaderboard}<span class="surface-panel__meta">{leaderboard.leaderboard.length} with results</span>{/if}
           </div>
+          <div class="room-roster" aria-label="Room participants">
+            {#if participants.length === 0}
+              <p class="room-roster__empty">No participants are currently attached to this room.</p>
+            {:else}
+              {#each participants as participant (participant.user_id)}
+                <div class="room-roster__row">
+                  <span class="playlist-item__order">#{participant.slot + 1}</span>
+                  <PlayerIdentity
+                    user={participant.user}
+                    href="/users/{participant.user_id}"
+                    size={24}
+                    showOnline
+                  />
+                  <span class="room-roster__meta">
+                    {#if participant.team !== 'neutral'}
+                      <span class="pill pill--soft">{participant.team} team</span>
+                    {/if}
+                    <span class="pill pill--{participant.readiness === 'ready' || participant.readiness === 'playing' ? 'playing' : 'idle'}">
+                      {participant.readiness.replaceAll('-', ' ')}
+                    </span>
+                    {#if participant.mods.length > 0}
+                      <span class="pill pill--soft">{participant.mods.join(' ')}</span>
+                    {/if}
+                    {#if !participant.connected}
+                      <span class="pill pill--soft">disconnected</span>
+                    {/if}
+                  </span>
+                </div>
+              {/each}
+            {/if}
+          </div>
           {#if leaderboardError}
             <StatePanel kind="unavailable" title="Room results unavailable" description={leaderboardError} />
           {:else if !leaderboard}
@@ -286,9 +330,16 @@
         <StatePanel kind="empty" icon="music" title="Playlist is empty" description="No beatmaps are queued in this room." />
       {:else}
         <div class="playlist-list">
-          {#each playlistView as { item, beatmap, href } (item.id)}
+          {#each playlistView as { item, beatmap, href, cover } (item.id)}
             {#if href}
               <a class="playlist-item" {href}>
+                <span class="playlist-item__cover">
+                  {#if cover}
+                    <img src={cover} alt="" loading="lazy" />
+                  {:else}
+                    <Icon name="music" />
+                  {/if}
+                </span>
                 <span class="playlist-item__order">{item.playlist_order}</span>
                 <span class="playlist-item__main">
                   <span class="playlist-item__title" title={beatmap?.version ?? `Beatmap #${item.beatmap_id}`}>
@@ -316,6 +367,13 @@
               </a>
             {:else}
               <div class="playlist-item">
+                <span class="playlist-item__cover">
+                  {#if cover}
+                    <img src={cover} alt="" loading="lazy" />
+                  {:else}
+                    <Icon name="music" />
+                  {/if}
+                </span>
                 <span class="playlist-item__order">{item.playlist_order}</span>
                 <span class="playlist-item__main">
                   <span class="playlist-item__title">Beatmap #{item.beatmap_id}</span>
@@ -335,18 +393,19 @@
       <div class="page-section__head">
         <div class="section-head">
           <h2 id="history-heading">match history</h2>
-          <p>Realtime room events and match starts, when supported.</p>
+          <p>Durable match results recorded by the multiplayer service, plus room events when available.</p>
         </div>
       </div>
-      {#if room.type === 'playlists'}
-        <StatePanel kind="unavailable" icon="clock-rotate-left" title="Match history is not retained" description={historyNote ?? 'Playlist rooms are ephemeral; aggregate room results above are kept while the room is open.'} />
-      {:else if eventsUnavailable}
-        <StatePanel kind="unavailable" icon="clock-rotate-left" title="Match history unavailable" description={historyNote ?? 'Room event history is not available.'} />
-      {:else if !events}
+      {#if matchesError}
+        <StatePanel
+          kind="unavailable"
+          icon="clock-rotate-left"
+          title="Match history unavailable"
+          description={matchesError}
+        />
+      {:else if matches === null}
         <StatePanel kind="loading" title="Loading match history…" />
-      {:else if events.events.length === 0}
-        <StatePanel kind="empty" icon="clock-rotate-left" title="No match events yet" description="Events appear when the room starts or finishes a match." />
-      {:else}
+      {:else if matches.length === 0 && events?.events.length}
         <div class="surface-panel">
           <div class="playlist-list">
             {#each eventView as { event, user } (event.id)}
@@ -372,6 +431,75 @@
             {/each}
           </div>
         </div>
+      {:else if matches.length === 0}
+        <StatePanel
+          kind="unavailable"
+          icon="clock-rotate-left"
+          title="No match history recorded"
+          description={historyNote ?? (room.type === 'playlists'
+            ? 'No durable match results have been recorded for this playlist room yet.'
+            : eventsUnavailable
+              ? 'Room event history is not available for this room and no match results have been recorded yet.'
+              : 'Matches appear here once a match has finished in this room.')}
+        />
+      {:else}
+        <div class="match-list">
+          {#each [...matches].reverse() as match (match.id)}
+            <article class="surface-panel match-card">
+              <div class="surface-panel__head">
+                <h2>match #{match.id}</h2>
+                <span class="surface-panel__meta">
+                  {formatDateTime(match.started_at)}
+                  {#if match.ended_at} → {formatDateTime(match.ended_at)}{/if}
+                </span>
+              </div>
+              <div class="match-card__meta">
+                <span class="pill pill--soft">{match.team_mode.replaceAll('_', ' ')}</span>
+                <span class="pill pill--soft">{match.win_condition}</span>
+                {#if match.beatmap_id}
+                  <span class="surface-panel__meta">beatmap #{match.beatmap_id}</span>
+                {/if}
+                <span class="surface-panel__meta">{match.entries.length} players</span>
+              </div>
+              {#if match.entries.length === 0}
+                <p class="field__hint">No per-player entries were recorded for this match.</p>
+              {:else}
+                <div class="table-wrap">
+                  <table class="data-table room-results-table">
+                    <thead>
+                      <tr>
+                        <th style="width:40px">#</th>
+                        <th>player</th>
+                        <th class="is-num">score</th>
+                        <th class="is-num">acc</th>
+                        <th class="is-num">combo</th>
+                        <th class="is-num">misses</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {#each [...match.entries].sort((a, b) => a.placement - b.placement) as entry (entry.user_id)}
+                        <tr>
+                          <td class="is-num">#{entry.placement}</td>
+                          <td>
+                            {#if entry.user}
+                              <PlayerIdentity user={entry.user} href="/users/{entry.user_id}" size={20} />
+                            {:else}
+                              <span class="surface-panel__meta">user #{entry.user_id}</span>
+                            {/if}
+                          </td>
+                          <td class="is-num">{formatNumber(entry.score?.total_score)}</td>
+                          <td class="is-num">{formatPercent(entry.score?.accuracy)}</td>
+                          <td class="is-num">{entry.score ? `${entry.score.combo} / ${entry.score.max_combo}` : '—'}</td>
+                          <td class="is-num">{entry.score?.misses ?? '—'}</td>
+                        </tr>
+                      {/each}
+                    </tbody>
+                  </table>
+                </div>
+              {/if}
+            </article>
+          {/each}
+        </div>
       {/if}
     </section>
   {/if}
@@ -385,6 +513,80 @@
   .room-results-table td,
   .room-results-table th {
     padding: 6px 8px;
+  }
+
+  .room-roster {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 12px;
+  }
+
+  .room-roster__row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    border-radius: var(--radius-md);
+    background: var(--b3);
+  }
+
+  .room-roster__row :global(.player-id) {
+    flex: 1 1 160px;
+  }
+
+  .room-roster__meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .room-roster__empty {
+    color: var(--l2);
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .playlist-item__cover {
+    flex: none;
+    width: 42px;
+    height: 42px;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: var(--b3);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--l3);
+  }
+
+  .playlist-item__cover img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .playlist-item__cover :global(.icon) {
+    width: 17px;
+    height: 17px;
+  }
+
+  .match-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .match-card__meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
   }
 
   .info-row__value :global(.player-id) {

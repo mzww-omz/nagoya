@@ -41,7 +41,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const csrf = getCsrfToken();
     if (csrf) headers.set('X-CSRF-Token', csrf);
   }
-  if (init.body && !headers.has('Content-Type')) {
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   const response = await fetch(`${BASE}${path}`, {
@@ -84,6 +84,17 @@ export interface StatusResponse {
   storage?: string;
 }
 
+export interface MediaAsset {
+  id: number;
+  kind: 'avatar' | 'profile_cover' | 'beatmap_cover' | 'news_artwork';
+  format: 'jpeg' | 'png';
+  width: number;
+  height: number;
+  byte_size: number;
+  url: string;
+  thumb_url: string;
+}
+
 export interface NewsPost {
   id: number;
   author: string;
@@ -93,6 +104,11 @@ export interface NewsPost {
   published_at: string;
   updated_at: string;
   content_markdown?: string;
+  artwork_url?: string;
+  artwork_thumb_url?: string;
+  visible?: boolean;
+  author_id?: number;
+  status?: 'draft' | 'published';
 }
 
 export interface NewsListing {
@@ -128,6 +144,16 @@ export interface UserCompact {
   cover?: UserCover | null;
 }
 
+export interface GradeCounts {
+  ss: number;
+  s: number;
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  f: number;
+}
+
 export interface UserStatistics {
   global_rank: number | null;
   pp: number;
@@ -137,6 +163,25 @@ export interface UserStatistics {
   play_count: number;
   total_score: number;
   is_ranked: boolean;
+  country_rank?: number;
+  maximum_combo?: number;
+  grade_counts?: GradeCounts;
+}
+
+export interface RankHistoryPoint {
+  recorded_at: number;
+  global_rank: number;
+  pp: number;
+  ranked_score: number;
+  accuracy: number;
+}
+
+export interface RankHistoryResponse {
+  user_id: number;
+  ruleset: RulesetMode;
+  category: string;
+  partition: string;
+  points: RankHistoryPoint[];
 }
 
 export interface UserProfile extends UserCompact {
@@ -246,6 +291,47 @@ export interface BeatmapSearchParams {
   offset?: number;
 }
 
+export interface RoomParticipant {
+  user_id: number;
+  username: string;
+  user: UserCompact;
+  slot: number;
+  readiness: string;
+  team: string;
+  mods: string[];
+  connected: boolean;
+}
+
+export interface RoomMatchEntry {
+  user_id: number;
+  user: UserCompact | null;
+  slot: number;
+  team: string;
+  placement: number;
+  readiness: string;
+  mods: string[];
+  score: {
+    total_score: number;
+    accuracy: number;
+    max_combo: number;
+    combo: number;
+    misses: number;
+  } | null;
+}
+
+export interface RoomMatch {
+  id: number;
+  room_id: number;
+  room_name: string;
+  ruleset: RulesetMode;
+  beatmap_id: number | null;
+  team_mode: string;
+  win_condition: string;
+  started_at: string;
+  ended_at: string;
+  entries: RoomMatchEntry[];
+}
+
 export interface RoomPlaylistItem {
   id: number;
   room_id: number;
@@ -282,6 +368,7 @@ export interface Room {
   playlist: RoomPlaylistItem[];
   pinned?: boolean;
   auto_skip?: boolean;
+  participants?: RoomParticipant[];
 }
 
 export interface RoomLeaderboardEntry {
@@ -346,7 +433,49 @@ export interface WebMeResponse {
   is_admin: boolean;
   is_online: boolean;
   country_code: string | null;
+  avatar_url?: string | null;
+  profile_cover_url?: string | null;
   created_at: number;
+}
+
+export interface Relation {
+  target_id: number;
+  relation_type: 'friend' | 'block' | 'mute';
+  mutual: boolean;
+}
+
+export interface NotificationItem {
+  id: number;
+  name: string;
+  created_at: string;
+  object_type?: string;
+  object_id?: string;
+  source_user_id?: number;
+  is_read: boolean;
+  details: Record<string, unknown>;
+}
+
+export interface NotificationsBundle {
+  has_more: boolean;
+  notifications: NotificationItem[];
+  unread_count: number;
+  notification_endpoint?: string;
+}
+
+export interface NewsAdminPost extends NewsPost {
+  author_id: number;
+  visible: boolean;
+  status: 'draft' | 'published';
+  body?: string;
+}
+
+export interface ModNewsListing {
+  posts: NewsAdminPost[];
+}
+
+export interface SearchUsersResponse {
+  total: number;
+  user: { data: UserCompact[]; total: number };
 }
 
 export interface SessionEntry {
@@ -402,7 +531,156 @@ export type ScoreListingType = 'best' | 'recent' | 'firsts' | 'pinned';
 
 // --- Endpoint functions ------------------------------------------------
 
+
+/** Multipart upload with real XHR upload progress + cookie/CSRF auth. */
+function uploadWithProgress<T>(
+  path: string,
+  field: string,
+  file: Blob,
+  onProgress?: (percent: number) => void,
+  filename = 'upload.png'
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${BASE}${path}`);
+    xhr.withCredentials = true;
+    const csrf = getCsrfToken();
+    if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+    xhr.onerror = () => reject(new ApiError(0, 'network error during upload'));
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText) as T);
+        } catch {
+          resolve(undefined as T);
+        }
+      } else {
+        let message = `upload failed with status ${xhr.status}`;
+        try {
+          const body = JSON.parse(xhr.responseText) as { error?: string; message?: string };
+          message = body.error ?? body.message ?? message;
+        } catch {
+          // keep status text
+        }
+        reject(new ApiError(xhr.status, message));
+      }
+    };
+    const form = new FormData();
+    form.append(field, file, filename);
+    xhr.send(form);
+  });
+}
+
 export const api = {
+
+  /** Upload/replace own avatar with progress (multipart). */
+  uploadAvatar: (file: Blob, onProgress?: (percent: number) => void) =>
+    uploadWithProgress<{ avatar_url: string; media: MediaAsset }>(
+      '/api/v2/auth/avatar',
+      'file',
+      file,
+      onProgress
+    ),
+
+  deleteAvatar: () =>
+    request<{ avatar_url: null }>('/api/v2/auth/avatar', { method: 'DELETE' }),
+
+  uploadProfileCover: (file: Blob, onProgress?: (percent: number) => void) =>
+    uploadWithProgress<{ profile_cover_url: string; media: MediaAsset }>(
+      '/api/v2/auth/profile-cover',
+      'file',
+      file,
+      onProgress
+    ),
+
+  deleteProfileCover: () =>
+    request<{ profile_cover_url: null }>('/api/v2/auth/profile-cover', { method: 'DELETE' }),
+
+  /** Persistent ranking history for one player/ruleset (oldest -> newest). */
+  rankHistory: (lookup: string, mode: RulesetMode, limit = 365) =>
+    request<RankHistoryResponse>(
+      `/api/v2/users/${encodeURIComponent(lookup)}/rank-history/${mode}${query({ limit })}`
+    ),
+
+  /** Web notifications bundle (cookie or bearer). */
+  notifications: () => request<NotificationsBundle>('/api/v2/notifications'),
+
+  /** Mark specific notifications read, or all when ids is omitted. */
+  markNotificationsRead: (ids?: number[]) =>
+    request<void>('/api/v2/notifications/mark-read', {
+      method: 'POST',
+      body: JSON.stringify(ids && ids.length > 0 ? { ids } : {})
+    }),
+
+  /** Friends / blocks / mutes relations (cookie or bearer). */
+  friends: () => request<Relation[]>('/api/v2/friends'),
+  addFriend: (targetId: number) =>
+    request<{ user_relation: Relation }>(`/api/v2/friends${query({ target: targetId })}`, {
+      method: 'POST',
+      body: '{}'
+    }),
+  removeFriend: (targetId: number) =>
+    request<void>(`/api/v2/friends/${targetId}`, { method: 'DELETE' }),
+  blocks: () => request<Relation[]>('/api/v2/blocks'),
+  addBlock: (targetId: number) =>
+    request<{ user_relation: Relation }>(`/api/v2/blocks${query({ target: targetId })}`, {
+      method: 'POST',
+      body: '{}'
+    }),
+  removeBlock: (targetId: number) =>
+    request<void>(`/api/v2/blocks/${targetId}`, { method: 'DELETE' }),
+  mutes: () => request<Relation[]>('/api/v2/mutes'),
+  addMute: (targetId: number) =>
+    request<{ user_relation: Relation }>(`/api/v2/mutes${query({ target: targetId })}`, {
+      method: 'POST',
+      body: '{}'
+    }),
+  removeMute: (targetId: number) =>
+    request<void>(`/api/v2/mutes/${targetId}`, { method: 'DELETE' }),
+
+  /** Public user search (for friend/block/mute management). */
+  searchUsers: (queryText: string, page = 1) =>
+    request<SearchUsersResponse>(
+      `/api/v2/search${query({ mode: 'user', query: queryText, page })}`
+    ),
+
+  /** Durable match results for a room (v0.10.0). */
+  roomMatches: (id: number) =>
+    request<{ matches: RoomMatch[] }>(`/api/v2/rooms/${id}/matches?limit=20`),
+
+  /** Moderator news management (v0.10.0). */
+  modNews: (limit = 50) => request<ModNewsListing>(`/api/v2/mod/news${query({ limit })}`),
+  createNews: (input: { title: string; slug?: string; body: string; visible: boolean }) =>
+    request<NewsAdminPost>('/api/v2/mod/news', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  updateNews: (
+    id: number,
+    input: { title: string; slug: string; body: string; visible: boolean }
+  ) =>
+    request<NewsAdminPost>(`/api/v2/mod/news/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(input)
+    }),
+  deleteNews: (id: number) => request<void>(`/api/v2/mod/news/${id}`, { method: 'DELETE' }),
+  uploadNewsArtwork: (id: number, file: Blob, onProgress?: (percent: number) => void) =>
+    uploadWithProgress<{ artwork_url: string; artwork_thumb_url: string; media: MediaAsset }>(
+      `/api/v2/mod/news/${id}/artwork`,
+      'file',
+      file,
+      onProgress
+    ),
+  deleteNewsArtwork: (id: number) =>
+    request<{ artwork_url: null; artwork_thumb_url: null }>(`/api/v2/mod/news/${id}/artwork`, {
+      method: 'DELETE'
+    }),
+
   /** Public server status. */
   status: () => request<StatusResponse>('/api/v2/status'),
 

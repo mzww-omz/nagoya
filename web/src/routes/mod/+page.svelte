@@ -5,12 +5,14 @@
     ApiError,
     type ModAction,
     type ModOverview,
-    type ModReport
+    type ModReport,
+    type UserCompact
   } from '$lib/api';
   import { session } from '$lib/auth';
   import { formatUnix } from '$lib/format';
   import Icon from '$lib/components/Icon.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PlayerIdentity from '$lib/components/PlayerIdentity.svelte';
   import SectionTabs from '$lib/components/SectionTabs.svelte';
   import StatePanel from '$lib/components/StatePanel.svelte';
 
@@ -30,6 +32,9 @@
   let expanded = $state<{ reportId: number; mode: ReportActionMode } | null>(null);
   let note = $state('');
   let durationSecs = $state('300');
+
+  let userCache = $state<Record<number, UserCompact | null>>({});
+  let pendingUsers = new Set<number>();
 
   let targetUserId = $state('');
   let selectedAction = $state('restrict');
@@ -53,6 +58,28 @@
     if ($session.loaded && canModerate && !loading && overview === null) void load();
   });
 
+  async function ensureUsers(ids: number[]) {
+    const missing = [...new Set(ids)].filter((id) => !(id in userCache) && !pendingUsers.has(id));
+    if (missing.length === 0) return;
+    for (const id of missing) pendingUsers.add(id);
+    const resolved = await Promise.all(
+      missing.map(async (id) => {
+        try {
+          const user = await api.user(String(id));
+          return [id, user] as const;
+        } catch {
+          return [id, null] as const;
+        }
+      })
+    );
+    const next = { ...userCache };
+    for (const [id, user] of resolved) {
+      next[id] = user;
+      pendingUsers.delete(id);
+    }
+    userCache = next;
+  }
+
   async function load() {
     if (!canModerate) return;
     loading = true;
@@ -63,6 +90,10 @@
       reports = reportResponse.reports;
       const actionResponse = await api.modActions();
       actions = actionResponse.actions;
+      void ensureUsers([
+        ...reports.flatMap((report) => [report.reporter_id, report.target_id]),
+        ...actions.flatMap((action) => [action.moderator_id, action.target_id])
+      ]);
     } catch (err) {
       error = err instanceof ApiError ? err.message : 'failed to load moderation data';
     } finally {
@@ -75,6 +106,7 @@
     try {
       const response = await api.modReports(reportFilter || undefined);
       reports = response.reports;
+      void ensureUsers(reports.flatMap((report) => [report.reporter_id, report.target_id]));
     } catch (err) {
       error = err instanceof ApiError ? err.message : 'failed to load reports';
     }
@@ -192,6 +224,9 @@
 <PageHeader title="moderation" icon="shield-halved">
   {#snippet actions()}
     {#if canModerate}
+      <a class="btn btn--secondary btn--sm" href="/mod/news">
+        <Icon name="news" /> manage news
+      </a>
       <button type="button" class="btn btn--secondary btn--sm" onclick={() => load()} disabled={loading}>
         <Icon name="rotate" /> refresh
       </button>
@@ -291,8 +326,22 @@
                   </div>
                   <p class="report-card__reason">{report.reason}</p>
                   <div class="report-card__meta">
-                    <span>reporter <a href="/users/{report.reporter_id}">#{report.reporter_id}</a></span>
-                    <span>target <a href="/users/{report.target_id}">#{report.target_id}</a></span>
+                    <span class="report-card__person">
+                      reporter
+                      {#if userCache[report.reporter_id]}
+                        <PlayerIdentity user={userCache[report.reporter_id]} href="/users/{report.reporter_id}" size={22} showCountry={false} />
+                      {:else}
+                        <a href="/users/{report.reporter_id}">#{report.reporter_id}</a>
+                      {/if}
+                    </span>
+                    <span class="report-card__person">
+                      target
+                      {#if userCache[report.target_id]}
+                        <PlayerIdentity user={userCache[report.target_id]} href="/users/{report.target_id}" size={22} showCountry={false} />
+                      {:else}
+                        <a href="/users/{report.target_id}">#{report.target_id}</a>
+                      {/if}
+                    </span>
                     {#if report.message_id}<span>message #{report.message_id}</span>{/if}
                   </div>
                   {#if report.status === 'open'}
@@ -355,8 +404,20 @@
                   {#each actions as action (action.id)}
                     <tr>
                       <td class="is-num">#{action.id}</td>
-                      <td><a href="/users/{action.moderator_id}">#{action.moderator_id}</a></td>
-                      <td><a href="/users/{action.target_id}">#{action.target_id}</a></td>
+                      <td>
+                        {#if userCache[action.moderator_id]}
+                          <PlayerIdentity user={userCache[action.moderator_id]} href="/users/{action.moderator_id}" size={20} showCountry={false} />
+                        {:else}
+                          <a href="/users/{action.moderator_id}">#{action.moderator_id}</a>
+                        {/if}
+                      </td>
+                      <td>
+                        {#if userCache[action.target_id]}
+                          <PlayerIdentity user={userCache[action.target_id]} href="/users/{action.target_id}" size={20} showCountry={false} />
+                        {:else}
+                          <a href="/users/{action.target_id}">#{action.target_id}</a>
+                        {/if}
+                      </td>
                       <td>{action.kind}</td>
                       <td>{action.reason}</td>
                       <td>{formatUnix(action.created_at)}</td>
@@ -511,5 +572,10 @@
   .audit-table th,
   .audit-table td {
     padding: 6px 8px;
+  }
+  .report-card__person {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
 </style>

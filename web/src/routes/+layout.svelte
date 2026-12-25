@@ -33,6 +33,7 @@
     <span>Nagoya · open-source (AGPL-3.0-only) osu!stable / osu!lazer interoperability server</span>
     <span class="site-footer__links">
       <a href="/news">news</a>
+      <a href="/friends">friends</a>
       <a href="/status">status</a>
       <a href="/settings">settings</a>
       <span>not affiliated with ppy Pty Ltd</span>

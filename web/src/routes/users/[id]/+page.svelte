@@ -3,18 +3,20 @@
   import {
     api,
     ApiError,
+    type RankHistoryPoint,
     type RulesetMode,
     type Score,
     type ScoreListingType,
     type UserProfile,
     type UserStatistics
   } from '$lib/api';
-  import { GRADE_META, isRulesetMode, normalizeGrade, rulesetLabel } from '$lib/domain';
+  import { GRADE_META, isRulesetMode, rulesetLabel } from '$lib/domain';
   import { formatDate, formatNumber, formatPercent, formatPp } from '$lib/format';
   import Avatar from '$lib/components/Avatar.svelte';
   import CountryFlag from '$lib/components/CountryFlag.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import RankHistoryChart from '$lib/components/RankHistoryChart.svelte';
   import RulesetTabs from '$lib/components/RulesetTabs.svelte';
   import ScoreRow from '$lib/components/ScoreRow.svelte';
   import SectionTabs from '$lib/components/SectionTabs.svelte';
@@ -40,9 +42,10 @@
   let loadedLookup = '';
   let loadedMode: RulesetMode | null = null;
 
-  let gradeSamples = $state<Score[]>([]);
-  let gradeSampleLoaded = $state(false);
-  let gradeSampleMode: RulesetMode | null = null;
+  let rankHistory = $state<RankHistoryPoint[] | null>(null);
+  let rankHistoryLoading = $state(false);
+  let rankHistoryError = $state<string | null>(null);
+  let rankHistoryRequest = 0;
 
   const stats = $derived<UserStatistics | undefined>(profile?.statistics);
   const counts = $derived<Record<ScoreListingType, number | undefined>>({
@@ -59,20 +62,20 @@
   ]);
 
   const gradeCounts = $derived.by(() => {
-    const order = ['SS', 'S', 'A', 'B', 'C', 'D', 'F'];
-    const map = new Map<string, number>(order.map((grade) => [grade, 0]));
-    for (const score of gradeSamples) {
-      const grade = normalizeGrade(score.rank);
-      map.set(grade, (map.get(grade) ?? 0) + 1);
-    }
-    const max = Math.max(1, ...map.values());
+    const order = ['SS', 'S', 'A', 'B', 'C', 'D', 'F'] as const;
+    const source = stats?.grade_counts;
+    const counts = order.map((grade) => ({
+      grade,
+      count: source ? source[grade.toLowerCase() as keyof typeof source] : 0
+    }));
+    const total = counts.reduce((sum, row) => sum + row.count, 0);
+    const max = Math.max(1, ...counts.map((row) => row.count));
     return {
-      total: gradeSamples.length,
-      rows: order.map((grade) => ({
-        grade,
-        count: map.get(grade) ?? 0,
-        height: Math.max(4, Math.round(((map.get(grade) ?? 0) / max) * 74)),
-        color: GRADE_META[grade]?.color ?? '#95a1b5'
+      total,
+      rows: counts.map((row) => ({
+        ...row,
+        height: Math.max(4, Math.round((row.count / max) * 74)),
+        color: GRADE_META[row.grade]?.color ?? '#95a1b5'
       }))
     };
   });
@@ -110,7 +113,7 @@
     }
     profileLoading = false;
     void loadScores(false);
-    void loadGradeSamples();
+    void loadRankHistory();
   }
 
   async function loadScores(append: boolean) {
@@ -136,20 +139,24 @@
     }
   }
 
-  async function loadGradeSamples() {
-    gradeSampleLoaded = false;
-    gradeSampleMode = mode;
+  async function loadRankHistory() {
+    const id = ++rankHistoryRequest;
+    rankHistoryLoading = true;
+    rankHistoryError = null;
+    rankHistory = null;
     try {
-      const sample = await api.userScores(lookup, 'best', 0, 100, mode);
-      if (gradeSampleMode === mode) {
-        gradeSamples = sample;
-        gradeSampleLoaded = true;
+      const response = await api.rankHistory(lookup, mode);
+      if (id !== rankHistoryRequest) return;
+      rankHistory = response.points;
+    } catch (err) {
+      if (id !== rankHistoryRequest) return;
+      if (err instanceof ApiError && err.status === 404) {
+        rankHistory = [];
+      } else {
+        rankHistoryError = err instanceof Error ? err.message : 'failed to load rank history';
       }
-    } catch {
-      if (gradeSampleMode === mode) {
-        gradeSamples = [];
-        gradeSampleLoaded = true;
-      }
+    } finally {
+      if (id === rankHistoryRequest) rankHistoryLoading = false;
     }
   }
 
@@ -253,10 +260,14 @@
           </div>
 
           {#if stats}
-            <div class="stat-strip stat-strip--accent">
+            <div class="stat-strip stat-strip--accent stat-strip--profile">
               <div class="stat-strip__item">
                 <span class="stat-strip__value">{stats.global_rank ? `#${formatNumber(stats.global_rank)}` : 'unranked'}</span>
                 <span class="stat-strip__label">global rank</span>
+              </div>
+              <div class="stat-strip__item">
+                <span class="stat-strip__value">{stats.country_rank ? `#${formatNumber(stats.country_rank)}` : '—'}</span>
+                <span class="stat-strip__label">country rank</span>
               </div>
               <div class="stat-strip__item">
                 <span class="stat-strip__value">{formatPp(stats.pp)}<small>pp</small></span>
@@ -356,27 +367,31 @@
                 <span class="info-row__label">Total score</span>
                 <span class="info-row__value">{formatNumber(stats.total_score)}</span>
               </div>
+              <div class="info-row">
+                <span class="info-row__label">Country rank</span>
+                <span class="info-row__value">{stats.country_rank ? `#${formatNumber(stats.country_rank)}` : '—'}</span>
+              </div>
+              <div class="info-row">
+                <span class="info-row__label">Maximum combo</span>
+                <span class="info-row__value">{stats.maximum_combo !== undefined ? formatNumber(stats.maximum_combo) : '—'}</span>
+              </div>
             </section>
           {/if}
 
           <section class="surface-panel">
             <div class="surface-panel__head">
               <h2>grade distribution</h2>
-              {#if gradeSampleLoaded}
-                <span class="surface-panel__meta">{formatNumber(gradeCounts.total)} best</span>
-              {/if}
+              <span class="surface-panel__meta">{formatNumber(gradeCounts.total)} scores</span>
             </div>
-            {#if !gradeSampleLoaded}
-              <StatePanel kind="loading" title="Loading grades…" />
-            {:else if gradeCounts.total === 0}
+            {#if gradeCounts.total === 0}
               <StatePanel
                 kind="empty"
                 icon="medal"
                 title="No grades yet"
-                description="Grade mix is calculated from this player's best performances."
+                description={`No eligible ${rulesetLabel(mode)} scores are stored for this player yet.`}
               />
             {:else}
-              <div class="grade-dist" role="img" aria-label="Grade distribution of best performances: {gradeCounts.rows.map((row) => `${row.grade} ${row.count}`).join(', ')}">
+              <div class="grade-dist" role="img" aria-label="Grade distribution across all eligible scores: {gradeCounts.rows.map((row) => `${row.grade} ${row.count}`).join(', ')}">
                 {#each gradeCounts.rows as row (row.grade)}
                   <div class="grade-dist__item" title="{row.grade}: {row.count}">
                     <div class="grade-dist__bar" style="height:{row.height}px;--hue:{row.color}"></div>
@@ -385,18 +400,48 @@
                   </div>
                 {/each}
               </div>
-              <p class="field__hint grade-note">Based on up to 100 best {rulesetLabel(mode)} performances.</p>
+              <p class="field__hint grade-note">Counts cover every eligible {rulesetLabel(mode)} score in this bucket — not a best or recent sample.</p>
             {/if}
           </section>
 
-          <section class="surface-panel">
-            <div class="surface-panel__head"><h2>rank history</h2></div>
-            <StatePanel
-              kind="unavailable"
-              icon="chart-line"
-              title="Rank history isn't recorded"
-              description="Nagoya stores current statistics only; historical rank snapshots are not available from the API yet."
-            />
+          <section
+            class="surface-panel"
+            data-testid="rank-history-panel"
+            data-state={rankHistoryLoading
+              ? 'loading'
+              : rankHistoryError
+                ? 'unavailable'
+                : !rankHistory || rankHistory.length === 0
+                  ? 'empty'
+                  : 'chart'}
+          >
+            <div class="surface-panel__head">
+              <h2>rank history</h2>
+              {#if rankHistory && rankHistory.length > 0}
+                <span class="surface-panel__meta">{rulesetLabel(mode)}</span>
+              {/if}
+            </div>
+            {#if rankHistoryLoading}
+              <StatePanel kind="loading" title="Loading rank history…" />
+            {:else if rankHistoryError}
+              <StatePanel
+                kind="unavailable"
+                icon="chart-line"
+                title="Rank history unavailable"
+                description={rankHistoryError}
+                actionLabel="Try again"
+                onaction={loadRankHistory}
+              />
+            {:else if !rankHistory || rankHistory.length === 0}
+              <StatePanel
+                kind="empty"
+                icon="chart-line"
+                title="No rank snapshots yet"
+                description={`No historical ranking snapshots have been recorded for this player in ${rulesetLabel(mode)}. Snapshots begin once collection starts and are never backfilled.`}
+              />
+            {:else}
+              <RankHistoryChart points={rankHistory} />
+            {/if}
           </section>
         </aside>
       </div>
@@ -418,9 +463,19 @@
     margin-top: 8px;
   }
 
+  .stat-strip--profile {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
   @media (max-width: 960px) {
     .profile-grid {
       grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .stat-strip--profile {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 </style>

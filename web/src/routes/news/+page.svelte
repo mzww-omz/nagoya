@@ -156,6 +156,14 @@
       padding: 14px 16px;
     }
 
+    .news-page-list :global(.news-card--media) {
+      grid-template-columns: 62px minmax(0, 1fr) 132px;
+    }
+
+    .news-page-list :global(.news-card--feature.news-card--media) {
+      grid-template-columns: 62px minmax(0, 1fr) 160px;
+    }
+
     .news-page-list :global(.news-card__title) {
       font-size: 16px;
     }

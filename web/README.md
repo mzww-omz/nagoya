@@ -18,11 +18,14 @@ visual source of truth and is not modified by production code.
 | `/beatmaps` | beatmaps (202) | Provider-backed search, status/ruleset filters, honest sorting, beatmap cards, pagination |
 | `/beatmaps/[id]` | beatmaps (202) | Set details, difficulty selection, gameplay statistics, leaderboard (authenticated API), `.osz` download |
 | `/rankings` | rankings (140) | Global and country-filtered rankings, ruleset + performance/score selection, selectable rows, pagination |
-| `/users/[id]` | rankings (140) | Profile cover/avatar fallback, identity, global rank, country rankings link, ruleset selection, statistics, grade mix from best scores, best/recent/firsts/pinned scores, rank-history honest state |
-| `/multiplayer`, `/multiplayer/[id]` | community (328) | Room discovery filters, room info, host/participant counts, playlist with beatmap metadata, room results, realtime match events or honest unavailable state |
+| `/users/[id]` | rankings (140) | Profile cover/avatar (uploaded media with fallbacks), identity, global + country rank, ruleset selection, all-score grade distribution, maximum combo, best/recent/firsts/pinned scores, rank-history chart from collected snapshots with honest empty state |
+| `/multiplayer`, `/multiplayer/[id]` | community (328) | Room discovery filters, room info, host + full participant roster, playlist with beatmap metadata + cover thumbnails, room results, durable match history (`/matches`) + realtime events and honest empty states |
+| `/friends` | help (38) | Signed-in player search, add/remove friends, block/unblock, mute/unmute, relationship lists with avatars/online presence and privacy explanation |
+| `/notifications` | help (38) | Signed-in notification bundle: unread count, read/unread states, mark one/all read, links to related resources; bell popover in compact nav opens real notifications |
 | `/login`, `/register` | help (38) | Cookie-session login (`?next=` return path), self-service registration + automatic login |
-| `/settings` | help (38) | Account summary, country selection, password change, active sessions + revoke + logout-all (section anchor `#sessions`) |
-| `/mod` | help (38) | Moderator-gated overview, report queue with inline resolve/dismiss/restrict/silence forms, audit log, user action form (admin-gated role changes) |
+| `/settings` | help (38) | Account summary, avatar/profile cover upload with live crop preview + progress + remove, country selection, password change, active sessions + revoke + logout-all (section anchor `#sessions`) |
+| `/mod` | help (38) | Moderator-gated overview, report queue with inline resolve/dismiss/restrict/silence forms (with reporter/target avatars), audit log, user action form (admin-gated role changes) |
+| `/mod/news` | help (38) | Moderator-gated news management: all/published/draft lists, create/edit drafts, publish/unpublish, delete, Markdown preview (escaped), artwork upload/replace/remove |
 | `/status` | help (38) | Status document, `/health` + `/ready` probes, OpenAPI/status links |
 | any unknown route | help (38) | SvelteKit error page in the same visual system |
 
@@ -91,6 +94,10 @@ and mobile tests still run; signed-in-only assertions are skipped honestly.
   - `GradeIndicator`, `ModIndicator`, `DifficultyIndicator`,
     `RulesetIndicator`, `PlayerIdentity`, `Avatar`, `CountryFlag`
   - supporting: `Icon`, `StatePanel`, `NewsCard`, `RoomCard`
+  - v0.10.0 media/community additions: `ImageUploadField` (client crop
+    preview/zoom/pan + XHR progress), `NotificationBell`,
+    `NotificationRow`, `RankHistoryChart` — all built from the same tokens
+    and surfaces; the approved gallery in `prototype/` is unchanged.
 - **Icons:** every glyph comes from Font Awesome Free 6.7.2 Solid path data in
   `src/lib/icons.ts` (CC BY 4.0); there are no hand-drawn or custom icon paths.
 - **States:** loading, empty, error, unavailable, auth-required and access-
@@ -118,30 +125,25 @@ unavailable or auth-required state rather than fabricating data:
 | Capability | Status |
 |---|---|
 | Server status, `/health`, `/ready` | Live |
-| News listing, year filter, cursor pagination, markdown body | Live (no image/art fields; typographic cards, no fake artwork) |
 | Registration, cookie login/logout/logout-all, sessions, country, password | Live |
+| Media delivery (`/api/v2/media/{id}/{variant}`) | Live (when `NAGOYA_MEDIA_DIR` is configured) with immutable cache, ETag/304 |
+| Avatar + profile cover upload/replace/remove | Live in `/settings`; preview via client crop canvas, real XHR progress, error states, fallback restoration |
+| News listing, year filter, cursor pagination, Markdown body, artwork | Live; safe escaping renderer; cards/articles show uploaded artwork or typographic fallback |
+| News management (`/mod/news`) | Live for moderators: drafts, publish/unpublish, delete, artwork upload/remove |
 | Profiles, ruleset statistics, best/recent/firsts/pinned scores | Live |
-| Global + country-filtered rankings (`?country=XX`, `country_rank`) | Live |
-| Beatmap search (q, ruleset `m`, status `s`, cursor), details, download | Live when a content provider is configured; otherwise explicit unavailable state |
-| Beatmap search sorting | Backend change: `title`, `artist`, `creator`, `difficulty`, `ranked`, `updated` are honored; unsupported orderings fail closed with an empty result. Previously `sort` was only echoed. |
-| Beatmap leaderboards | Live with authenticated HttpOnly session (API requires auth; anonymous gets an explicit sign-in state) and `x-api-version` header |
-| Multiplayer room discovery, details, playlist, leaderboard results | Live |
-| Realtime match history / events | Live for realtime rooms; playlist rooms are ephemeral and answer 422 → honest unavailable state |
-| Profile cover imagery | API emits `cover.url = null` → gradient fallback |
-| Player avatars | API `avatar_url` is an external placeholder host (`a.ppy.sh`); the UI refuses cross-origin placeholders and renders deterministic initials avatars. Same-origin URLs would be used automatically when the API adds them. |
-| Beatmap cover artwork | Omitted by the current API (documented provider gap) → approved music-icon fallback panel |
-| Profile country rank | Not returned by profile API; profile links to `/rankings?country=XX` where country rank is shown. |
-| Grade distribution | API does not store grade totals; profile chart is explicitly computed from up to 100 best performances. |
-| Rank history | Not stored/emitted by the API → honest unavailable panel |
-| Room participant roster | Room JSON exposes only the host and counts; UI shows host + participant counts and participants with result rows. |
-| Notifications UI | Not implemented for web cookie sessions; nav bell links to news. |
-
-### Backend change in this milestone
-
-Only one narrowly scoped change was made: honest beatmapset search sorting
-(`crates/nagoya-beatmaps`, `crates/nagoya-lazer-gateway/src/beatmaps.rs`,
-OpenAPI and `docs/protocol/lazer.md`, with unit/integration tests). No other
-backend endpoints or contracts were modified.
+| Accurate grade distribution / maximum combo / country rank | Live (all stored scores in the bucket; no best-100 sampling; unsupported play time is omitted) |
+| Rank history chart | Live from periodically collected snapshots; honest empty state before/without data, no backfilled history |
+| Global + country-filtered rankings (`?country=XX`) | Live |
+| Beatmap search (q, ruleset `m`, status `s`, cursor, supported sorts), details, download | Live when a beatmap content provider is configured |
+| Beatmap artwork | Live when covers were imported from authorized local beatmaps or uploaded by a moderator; approved music-icon fallback otherwise |
+| Beatmap leaderboards | Live with authenticated HttpOnly session and `x-api-version`; anonymous gets an explicit sign-in state |
+| Notifications | Live for signed-in users (bell popover + `/notifications`, mark one/all read); refresh on open/focus/poll — no new browser WebSocket client |
+| Friends / blocks / mutes | Live on `/friends` (search, add/remove, block/unblock, mute/unmute); per-user profile privacy and notification preferences are not configurable yet |
+| Multiplayer room details, participant roster, playlist, covers, results | Live; private-room visibility rules enforced server-side |
+| Match history | Live durable match list via `/api/v2/rooms/{id}/matches`; realtime events for realtime rooms; honest empty state when none recorded |
+| Moderation dashboard | Live; reports/audit show player avatars where profiles resolve |
+| Unsupported beatmap sorts (`rating`, `plays`, `favourites`, `nominations`) | Fail closed with an honest empty list (no fabricated ordering) |
+| Static SPA SSR | Not used (approved ADR-0020 same-origin static SPA) |
 
 ## Assets
 

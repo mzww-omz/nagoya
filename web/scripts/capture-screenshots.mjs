@@ -51,6 +51,16 @@ async function logout(page) {
 async function capture(page, route, filename) {
   await page.goto(`${WEB_BASE}${route}`, { waitUntil: 'networkidle' });
   await settle(page);
+  if (route.startsWith('/users/')) {
+    // The profile page loads its rank-history panel asynchronously; wait
+    // until it has resolved to a chart, empty or unavailable state.
+    await page
+      .waitForSelector('[data-testid="rank-history-panel"]:not([data-state="loading"])', {
+        timeout: 8000
+      })
+      .catch(() => {});
+    await page.waitForTimeout(200);
+  }
   await page.screenshot({ path: path.join(OUT, filename), fullPage: true });
   console.log('captured', filename);
 }
@@ -100,6 +110,8 @@ async function main() {
     await login(page, E2E_USER, E2E_PASSWORD, '/');
     if (set) await capture(page, `/beatmaps/${set.id}`, 'desktop/beatmap-details.png');
     await capture(page, '/settings', 'desktop/settings.png');
+    await capture(page, '/friends', 'desktop/friends.png');
+    await capture(page, '/notifications', 'desktop/notifications.png');
     await logout(page);
   }
 
@@ -107,6 +119,7 @@ async function main() {
   if (E2E_MOD_USER && E2E_MOD_PASSWORD) {
     await login(page, E2E_MOD_USER, E2E_MOD_PASSWORD, '/mod');
     await capture(page, '/mod', 'desktop/moderation.png');
+    await capture(page, '/mod/news', 'desktop/mod-news.png');
     await logout(page);
   } else {
     await capture(page, '/mod', 'desktop/moderation.png');
@@ -136,6 +149,13 @@ async function main() {
   if (E2E_USER && E2E_PASSWORD) {
     await login(mpage, E2E_USER, E2E_PASSWORD, '/settings');
     await capture(mpage, '/settings', 'mobile/settings.png');
+    await capture(mpage, '/friends', 'mobile/friends.png');
+    await capture(mpage, '/notifications', 'mobile/notifications.png');
+    await logout(mpage);
+  }
+  if (E2E_MOD_USER && E2E_MOD_PASSWORD) {
+    await login(mpage, E2E_MOD_USER, E2E_MOD_PASSWORD, '/mod/news');
+    await capture(mpage, '/mod/news', 'mobile/mod-news.png');
     await logout(mpage);
   }
   await mobile.close();

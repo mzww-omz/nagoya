@@ -7,10 +7,13 @@
   import Avatar from '$lib/components/Avatar.svelte';
   import CountryFlag from '$lib/components/CountryFlag.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import ImageUploadField from '$lib/components/ImageUploadField.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import StatePanel from '$lib/components/StatePanel.svelte';
 
   let me = $state<WebMeResponse | null>(null);
+  let avatarUrl = $state<string | null>(null);
+  let coverUrl = $state<string | null>(null);
   let sessions = $state<SessionEntry[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
@@ -44,6 +47,8 @@
     error = null;
     try {
       me = await api.webMe();
+      avatarUrl = me.avatar_url ?? null;
+      coverUrl = me.profile_cover_url ?? null;
       countryCode = me.country_code ?? '';
       const list = await api.webSessions();
       sessions = list.sessions;
@@ -74,6 +79,8 @@
       notice = code === '' ? 'Country cleared from your profile.' : `Country set to ${code}.`;
       await refreshSession();
       me = await api.webMe();
+      avatarUrl = me.avatar_url ?? null;
+      coverUrl = me.profile_cover_url ?? null;
     } catch (err) {
       error = err instanceof ApiError ? err.message : 'country update failed';
     } finally {
@@ -171,7 +178,7 @@
       <div class="profile-hero">
         <div class="profile-hero__body profile-hero__body--settings">
           <div class="profile-hero__avatar">
-            <Avatar user={{ username: me.username }} size={64} />
+            <Avatar user={{ username: me.username, avatar_url: avatarUrl ?? undefined }} size={64} />
           </div>
           <div class="profile-hero__identity">
             <div class="profile-hero__name-row">
@@ -207,6 +214,36 @@
     {#if notice}
       <p class="notice notice--success page-notice" role="status">{notice}</p>
     {/if}
+
+    <section class="page-section" id="profile-media" aria-labelledby="profile-media-heading">
+      <div class="page-section__head">
+        <div class="section-head">
+          <h2 id="profile-media-heading">profile media</h2>
+          <p>Upload an avatar and profile cover with a live crop preview. Images are validated, re-encoded without metadata and served from stable media URLs.</p>
+        </div>
+      </div>
+      <div class="surface-panel profile-media-panel">
+        <ImageUploadField
+          kind="avatar"
+          title="avatar"
+          currentUrl={avatarUrl}
+          onchange={(url) => {
+            avatarUrl = url;
+            if (me) me = { ...me, avatar_url: url };
+          }}
+        />
+        <div class="profile-media-divider" role="presentation"></div>
+        <ImageUploadField
+          kind="profile_cover"
+          title="profile cover"
+          currentUrl={coverUrl}
+          onchange={(url) => {
+            coverUrl = url;
+            if (me) me = { ...me, profile_cover_url: url };
+          }}
+        />
+      </div>
+    </section>
 
     <section class="page-section">
       <div class="page-section__head">
@@ -404,5 +441,16 @@
 
   .sessions-actions {
     margin-top: 12px;
+  }
+
+  .profile-media-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .profile-media-divider {
+    height: 1px;
+    background: hsl(var(--hue) 20% 60% / 0.14);
   }
 </style>
