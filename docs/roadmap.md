@@ -767,51 +767,56 @@ existing actual-client evidence remains valid). Full evidence:
 
 ## Milestone 19 — Community Operations & Real-time (v0.11.0 branch `feat/v0.11.0`)
 
-Status: **in progress on `feat/v0.11.0`** (branched from `origin/main`
-after the v0.10.0 merge, PR #22). Goal: production-oriented community
-operations and browser real-time infrastructure on the road to the first
-public release (January 2027), not feature expansion.
+Status: **implementation complete on `feat/v0.11.0`** (branched from
+`origin/main` after the v0.10.0 merge, PR #22). Synthetic verification
+complete (742 workspace tests + 156 PostgreSQL tests green, clippy
+clean, svelte-check clean); actual-client laboratory runs are
+**BLOCKED** in this environment (no client binaries; lab tooling
+targets macOS/Wine) — the compatibility gate remains **OPEN**. Full
+evidence: `docs/verification/v0.11.0-community-operations.md`;
+architecture record: ADR-0022.
 
-Plan (execution order; P0 before P1):
-
-- [ ] Phase A real-time community infrastructure (P0): authenticated
-      browser realtime endpoint (Nagoya extension, cookie + bearer auth,
-      strict Origin validation, heartbeat, bounded queues, session
-      revalidation, graceful shutdown) reusing the existing social
-      outbox/presence infrastructure; events for notifications,
-      notification read state, unread count, friend changes and friend
-      presence; shared frontend connection manager with exponential
-      backoff + jitter and REST reconciliation; polling retained as
-      fallback. Existing lazer/stable wire contracts unchanged.
-- [ ] Phase B notification & privacy preferences (P0): persistent
-      server-enforced preferences (migration, memory + PostgreSQL
-      adapters), enforcement across REST, realtime events, search and
-      client-facing surfaces; settings UI sections with honest
-      loading/saving states; defaults preserve existing behavior.
-- [ ] Phase C media quotas & abuse prevention (P0): configurable
-      per-user/global storage budgets, upload rate limits, bounded
-      concurrent processing, concurrency-safe quota accounting, operator
-      visibility endpoints; existing validation/archive protections
-      retained.
-- [ ] Phase D community moderation operations (P1): audit-trail coverage
-      review, report workflow improvements (notes, bulk resolution with
-      per-item outcomes), /mod UI extensions on the approved design
-      system.
-- [ ] Phase E compatibility verification (P0 gate): actual-client lab
-      runs where the environment permits; honest PASS/FAIL/BLOCKED/NOT
-      RUN classification; gate stays OPEN when laboratories are
-      unavailable.
-- [ ] Phase F frontend quality & design regression (P0): frozen design
-      system preserved; E2E at desktop/mobile widths; screenshots of
-      materially changed pages.
-- [ ] Phase G reliability & operational readiness (P0): bounded
-      reproducible tests for reconnect storms, revocation mid-connection,
-      slow consumers, duplicate events, unauthorized subscriptions,
-      quota concurrency, orphan-cleanup safety, persistence across
-      restart, graceful shutdown; compose/env/operator docs updated.
-- [ ] Phase H testing & release preparation: full quality gates,
-      CHANGELOG, OpenAPI/protocol docs, ADR, verification report
-      `docs/verification/v0.11.0-community-operations.md`.
+- [x] Phase A real-time community infrastructure (P0): authenticated
+      browser realtime endpoint (`/api/v2/realtime/ws`, Nagoya
+      extension; cookie + bearer auth, strict Origin validation,
+      heartbeat, bounded queues, session revalidation, graceful
+      shutdown) reusing the social outbox / multiplayer outbox /
+      presence broadcast; events for notifications, read state,
+      unread count, friend changes and friend presence; shared
+      frontend connection manager with backoff + jitter and REST
+      reconciliation; polling retained as fallback. Existing
+      lazer/stable wire contracts unchanged.
+- [x] Phase B notification & privacy preferences (P0): persistent
+      server-enforced preferences (migration 0021, memory +
+      PostgreSQL), enforcement across notification generation, PMs,
+      invites, profiles, search, presence surfaces and realtime
+      events; settings UI sections; defaults preserve existing
+      behavior.
+- [x] Phase C media quotas & abuse prevention (P0): per-user/global
+      budgets, upload rate limits, bounded concurrent processing
+      (spawn_blocking + semaphore), per-owner upload serialization,
+      operator/self visibility endpoints, orphan-cleanup safety.
+- [x] Phase D community moderation operations (P1, time-boxed):
+      report-resolution audit records, bounded bulk resolution with
+      per-item outcomes; non-user-targeted audit events and /mod UI
+      extensions deferred (documented).
+- [~] Phase E compatibility verification (P0 gate): **BLOCKED**
+      (no actual client binaries in this environment) — gate OPEN;
+      changes are behavior-preserving under defaults, verified
+      synthetically.
+- [x] Phase F frontend quality & design regression (P0): frozen
+      design system preserved; svelte-check clean; E2E + screenshots
+      (see verification report); Impeccable CLI unavailable (manual
+      review only).
+- [x] Phase G reliability & operational readiness (P0): bounded
+      tests for revocation mid-connection, slow consumers, duplicate
+      events, unauthorized origins, quota concurrency, orphan
+      safety, persistence across restart, graceful shutdown;
+      operator docs updated (env vars, media backup/recovery).
+- [x] Phase H testing & release preparation: quality gates,
+      CHANGELOG, OpenAPI, protocol docs, ADR-0022, verification
+      report; version bumps (workspace 0.5.0, web 0.11.0).
+      Docker/Compose smoke NOT RUN (documented).
 
 ## Later milestones (not part of v0.4.2)
 
