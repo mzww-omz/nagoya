@@ -216,6 +216,29 @@ function wireTablist(container) {
   });
 }
 
+function wireRankingSelection() {
+  const body = document.getElementById('ranking-rows');
+  if (!body) return;
+  const select = (row) => {
+    body.querySelectorAll('.ranking-row').forEach((item) => {
+      const active = item === row;
+      item.classList.toggle('is-selected', active);
+      item.setAttribute('aria-selected', String(active));
+    });
+  };
+  body.addEventListener('click', (event) => {
+    const row = event.target.closest('.ranking-row');
+    if (row) select(row);
+  });
+  body.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const row = event.target.closest('.ranking-row');
+    if (!row) return;
+    event.preventDefault();
+    select(row);
+  });
+}
+
 function renderPagination() {
   const full = document.getElementById('pagination-full');
   const compact = document.getElementById('pagination-compact');
@@ -258,6 +281,7 @@ function render() {
 
   const rankingBody = document.getElementById('ranking-rows');
   if (rankingBody) rankingBody.innerHTML = rankingRows(players);
+  wireRankingSelection();
 
   const scoreHost = document.getElementById('score-rows');
   if (scoreHost) scoreHost.innerHTML = scores.map(scoreRow).join('');

@@ -21,6 +21,7 @@ const ICON_ALIASES = {
   user: 'user',
   settings: 'gear',
   logout: 'right-from-bracket',
+  music: 'music',
   'mode-osu': 'circle-dot',
   'mode-taiko': 'drum',
   'mode-catch': 'apple-whole',
@@ -34,34 +35,30 @@ const ICON_ALIASES = {
   ban: 'ban'
 };
 
+// External icon resource: Font Awesome Free 6.7.2 Solid (CC BY 4.0).
 export function icon(name, className = '') {
   const key = ICON_ALIASES[name] ?? name;
-  const data = FA_ICONS[key];
-  if (!data) return '';
+  const data = FA_ICONS[key] ?? FA_ICONS.ellipsis;
   return `<svg class="icon ${className}" viewBox="${data.viewBox}" fill="currentColor" aria-hidden="true">${data.paths.map((d) => `<path d="${d}"/>`).join('')}</svg>`;
 }
 
-// Original Nagoya wordmark badge, styled in the circular community-site idiom.
-export const NAGOYA_LOGO = `<svg class="nagoya-mark" viewBox="0 0 64 64" role="img" aria-label="nagoya">
-  <circle cx="32" cy="32" r="29" fill="hsl(var(--hue) 25% 12% / .68)" stroke="currentColor" stroke-width="3.2"/>
-  <text x="32" y="32.5" text-anchor="middle" dominant-baseline="central" fill="currentColor" font-family="Quicksand, ui-rounded, sans-serif" font-size="12.5" font-weight="700" letter-spacing="-0.2">nagoya</text>
-</svg>`;
+// Nagoya wordmark badge is supplied by the owner as assets/img/nagoya-logo.svg.
 
 export function difficultyColor(stars) {
-  if (stars < 2.5) return '#5a9ff0';
-  if (stars < 4) return '#56c8e6';
-  if (stars < 5.3) return '#7fd873';
-  if (stars < 6.5) return '#e7cf62';
-  if (stars < 7.5) return '#f09a67';
-  if (stars < 8.5) return '#e87588';
-  return '#b77dd6';
+  if (stars < 2.5) return '#4f9cf5';
+  if (stars < 4) return '#4fd0ee';
+  if (stars < 5.3) return '#7edc6b';
+  if (stars < 6.5) return '#ecd257';
+  if (stars < 7.5) return '#f79b5f';
+  if (stars < 8.5) return '#ee788d';
+  return '#b97fe0';
 }
 
 export function statusColor(status) {
   return {
-    Ranked: '#9ee65a',
-    Loved: '#ff8fc4',
-    Qualified: '#66d3ff',
+    Ranked: '#a7ec5c',
+    Loved: '#ff86c8',
+    Qualified: '#67d5ff',
     Pending: '#ffb45e',
     WIP: '#b79cf2',
     Graveyard: '#9aa4b5'
@@ -93,12 +90,44 @@ export function modColor(acronym) {
   return { group, color };
 }
 
+const MOD_NAMES = {
+  HD: 'Hidden',
+  HR: 'Hard Rock',
+  DT: 'Double Time',
+  HT: 'Half Time',
+  EZ: 'Easy',
+  NF: 'No Fail',
+  FL: 'Flashlight',
+  AT: 'Auto',
+  RX: 'Relax',
+  NM: 'No Mod'
+};
+
+const MOD_ICONS = {
+  HD: 'eye-slash',
+  HR: 'gem',
+  DT: 'forward-fast',
+  HT: 'hourglass-half',
+  EZ: 'feather',
+  NF: 'shield-halved',
+  FL: 'lightbulb',
+  AT: 'play',
+  RX: 'face-smile',
+  NM: 'minus'
+};
+
 export function modChips(mods) {
-  if (!mods.length) return '<span class="mod-chip mod-chip--nm" aria-label="No mods">NM</span>';
-  return mods.map((mod) => {
+  if (!mods.length) {
+    return `<span class="mod-token mod-token--nm" title="No Mod" aria-label="No Mod"><span class="mod-token__glyph">${icon('minus')}</span><span class="mod-token__label">NM</span></span>`;
+  }
+  const visible = mods.slice(0, mods.length > 3 ? 2 : 3);
+  const extra = mods.length - visible.length;
+  const tokens = visible.map((mod) => {
     const { group, color } = modColor(mod);
-    return `<span class="mod-chip" data-mod-group="${group}" style="--mod-color:${color}">${mod}</span>`;
+    const name = MOD_NAMES[mod] ?? mod;
+    return `<span class="mod-token" data-mod-group="${group}" style="--mod-color:${color}" title="${mod} · ${name}" aria-label="${mod} ${name}"><span class="mod-token__glyph">${icon(MOD_ICONS[mod] ?? 'ellipsis')}</span><span class="mod-token__label">${mod}</span></span>`;
   }).join('');
+  return tokens + (extra > 0 ? `<span class="mod-token mod-token--more" title="+${extra} more mods">+${extra}</span>` : '');
 }
 
 export function avatar(player, className = '') {
@@ -116,13 +145,13 @@ export function normalizeGrade(grade) {
 }
 
 const GRADE_META = {
-  SS: { color: '#f2c94c', text: '#201a0c', icon: 'crown', size: 14 },
-  S: { color: '#53cfdf', text: '#102125', icon: 'medal', size: 21 },
-  A: { color: '#8bd36f', text: '#122014', icon: 'shield-halved', size: 21 },
-  B: { color: '#e8c455', text: '#201b0e', icon: 'star', size: 21 },
-  C: { color: '#ee9862', text: '#22140c', icon: 'certificate', size: 20 },
-  D: { color: '#e7737c', text: '#241012', icon: 'bolt', size: 20 },
-  F: { color: '#8b96a8', text: '#e8edf3', icon: 'ban', size: 21, failed: true }
+  SS: { color: '#f6c84f', text: '#221a09', icon: 'crown', size: 14 },
+  S: { color: '#4dd4e8', text: '#0e2226', icon: 'medal', size: 21 },
+  A: { color: '#7fdd6a', text: '#112213', icon: 'shield-halved', size: 21 },
+  B: { color: '#f2cf52', text: '#221c0d', icon: 'star', size: 21 },
+  C: { color: '#f79a5e', text: '#24150b', icon: 'certificate', size: 20 },
+  D: { color: '#f2727e', text: '#261012', icon: 'bolt', size: 20 },
+  F: { color: '#95a1b5', text: '#f3f6fa', icon: 'ban', size: 21, failed: true }
 };
 
 export function gradeMedal(grade) {
@@ -135,33 +164,40 @@ export function gradeMedal(grade) {
 }
 
 export function beatmapCard(beatmap) {
+  const cover = beatmap.cover;
+  const modes = beatmap.modes ?? [beatmap.mode];
+  const modeLabels = modes.map((mode) => rulesets.find((ruleset) => ruleset.id === mode)?.label ?? mode);
   const dots = [...beatmap.difficulties]
     .sort((a, b) => a.stars - b.stars)
+    .slice(0, 8)
     .map((difficulty) => `<span class="beatmap-card__dot" style="--diff-color:${difficultyColor(difficulty.stars)}" title="${difficulty.name} · ${difficulty.stars.toFixed(2)}★"></span>`)
     .join('');
+  const extraDiffs = Math.max(0, beatmap.difficulties.length - 8);
   const dotLabel = beatmap.difficulties.map((difficulty) => `${difficulty.name} ${difficulty.stars.toFixed(2)} stars`).join(', ');
-  return `<article class="beatmap-card" tabindex="0" aria-label="${beatmap.title} by ${beatmap.artist}, mapped by ${beatmap.creator}">
-    <div class="beatmap-card__backdrop" aria-hidden="true"><img src="assets/img/covers/${beatmap.cover}" alt=""></div>
-    <div class="beatmap-card__cover-wrap">
-      <img class="beatmap-card__cover" src="assets/img/covers/${beatmap.cover}" alt="${beatmap.coverAlt}" width="600" height="600">
-    </div>
+  const backdrop = cover ? `<img src="assets/img/covers/${cover}" alt="">` : '';
+  const coverHtml = cover
+    ? `<img class="beatmap-card__cover" src="assets/img/covers/${cover}" alt="${beatmap.coverAlt}" width="600" height="600">`
+    : `<span class="beatmap-card__cover beatmap-card__cover--fallback" role="img" aria-label="No cover artwork">${icon('music')}</span>`;
+  return `<article class="beatmap-card${cover ? '' : ' beatmap-card--no-cover'}" tabindex="0" aria-label="${beatmap.title} by ${beatmap.artist}, mapped by ${beatmap.creator}">
+    <div class="beatmap-card__backdrop" aria-hidden="true">${backdrop}</div>
+    <div class="beatmap-card__cover-wrap">${coverHtml}</div>
     <div class="beatmap-card__body">
-      <div class="beatmap-card__titles">
-        <h3 class="beatmap-card__title">${beatmap.title}</h3>
-        <p class="beatmap-card__artist">by ${beatmap.artist}</p>
-        <p class="beatmap-card__mapper">mapped by ${beatmap.creator}</p>
-      </div>
-      <div class="beatmap-card__meta">
+      <div class="beatmap-card__head">
+        <h3 class="beatmap-card__title" title="${beatmap.title}">${beatmap.title}</h3>
         ${statusBadge(beatmap.status)}
-        <span class="beatmap-card__mode" aria-label="osu!">${icon('mode-osu')}</span>
-        <span class="beatmap-card__dots" role="img" aria-label="Difficulties: ${dotLabel}">${dots}</span>
+      </div>
+      <p class="beatmap-card__artist" title="${beatmap.artist}">by ${beatmap.artist}</p>
+      <p class="beatmap-card__mapper" title="mapped by ${beatmap.creator}">mapped by ${beatmap.creator}</p>
+      <div class="beatmap-card__foot">
+        <span class="beatmap-card__modes" aria-label="Rulesets: ${modeLabels.join(', ')}">${modes.map((mode, index) => `<span class="beatmap-card__mode" title="${modeLabels[index]}">${icon(`mode-${mode}`)}</span>`).join('')}</span>
+        <span class="beatmap-card__dots" role="img" aria-label="Difficulties: ${dotLabel}">${dots}${extraDiffs ? `<span class="beatmap-card__dot-more">+${extraDiffs}</span>` : ''}</span>
       </div>
     </div>
   </article>`;
 }
 
 export function rankingRows(players) {
-  return players.map((player) => `<tr class="ranking-row">
+  return players.map((player) => `<tr class="ranking-row" tabindex="0" aria-selected="false">
     <td class="ranking-row__rank">#${player.rank}</td>
     <td class="ranking-row__player">
       <span class="player-id">${flag(player)}${avatar(player)}<span class="player-id__name">${player.username}</span></span>
@@ -252,7 +288,7 @@ export function navHtml(active = 'beatmaps') {
   return `<header class="site-nav" aria-label="Global navigation">
     <div class="site-nav__inner">
       <a class="site-brand" href="#navigation" aria-label="Nagoya home">
-        <span class="site-brand__mark">${NAGOYA_LOGO}</span>
+        <span class="site-brand__mark"><img class="nagoya-mark" src="assets/img/nagoya-logo.svg" alt="nagoya"></span>
       </a>
       <nav class="nav-links" aria-label="Primary">${linkHtml}</nav>
       <div class="site-nav__actions">

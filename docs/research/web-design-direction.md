@@ -11,10 +11,11 @@
   repository and are not redistributed.
 - **Licence:** osu-web is AGPL-3.0-or-later; Nagoya is AGPL-3.0-only. No
   upstream source, stylesheet, image, icon, logo, font or asset is copied.
-  Nagoya keeps its own circular wordmark, Quicksand typography, CSS grade
-  circles with Font Awesome category icons, Font Awesome Free interface
-  icons and its own component styling. Font Awesome Free is used under its
-  own CC BY 4.0 licence, not copied from osu-web.
+  Nagoya keeps its owner-supplied circular logo, Quicksand + Nunito
+  typography, CSS grade medals with Font Awesome category icons, Font
+  Awesome Free interface/mod icons and its own component styling. Font
+  Awesome Free is used under its own CC BY 4.0 licence, not copied from
+  osu-web.
 
 ## 1. What the source and rendered reference actually do
 
@@ -46,10 +47,14 @@ is not a neutral dark shell with a coloured accent.
 `data-theme` (home 262, beatmaps 202, rankings 140, community 328, help 38)
 and derives all tokens with `hsl(var(--hue) …)`: `b6`–`b1` surfaces,
 `d6`–`d1` stronger theme blocks, `h1`/`h1-soft` accents, `c1`/`c2`/`l1`–`l3`/
-`f1` text. Because every component uses these tokens, switching theme retints
-the nav wash, page header, tab bar, content panel, beatmap card cards, table
-rows, score rows and pagination together. Screenshot evidence exists for all
-five themes.
+`f1` text. Each theme also sets a saturation pair (`--surf-s`, `--d-s`) and
+`--pinned-l` so the room stays distinct but balanced: home 16/30/36,
+beatmaps 16/28/36, rankings 13/26/30, community 15/28/33, help 15/26/30
+(surface saturation / dark-block saturation / pinned lightness). Because
+every component uses these tokens, switching theme retints the nav wash,
+page header, tab bar, content panel, beatmap cards, table rows, score rows
+and pagination together, while `#f6d98a` accuracy keeps a fixed warm gold.
+Screenshot evidence exists for all five themes.
 
 ### 1.2 Global navigation sits on the page's atmospheric top wash
 
@@ -79,18 +84,22 @@ avatar and a thin accent bottom edge. The active link has a thick coloured
 underline; search and account stay on the right; there is no floating
 toolbar container.
 
-**Nagoya implementation:** a full-width `.nav-hero` holds four cover images
-blurred into a theme-tinted wash that fades into `b6` (with reserved height so
-the fixed header overlays it). The navigation is fixed to the top: at rest it
-is transparent, 68px tall, with a circular `nagoya` wordmark badge, lowercase
-links, 4px `h1` active underline, Font Awesome Free magnifying-glass/bell
-icons, 38px circular DiceBear Lorelei avatar and account menu. After 28px of
-scroll, `initStickyHeader()` adds `.is-pinned`: height shrinks to 50px, badge
-58→38px, avatar 38→30px, buttons 38→32px, and the bar becomes a solid
-theme-coloured strip (`hsl(var(--hue) 50% var(--pinned-l))`) with a soft
-shadow and `h1-soft` bottom edge; mobile shrinks 60→48px. `scroll-padding-top`
-keeps in-page tab targets below the pinned bar. Clicking a nav link switches
-the active section and preview theme.
+**Nagoya implementation:** a full-width `.nav-hero` holds a crisp four-panel
+cover collage (2 panels on phones) under layered horizontal/vertical theme
+tints that fade into `b6` (with reserved height so the fixed header overlays
+it); the heavy blur filter was removed for a sharper, intentional treatment.
+The navigation is fixed to the top: at rest it is transparent, 68px tall,
+with the owner-supplied `nagoya-logo.svg` (60px), lowercase links, 4px `h1`
+active underline, Font Awesome Free magnifying-glass/bell icons, 38px
+circular DiceBear Lorelei avatar and account menu. After 28px of scroll,
+`initStickyHeader()` adds `.is-pinned`: height shrinks to 50px with 220ms
+eased transitions, logo 60→40px, avatar 38→30px, buttons 38→32px, links
+13.5px, and the bar becomes a solid theme-coloured strip
+(`hsl(var(--hue) 50% var(--pinned-l) / 0.98)`) with a soft shadow and
+`h1-soft` bottom edge; mobile shrinks 60→48px with logo 48→38px.
+`scroll-padding-top` (68px desktop / 62px mobile) keeps in-page tab targets
+below the pinned bar. Clicking a nav link switches the active section and
+preview theme.
 
 ### 1.3 Page header and section tabs form one compact block
 
@@ -116,13 +125,14 @@ are softly tinted by the section hue; the active tab is white with a bright
 thick underline. Ruleset icons sit at the right of the title row.
 
 **Nagoya implementation:** `.page-header` is a 10px-rounded `d4`/`d3` block:
-title row with outline icon, lowercase `component gallery`, and a five-pill
-theme switch; below it, the integrated component tab bar (navigation, page
-header, tabs, beatmap card, ranking row, score row, pagination). Active tabs
-are `c1` 700 with a 4px `h1` bar; inactive tabs are `l1` (theme-tinted); hover
-previews the bar. The content panel is a separate `b5` rounded block 6px
-below. Duplicate section underline and ruleset tab variants are demonstrated
-in the tabs section using soft, borderless states.
+title row with Font Awesome `layer-group` icon, lowercase 21px Quicksand
+`component gallery`, and a five-pill theme switch; below it, the integrated
+component tab bar (navigation, page header, tabs, beatmap card, ranking row,
+score row, pagination). Active tabs are `c1` 700 with a 4px `h1` bar;
+inactive tabs are `l1` (theme-tinted); hover previews the bar. The content
+panel is a separate `b5` rounded block 6px below. Duplicate section underline
+and ruleset tab variants are demonstrated in the tabs section using soft,
+borderless states.
 
 ### 1.4 Beatmap card is cover-led and compact
 
@@ -146,12 +156,18 @@ the same cover behind title, artist and mapper. Status is a bright pill,
 followed by the mode icon and a row of coloured difficulty dots. No BPM,
 length or star duplicates clutter the base card.
 
-**Nagoya implementation:** four public-domain cover artworks are first-class
-left-hand 106px images; a blurred copy fills the card behind a theme-tinted
-gradient. Text hierarchy is 16px 700 title → 13px 600 `by artist` → 12px 500
-`mapped by mapper`. The bottom row is bright status pill + mode icon +
-6×12px difficulty dots only. Hover lifts the card 1px, brightens the overlay
-and scales the cover. No duplicate difficulty labels or metadata table.
+**Nagoya implementation:** six public-domain cover artworks (four in the
+navigation collage) are first-class left-hand 108px images (92px on phones);
+a blurred, darkened copy fills the card behind a theme-tinted gradient. Text
+uses a two-font hierarchy: 15.5px Quicksand 700 title → 12.5px Nunito 600
+`by artist` → 11.5px Nunito 600 `mapped by mapper`. The head row pairs the
+single-line-ellipsis title with the bright status pill; the foot row carries
+ruleset icon chips on the left and up to eight sorted 6×12px difficulty dots
+(with `+N`) on the right. Fixtures cover a long title, four rulesets, nine
+difficulties and missing artwork (music-icon fallback panel). Hover/focus
+lifts the card 2px, brightens the overlay, scales the cover 1.045 and shows
+an `h1-soft` focus outline. No duplicate difficulty labels or metadata
+table.
 
 ### 1.5 Ranking rows are soft, separate rows with real identity
 
@@ -172,13 +188,19 @@ Rendered reference: table headers are 11–12px title case, not uppercase.
 Rows are independent rounded `b4` bands with flag + avatar + username; the
 sorted Performance column is bright/bold while other numbers recede.
 
-**Nagoya implementation:** `border-spacing: 0 4px` table; rounded `b4` rows
-and `b3` hover; 21×16px MIT flag SVGs, 26px DiceBear Lorelei CC0 avatars,
-13px 700 username; columns `#rank`, player, accuracy, play count, ranked
-score and performance; title-case 11.5px headers with Performance
-white/bold; secondary numbers `l2`, performance `c1` 700 with small `pp`.
-On phones only rank, player and performance remain. No grade-count columns
-or rank-change arrows because Nagoya's API does not provide them.
+**Nagoya implementation:** fixed-layout table with
+`border-spacing: 0 3px`, `6px 10px` cells and rounded `b4` rows; `b3` hover
+and a click/Enter/Space selected state (`aria-selected`) tinting 12% toward
+`h1` with `h1-soft` rank/username. The wrapper has no horizontal scroll —
+nested scrolling is removed. Player cell: 21×16px MIT flag SVG, 26px
+DiceBear Lorelei CC0 avatar, 13px 700 Quicksand username; columns `#rank`
+(46px), player, accuracy (88px), play count (94px), ranked score (114px)
+and performance (98px) with exactly aligned header/cell edges. Title-case
+11.5px Nunito 700 headers, sorted Performance white with an inset `h1`
+underline; top three ranks white 700, secondary numbers `l2`, performance
+14px `c1` 700 tabular numerals with small `pp`. At ≤760px only rank, player
+and performance remain. No grade-count columns or rank-change arrows because
+Nagoya's API does not provide them.
 
 ### 1.6 Score rows are compact segmented bands with expressive grades
 
@@ -199,14 +221,23 @@ Rendered reference (from profile listings): a slim horizontal band where
 main score detail and right stats are separate tonal segments; grade badge
 leads; mod icons sit before pp; pp is the loudest value.
 
-**Nagoya implementation:** 62px row with three tonal sections: `b3` main,
-`b2` mods and `b2` stats. Grade is a CSS colour circle with the grade letter
-and a small Font Awesome Free category icon bubble (SS crown, S medal,
-A shield-halved, B star, C certificate, D bolt, F ban). Title 14px 700 +
-`[Difficulty]` in a lightened difficulty colour; 12px subline with Font
-Awesome mode icon, artist and date; mod chips are bright semantic fills with
-dark text; accuracy is 13px `l1`, pp is 17px `h1-soft`. No metric labels.
-Failed play shows the muted F circle, dimmed title and a red `Failed` value.
+**Nagoya implementation:** 58px row on a fixed grid
+(`56px minmax(0,1fr) 132px 184px`) with three tonal sections: `b3` main,
+`b2` mods and `b2` stats, so every result column aligns across rows
+regardless of mod count. Grade is a 44px CSS colour circle with the letter
+and a 19px Font Awesome category icon bubble (SS crown, S medal, A
+shield-halved, B star, C certificate, D bolt, F ban). Title is 14px
+Quicksand 700 + `[Difficulty]` in a lightened difficulty colour; 12px Nunito
+subline carries Font Awesome ruleset icon, artist and date. The 132px mods
+segment holds fixed 38×24px semantic tokens with Font Awesome glyph +
+acronym (HD eye-slash, HR gem, DT forward-fast, HT hourglass-half, EZ
+feather, NF shield-halved, FL lightbulb, AT play, RX face-smile; NM minus);
+three fit, more collapse to two plus `+N`, empty shows `NM`. The 184px stats
+segment uses a `66px 78px` grid: accuracy is fixed `#f6d98a` 13px and pp is
+18px `h1-soft` 700, both right-aligned tabular numerals. No metric labels.
+Failed play shows the muted F medal with coloured ring, dimmed title and a
+red `Failed` value. At ≤760px mods stack under main; at ≤520px the date is
+hidden.
 
 ### 1.7 Pagination is soft pills with a confident active page
 
@@ -244,11 +275,16 @@ Rendered reference: rounded geometric letters, lowercase section/title
 labels, title-case small table headers, strong weight contrast (600–700)
 instead of large sizes.
 
-**Nagoya implementation:** self-hosted **Quicksand** variable (400–700,
-Latin subset, SIL OFL 1.1) with rounded fallbacks. Body 14px/500; page title
-21px/600; section and card titles 16px/700; navigation 14.5px/600; meta and
-table headers 11.5–12px/600 in title case. No separate display face, no
-monospace, no uppercase table headings, nothing below 11px at screen scale.
+**Nagoya implementation:** intentional two-face rounded pairing, both
+self-hosted variable Latin subsets under SIL OFL 1.1: **Quicksand**
+(400–700) for display, titles, navigation, interactive labels, player
+names, score titles and tabular numbers; **Nunito** (400–800) for body copy,
+descriptions, artists/mappers and table headings. Body 14px/500; page title
+21px Quicksand 600; section title 16.5px Quicksand 700; card title 15.5px
+Quicksand 700; score title 14px Quicksand 700; navigation 14.5px Quicksand
+600; meta 11.5–12.5px Nunito 600; table headers 11.5px Nunito 700 in title
+case; statistics use tabular numerals. No monospace, no uppercase table
+headings, nothing below 10px at screen scale (compact status/mod labels).
 
 ## 2. Why the reference feels coherent
 
@@ -266,86 +302,96 @@ monospace, no uppercase table headings, nothing below 11px at screen scale.
 
 ## 3. What Nagoya does not copy
 
-- No osu! logo, pink brand, Torus/Inter font files, FontAwesome icons,
-  official rank SVGs, mode icons, cover images, backgrounds, BEM classes or
-  pixel-identical layouts.
+- No osu! logo, pink brand, Torus/Inter font files, official rank SVGs,
+  mode icons, cover images, backgrounds, BEM classes or pixel-identical
+  layouts.
 - No grade-count columns, rank-change arrows, beatmap play buttons or
   profile covers that Nagoya's API does not support.
-- Original Nagoya circular wordmark badge; all interface, mode and grade
-  category icons use **Font Awesome Free 6.7.2 Solid** (CC BY 4.0), the same
-  icon family osu!web uses, attributed in `assets/FONT-AWESOME-LICENSE.txt`.
-  No hand-drawn icon set is authored.
+- Brand mark is the owner-supplied `~/Downloads/nagoya.svg` (committed
+  unchanged as `assets/img/nagoya-logo.svg` and used for the favicon too).
+  All interface, ruleset, mod and grade-category icons use **Font Awesome
+  Free 6.7.2 Solid** (CC BY 4.0), the same icon family osu!web uses,
+  attributed in `assets/FONT-AWESOME-LICENSE.txt`. No hand-drawn icon set
+  is authored or retained.
 
 ## 4. Assets and licensing
 
-- **Cover art:** four public-domain / CC0 works from the Art Institute of
+- **Cover art:** six public-domain / CC0 works from the Art Institute of
   Chicago (Monet *Water Lilies*, Monet *Arrival of the Normandy Train*,
-  Hokusai *Under the Wave off Kanagawa*, Degas *Ballet at the Paris Opéra*),
-  downloaded at 600px via the AIC IIIF endpoint and mapped to synthetic
-  beatmapsets. Object IDs, image IDs and credits are in
+  Hokusai *Under the Wave off Kanagawa*, Degas *Ballet at the Paris Opéra*,
+  Degas *Yellow Dancers (In the Wings)*), with four used in the navigation
+  collage and six mapped to synthetic beatmapsets, downloaded at 600px via
+  the AIC IIIF endpoint. Object IDs, image IDs and credits are in
   `web/prototype/assets/CREDITS.md`. These are authorized evaluation covers,
   not Nagoya user uploads.
 - **Flags:** `lipis/flag-icons` (MIT), credits and license in
   `assets/img/flags/`.
-- **Type:** Quicksand (SIL OFL 1.1), source and license in
-  `assets/fonts/OFL-Quicksand.txt` and `assets/CREDITS.md`.
-- **Font Awesome Free 6.7.2 Solid** (CC BY 4.0): interface, mode, account
-  and grade-category icons; path data in `assets/js/icons.js`; license and
-  attribution in `assets/FONT-AWESOME-LICENSE.txt`.
+- **Type:** Quicksand and Nunito (SIL OFL 1.1 each), self-hosted Latin
+  WOFF2 subsets; licenses in `assets/fonts/OFL-Quicksand.txt` and
+  `assets/fonts/OFL-Nunito.txt`, provenance in `assets/CREDITS.md`.
+- **Font Awesome Free 6.7.2 Solid** (CC BY 4.0): interface, ruleset,
+  account, mod and grade-category icons; path data for 33 icons in
+  `assets/js/icons.js`; license and attribution in
+  `assets/FONT-AWESOME-LICENSE.txt`.
 - **DiceBear Lorelei** avatars (CC0 1.0): six synthetic player avatars in
   `assets/img/avatars/`; each SVG carries embedded license metadata.
-- **Original:** circular `nagoya` wordmark badge and all component
-  CSS/JS/fixtures: AGPL-3.0-only.
+- **Brand and code:** owner-supplied `nagoya.svg` logo; all component
+  CSS/JS/fixtures are original and AGPL-3.0-only.
 
 ## 5. Nagoya theme family
 
 | Theme | Hue | Page `b6` | Panel `b5` | Row `b4` | Header `d4` | Tab bar `d3` | Accent `h1` |
 |---|---:|---|---|---|---|---|---|
-| home | 262 | `#1b191f` | `#25222a` | `#322d39` | `#322942` | `#3e3154` | `#a87ef1` |
-| beatmaps | 202 | `#191d1f` | `#22272a` | `#2d3439` | `#293942` | `#314754` | `#7ec7f1` |
-| rankings | 140 | `#191f1b` | `#222a25` | `#2d3931` | `#294231` | `#31543d` | `#7ef1a5` |
-| community | 328 | `#1f191c` | `#2a2227` | `#392d33` | `#422936` | `#543143` | `#f17ebb` |
-| help | 38 | `#1f1d19` | `#2a2722` | `#39342d` | `#423929` | `#544731` | `#f1c77e` |
+| home | 262 | `#18151e` | `#221e29` | `#2e2938` | `#312546` | `#3d2e56` | `#ae85f4` |
+| beatmaps | 202 | `#151b1e` | `#1e2529` | `#293338` | `#273a45` | `#304755` | `#85ccf4` |
+| rankings | 140 | `#161d18` | `#1f2822` | `#2a372e` | `#284331` | `#31543d` | `#85f4aa` |
+| community | 328 | `#1d161a` | `#291e24` | `#382931` | `#452737` | `#553044` | `#f485c0` |
+| help | 38 | `#1d1b16` | `#29251e` | `#383229` | `#433928` | `#544731` | `#f4cc85` |
 
-Text tokens inherit the same hue (`c1 35% 98%`, `c2 28% 92%`, `l1 32% 84%`,
-`l2 26% 76%`, `l3 22% 68%`, `f1 14% 72%`). Gameplay colours do not inherit;
-they stay fixed across themes.
+Each theme sets its own `--surf-s`/`--d-s` saturation and pinned-header
+lightness; the table shows the resulting default tokens. Text tokens inherit
+the same hue (`c1 35% 98%`, `c2 28% 92%`, `l1 32% 84%`, `l2 26% 76%`,
+`l3 22% 69%`, `f1 14% 76%`). Gameplay colours and accuracy gold do not
+inherit; they stay fixed across themes.
 
 ## 6. Implementation map
 
 | Component | Files | Review build behaviour |
 |---|---|---|
-| Global navigation | `components.js` `navHtml()`, `icons.js` Font Awesome, `.nav-hero` | Cover-wash top band, circular wordmark badge, theme-switching links, account menu, mobile panel |
+| Global navigation | `components.js` `navHtml()`, `icons.js` Font Awesome, `.nav-hero` | Crisp four-panel cover collage + theme tint, owner-supplied logo image, pinned compact solid bar, theme-switching links, account menu, mobile panel |
 | Page header | `index.html` `.page-header`, `app.js` `renderThemeSwitch()`, CSS tokens | `d4`/`d3` compact block, lowercase title, Font Awesome layer icon, five-theme switcher, integrated component tabs |
-| Section tabs | `components.js` `galleryTabsHtml()`, `sectionTabsHtml()`, `modeTabsHtml()` | Integrated header tabs + underline tabs with counts + borderless ruleset pills with Font Awesome mode icons; arrow-key roving focus |
-| Beatmap card | `components.js` `beatmapCard()`, `.beatmap-card` | Four CC0 covers, blurred cover backdrop, title/artist/mapper hierarchy, status pill, mode, difficulty dots |
-| Ranking row | `components.js` `rankingRows()`, `.ranking-table` | Flags, DiceBear avatars, rounded `b4` rows, sorted Performance emphasis, responsive column hiding |
-| Score row | `components.js` `scoreRow()`, `gradeMedal()`, `.score-row` | CSS grade circles with Font Awesome icons, segmented band, mod chips, accuracy + pp, failed state |
+| Section tabs | `components.js` `galleryTabsHtml()`, `sectionTabsHtml()`, `modeTabsHtml()` | Integrated header tabs + underline tabs with Nunito counts + borderless ruleset pills with Font Awesome ruleset icons; arrow-key roving focus |
+| Beatmap card | `components.js` `beatmapCard()`, `.beatmap-card` | Six CC0 covers incl. edge-case fixtures, cover bleed backdrop, title/status head, artist/mapper, ruleset chips, difficulty dots, focus state |
+| Ranking row | `components.js` `rankingRows()`, `.ranking-table`, `.ranking-row` | Fixed layout, flags, DiceBear avatars, rounded `b4` rows, click/Enter/Space selection, sorted Performance emphasis, responsive column hiding, no nested scroll |
+| Score row | `components.js` `scoreRow()`, `gradeMedal()`, `modChips()`, `.score-row` | CSS grade medals with Font Awesome category icons, fixed-column band, Font Awesome mod tokens, fixed accuracy/pp alignment, failed state |
 | Pagination | `components.js` `paginationHtml()`, `app.js` `renderPagination()` | Pill controls, Font Awesome chevrons, accent active page, disabled states, full + compact sync |
-| Shared tokens | `assets/css/app.css` `:root` / `[data-theme]` | Hue-derived surface, text and accent family; Quicksand `@font-face` |
+| Shared tokens | `assets/css/app.css` `:root` / `[data-theme]` | Hue-derived surface, text and accent family; Quicksand + Nunito `@font-face`; per-theme saturation and pinned lightness |
 
 ## 7. Verification
 
-- Chromium/Playwright at 1440×900: no console, page or request errors; all
-  images loaded; Quicksand loaded.
-- 35 assertions passing:
-  - 27 core assertions: all five themes change hue and every sampled
-    surface (body, content panel, header, ranking row, score stats); gallery
-    tabs click/scroll; tabs click + arrow keys; ruleset tabs; account menu;
-    pagination page/next/compact sync; mobile nav theme switching; no
-    overflow at 1440, 1280, 1024, 768 or 390px; mobile ranking, cards and
-    score rows fit.
+- Chromium/Playwright at 1440×900 and 390×844: no console, page or request
+  errors; all images (including the owner-supplied logo) loaded; Quicksand
+  and Nunito loaded.
+- 31 assertions passing:
+  - 23 craftsmanship assertions: five-theme hue/surface switching; six
+    beatmap cards incl. long-title truncation, four ruleset chips, eight dots
+    + `+1`, missing-cover fallback and no row overflow; six ranking rows with
+    click + Enter selection; four score rows with 2/1/3/0 mods; exact
+    accuracy/pp alignment and fixed 132px mods segment; aligned ranking
+    header/cell columns; no nested ranking scroll; mobile fit at 390px and no
+    overflow at 1440, 1280, 1024, 768 or 390px.
   - 8 pinned-header assertions: fixed transparent 68px desktop header at
-    rest; pins to 50px solid theme bar after 28px scroll with 38px badge and
-    30px avatar; unpins to 68px on return to top; in-page targets clear the
-    pinned bar (`scroll-padding-top: 68px`); mobile fixed 60px header pins to
-    48px with 38px badge and 30px avatar; mobile panel opens under pinned
-    bar; no overflow while pinned.
+    rest with 60px logo; pins to 50px solid theme bar after 28px scroll with
+    40px logo and 30px avatar; unpins to 68px on return to top; in-page
+    targets clear the pinned bar (`scroll-padding-top: 68px`); mobile fixed
+    60px header with 48px logo pins to 48px with 38px logo; mobile panel opens
+    under pinned bar; no overflow while pinned.
 - Contrast checked across all five hue families for text, muted text, active
-  tabs, score pp/accuracy, mod chips, status pills, grade text and difficulty
-  dots.
+  tabs, score pp/accuracy, mod tokens, status pills, grade text and
+  difficulty dots.
 - Impeccable detector on `web/prototype`: 0 findings.
+- `npm run check` in `web/`: 0 errors, 0 warnings.
 - Screenshots: `web/prototype/screenshots/` — desktop and mobile captures
-  for every section theme, plus hover, menu and pagination states
-  (`themes/*-desktop.png`, `themes/beatmaps-mobile.png`,
+  for every section theme, plus hover, selected-row, menu, pinned-header and
+  pagination states (`themes/*-desktop.png`, `themes/beatmaps-mobile.png`,
   `themes/rankings-mobile.png`, `states/*.png`).

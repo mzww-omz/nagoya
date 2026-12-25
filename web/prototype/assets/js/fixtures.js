@@ -29,6 +29,7 @@ export const beatmaps = [
     creator: 'hana',
     status: 'Ranked',
     mode: 'osu',
+    modes: ['osu'],
     cover: 'water-lilies.jpg',
     coverAlt: 'Water Lilies by Claude Monet',
     bpm: 174,
@@ -47,6 +48,7 @@ export const beatmaps = [
     creator: 'kuro',
     status: 'Loved',
     mode: 'osu',
+    modes: ['osu'],
     cover: 'normandy-train.jpg',
     coverAlt: 'Arrival of the Normandy Train, Gare Saint-Lazare by Claude Monet',
     bpm: 162,
@@ -65,6 +67,7 @@ export const beatmaps = [
     creator: 'mochi',
     status: 'Qualified',
     mode: 'osu',
+    modes: ['osu'],
     cover: 'great-wave.jpg',
     coverAlt: 'Under the Wave off Kanagawa by Katsushika Hokusai',
     bpm: 186,
@@ -83,6 +86,7 @@ export const beatmaps = [
     creator: 'sora',
     status: 'Pending',
     mode: 'osu',
+    modes: ['osu'],
     cover: 'ballet.jpg',
     coverAlt: 'Ballet at the Paris Opéra by Edgar Degas',
     bpm: 148,
@@ -92,6 +96,50 @@ export const beatmaps = [
       { name: 'Normal', stars: 3.15 },
       { name: 'Hard', stars: 4.52 },
       { name: 'Insane', stars: 5.71 }
+    ]
+  },
+  {
+    id: 4744,
+    title: 'The Longest Night of Our Lives (Extended Mix)',
+    artist: 'A Very Long Artist Name feat. Someone',
+    creator: 'mochi_circuit',
+    status: 'Qualified',
+    mode: 'osu',
+    modes: ['osu', 'taiko', 'catch', 'mania'],
+    cover: 'yellow-dancers.jpg',
+    coverAlt: 'Yellow Dancers (In the Wings) by Edgar Degas',
+    bpm: 172,
+    length: '5:14',
+    difficulties: [
+      { name: 'Easy', stars: 1.9 },
+      { name: 'Normal', stars: 2.8 },
+      { name: 'Hard', stars: 3.9 },
+      { name: 'Hard+', stars: 4.4 },
+      { name: 'Insane', stars: 5.1 },
+      { name: 'Insane+', stars: 5.7 },
+      { name: 'Expert', stars: 6.3 },
+      { name: 'Expert+', stars: 7.1 },
+      { name: 'Lunatic', stars: 7.8 }
+    ]
+  },
+  {
+    id: 4820,
+    title: 'Untitled Draft',
+    artist: 'Unknown Artist',
+    creator: 'you',
+    status: 'Pending',
+    mode: 'osu',
+    modes: ['osu', 'catch'],
+    cover: null,
+    coverAlt: '',
+    bpm: 128,
+    length: '2:26',
+    difficulties: [
+      { name: 'Easy', stars: 1.86 },
+      { name: 'Normal', stars: 3.02 },
+      { name: 'Hard', stars: 4.18 },
+      { name: 'Insane', stars: 5.33 },
+      { name: 'Expert', stars: 6.47 }
     ]
   }
 ];
@@ -132,7 +180,7 @@ export const scores = [
     grade: 'A',
     accuracy: 96.84,
     pp: 241,
-    mods: ['HR'],
+    mods: ['HD', 'HR', 'DT'],
     date: '7 days ago',
     passed: true
   },

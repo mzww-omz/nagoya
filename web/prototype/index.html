@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>nagoya · component gallery</title>
   <meta name="description" content="Nagoya seven-component UI gallery. Synthetic fixtures; visual review build.">
-  <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/img/nagoya-logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/css/app.css">
   <script type="module" src="assets/js/app.js"></script>
 </head>
@@ -61,7 +61,7 @@
         <div class="section-head">
           <div>
             <h2 id="beatmap-card-heading">beatmap card</h2>
-            <p>Cover-led card with title, artist, mapper, status, mode and difficulty dots.</p>
+            <p>Cover-led card with title, artist, mapper, status, rulesets and difficulty dots. Includes long-title, multi-ruleset, nine-difficulty and missing-cover fixtures.</p>
           </div>
         </div>
         <div class="beatmap-grid" id="beatmap-cards"></div>
@@ -71,20 +71,20 @@
         <div class="section-head">
           <div>
             <h2 id="ranking-row-heading">ranking row</h2>
-            <p>Soft individual rows with flags, avatars and the sorted performance column in front.</p>
+            <p>Soft individual rows with flags, avatars and the sorted performance column in front. Click or press Enter to select a row.</p>
           </div>
         </div>
         <div class="ranking-wrap">
-          <table class="ranking-table">
-            <caption class="sr-only">Synthetic player rankings for component review</caption>
+          <table class="ranking-table" role="grid" aria-label="Synthetic player rankings">
+            <caption class="sr-only">Synthetic player rankings for component review. Click or press Enter on a row to select it.</caption>
             <thead>
               <tr>
                 <th scope="col" class="col-rank"><span class="sr-only">Rank</span></th>
                 <th scope="col"><span class="sr-only">Player</span></th>
-                <th scope="col" class="is-num col-secondary">Accuracy</th>
-                <th scope="col" class="is-num col-secondary">Play count</th>
-                <th scope="col" class="is-num col-secondary">Ranked score</th>
-                <th scope="col" class="is-num is-sorted">Performance</th>
+                <th scope="col" class="is-num col-secondary col-accuracy">Accuracy</th>
+                <th scope="col" class="is-num col-secondary col-plays">Play count</th>
+                <th scope="col" class="is-num col-secondary col-score">Ranked score</th>
+                <th scope="col" class="is-num is-sorted col-pp">Performance</th>
               </tr>
             </thead>
             <tbody id="ranking-rows"></tbody>
@@ -96,7 +96,7 @@
         <div class="section-head">
           <div>
             <h2 id="score-row-heading">score row</h2>
-            <p>Grade medal, beatmap identity, difficulty, mods, accuracy and pp in one horizontal band.</p>
+            <p>Grade medal, beatmap identity, difficulty, mods, accuracy and pp in one horizontal band. Stats stay aligned regardless of mod count.</p>
           </div>
         </div>
         <div class="score-list" id="score-rows"></div>
@@ -117,7 +117,7 @@
 
       <footer class="gallery-footer">
         <span>synthetic fixtures · visual review build</span>
-        <span>cover art: public-domain works from the Art Institute of Chicago · type: Quicksand (OFL) · credits in assets/CREDITS.md</span>
+        <span>cover art: public-domain works from the Art Institute of Chicago · type: Quicksand + Nunito (OFL) · credits in assets/CREDITS.md</span>
       </footer>
     </main>
   </div>

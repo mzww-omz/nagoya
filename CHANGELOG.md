@@ -17,16 +17,27 @@ contract was modified. Full evidence:
   rejected dashboard-like gallery in `web/prototype/` as a
   seven-component review build following osu!web's design principles:
   hue-derived tinted surfaces/text/header/state tokens for five section
-  themes, cover-led beatmap cards (CC0 Art Institute of Chicago artwork),
-  soft individual ranking rows with flags and DiceBear Lorelei avatars,
-  expressive grade circles with Font Awesome icons, compact score bands,
-  integrated header tabs and soft pagination. The header is fixed over the
-  top cover wash and pins after 28px of scroll as a compact solid
-  theme-coloured bar (osu!web `nav2` behaviour), with mobile panel support.
-  Uses Font Awesome Free 6.7.2 Solid icons (CC BY 4.0), self-hosted Quicksand
-  (OFL), MIT flag SVGs, DiceBear Lorelei avatars (CC0) and a circular Nagoya
-  wordmark; fully credited in `web/prototype/assets/CREDITS.md`. No homepage,
-  backend calls or production SvelteKit changes; review and approval still
+  themes with per-theme saturation and pinned-header lightness, cover-led
+  beatmap cards (six CC0 Art Institute of Chicago artworks), soft individual
+  ranking rows with flags and DiceBear Lorelei avatars, expressive grade
+  medals with Font Awesome category icons, fixed-column score bands,
+  integrated header tabs and soft pagination. Craftsmanship pass: intentional
+  Quicksand (display/numerals) + Nunito (body/meta) pairing; beatmap cards
+  now pair title/status on the head row, ruleset chips and sorted difficulty
+  dots on the foot row, and cover long-title, four-ruleset, nine-difficulty
+  and missing-cover fixtures; ranking rows use fixed table layout, aligned
+  columns, click/Enter/Space selection and no nested scroll; score rows hold
+  a fixed 132px mods segment and aligned accuracy/pp columns regardless of mod
+  count; the navigation hero uses a crisp four-panel cover collage with a
+  layered theme tint instead of heavy blur, and pins after 28px as a compact
+  solid theme-coloured bar (osu!web `nav2` behaviour). Brand logo is the
+  owner-supplied `~/Downloads/nagoya.svg`, committed unchanged as
+  `assets/img/nagoya-logo.svg` and used for navigation and favicon. All
+  interface, ruleset, mod and grade icons come from Font Awesome Free 6.7.2
+  Solid (CC BY 4.0; 33 icons, no hand-drawn paths); also uses self-hosted
+  Quicksand + Nunito (OFL), MIT flag SVGs and DiceBear Lorelei avatars
+  (CC0), fully credited in `web/prototype/assets/CREDITS.md`. No homepage,
+  backend calls or production SvelteKit changes; visual approval still
   required. See `docs/research/web-design-direction.md`, `DESIGN.md` and
   `web/prototype/README.md`.
 

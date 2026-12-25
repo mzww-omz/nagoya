@@ -67,31 +67,41 @@ branding, no copied official interface or protected assets.
   gameplay indicators; minimal visible borders; natural hover and
   selection states.
 - **Required component corrections:** navigation integrated with the
-  page background and an original Nagoya logo; compact theme-aware page
-  header without redundant descriptions; confident tabs with softly
-  themed inactive labels; cover-led beatmap cards; individually rounded
-  ranking rows with flags and avatars; expressive grade circles and
-  compact score rows; soft pagination.
+  page background using the owner-supplied Nagoya logo; compact theme-aware
+  page header without redundant descriptions; confident tabs with softly
+  themed inactive labels; cover-led beatmap cards with edge-case coverage;
+  individually rounded, selectable ranking rows with flags and avatars;
+  expressive grade medals and fixed-column score rows; soft pagination.
+- **Craftsmanship pass (provisional direction accepted):** intentional
+  Quicksand (display/numerals) + Nunito (body/meta) pairing; fixed-width
+  score stats and mods; table-layout ranking columns with no nested scroll;
+  crisp four-panel hero collage with pinned solid theme header; per-theme
+  surface saturation; readable contrast across all five themes.
 - **Explicitly prohibited:** inventing unrelated visual philosophies,
   neutral grey-only theming, uppercase enterprise table headers,
   decorative monospace, excessive outlined controls, decorative
   waveforms, artificial album artwork, generic dashboard look.
-- **Assets:** cover artwork uses four public-domain / CC0 works from the
-  Art Institute of Chicago; flags use MIT-licensed `lipis/flag-icons`;
-  interface/mode/category icons use Font Awesome Free 6.7.2 Solid
-  (CC BY 4.0); player avatars use DiceBear Lorelei (CC0 1.0); type is
-  self-hosted Quicksand (SIL OFL 1.1). The circular `nagoya` wordmark
-  badge is original. Full credits in `web/prototype/assets/CREDITS.md`.
-  No hand-drawn interface icon set is authored.
+- **Assets:** cover artwork uses six public-domain / CC0 works from the
+  Art Institute of Chicago (four also appear in the hero collage); flags use
+  MIT-licensed `lipis/flag-icons`; interface, ruleset, mod and
+  grade-category icons use Font Awesome Free 6.7.2 Solid (CC BY 4.0) only;
+  player avatars use DiceBear Lorelei (CC0 1.0); type is self-hosted
+  Quicksand + Nunito (SIL OFL 1.1 each). The circular `nagoya` logo is the
+  owner-supplied `~/Downloads/nagoya.svg`, committed unchanged as
+  `assets/img/nagoya-logo.svg` and used for nav + favicon. Full credits in
+  `web/prototype/assets/CREDITS.md`. No hand-drawn interface icon set is
+  authored.
 - **Fixtures:** all players, scores, beatmaps, counts and metadata are
-  synthetic and labelled.
+  synthetic and labelled. Beatmap fixtures include a long title, four
+  rulesets, nine difficulties and missing artwork; score fixtures include
+  2/1/3/0 mods across S/SS/A/F grades.
 - **Decision gate:** stop after the seven-component gallery and request
   visual review. Do not proceed until the owner approves.
 
 ## Brand Commitments
 
 - Name: Nagoya. Independent, community-minded, friendly and practical.
-- Original Nagoya mark and wordmark; no osu! logo, pink brand, Torus
+- Owner-supplied Nagoya mark and wordmark; no osu! logo, pink brand, Torus
   font, official mode/grade artwork or replica of the official layout.
 - Gameplay colours carry real meaning: status, difficulty, grade, mods.
 
@@ -99,8 +109,8 @@ branding, no copied official interface or protected assets.
 
 - `docs/research/web-design-direction.md`: source-level study and
   component mapping.
-- `web/prototype/assets/CREDITS.md`: cover, flag, font and original-asset
-  provenance.
+- `web/prototype/assets/CREDITS.md`: cover, flag, font, icon, avatar and
+  brand-logo provenance.
 - `web/prototype/`: review build, screenshots for five themes and mobile.
 - `web/src/lib/api.ts`: authoritative typed API surface for future
   production work.
@@ -122,6 +132,7 @@ branding, no copied official interface or protected assets.
 ## Accessibility & Inclusion
 
 No formal project standard is recorded. The review build targets
-contrast-checked UI text and controls, keyboard-operable tabs, menus and
-pagination, visible focus, semantic table structure and layouts down to
-390px.
+contrast-checked UI text and controls, keyboard-operable tabs, ranking-row
+selection, menus and pagination, visible focus, semantic table/grid
+structure and layouts down to 390px with no horizontal overflow or nested
+scrollbars.
