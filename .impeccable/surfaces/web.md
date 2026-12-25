@@ -5,7 +5,7 @@ primary_target: "web"
 related_targets: []
 ---
 
-# Surface brief — Nagoya UI component gallery (reference-driven revision)
+# Surface brief — Nagoya UI component gallery (osu!web-reference revision)
 
 - **Scope:** one static page in `web/prototype/` showing seven components:
   global navigation, page header, section tabs, beatmap card, ranking row,
@@ -16,7 +16,9 @@ related_targets: []
   established principles closely: friendly rounded type, hue-derived
   contextual theming, layered tinted surfaces, compact density, soft shapes,
   expressive gameplay indicators, minimal visible borders, natural states.
-  Keep original Nagoya branding, assets and styling; no upstream assets.
+  Use Font Awesome Free for icons (the icon family osu!web uses), DiceBear
+  Lorelei CC0 avatars and attributed CC0 cover artwork; no hand-drawn icon
+  set and no copied upstream assets.
 - **Constraints:** synthetic fixtures only; no homepage, promotional copy,
   brand campaign, backend connectivity or production migration; review and
   approval before further work.
@@ -28,20 +30,21 @@ related_targets: []
 
 ## Direction contract
 
-THESIS: A familiar rhythm-game community UI, not a novel dashboard: osu!web's
-hue-driven theming, compact density, soft rounded components and gameplay
-indicators translated into Nagoya's own mark, Quicksand type, original grade
-medals, avatars and credited CC0 cover art. OWN-WORLD: one `--hue` per theme
+THESIS: A familiar rhythm-game community UI, not a novel dashboard:
+osu!web's hue-driven theming, compact density, soft rounded components and
+gameplay indicators translated into Nagoya's own circular wordmark,
+Quicksand type, Font Awesome Free icons, CSS grade circles, DiceBear CC0
+avatars and credited CC0 cover art. OWN-WORLD: one `--hue` per theme
 generates page `b6` through raised `b1` surfaces, `d4`/`d3` header blocks,
-`c1`/`l1`/`l2` hue-tinted text and `h1`/`h1-soft` accents; Quicksand 500–700;
-10px cards and rows, pill controls; cover-led beatmap cards with blurred
-cover bleed; bright semantic status/mod/grade/difficulty colours. STORY: a
-player recognises the site immediately, reads beatmaps, ranks and scores at a
-glance, and feels each section's identity across the whole page. FIRST
-VIEWPORT: full-width blurred cover wash behind transparent navigation with
-the rounded-square N badge and lowercase `nagoya` wordmark; below it a
-compact `d4`/`d3` header block titled `component gallery` with five theme
-pills and integrated component tabs, overlapping the wash. FORM: user-pinned
-reference-driven direction; no concept roll. FINISH: unreviewed and
-undocumented is unfinished; this build ends with the finish review, the
-verdict, DESIGN.md, and every shipping raster carrying its provenance.
+`c1`/`l1`/`l2` hue-tinted text and `h1`/`h1-soft` accents; Quicksand
+500–700; 10px cards and rows, pill controls; cover-led beatmap cards with
+blurred cover bleed; bright semantic status/mod/grade/difficulty colours.
+STORY: a player recognises the site immediately, reads beatmaps, ranks and
+scores at a glance, and feels each section's identity across the whole page.
+FIRST VIEWPORT: full-width blurred cover wash behind transparent navigation
+with the circular `nagoya` wordmark badge; below it a compact `d4`/`d3`
+header block titled `component gallery` with five theme pills and integrated
+component tabs, overlapping the wash. FORM: user-pinned reference-driven
+direction; no concept roll. FINISH: unreviewed and undocumented is
+unfinished; this build ends with the finish review, the verdict, DESIGN.md,
+and every shipping raster carrying its provenance.

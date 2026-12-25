@@ -11,8 +11,10 @@
   repository and are not redistributed.
 - **Licence:** osu-web is AGPL-3.0-or-later; Nagoya is AGPL-3.0-only. No
   upstream source, stylesheet, image, icon, logo, font or asset is copied.
-  Nagoya keeps original branding, Quicksand typography, original grade
-  medals and its own component styling.
+  Nagoya keeps its own circular wordmark, Quicksand typography, CSS grade
+  circles with Font Awesome category icons, Font Awesome Free interface
+  icons and its own component styling. Font Awesome Free is used under its
+  own CC BY 4.0 licence, not copied from osu-web.
 
 ## 1. What the source and rendered reference actually do
 
@@ -70,11 +72,12 @@ on it. The active link has a thick coloured underline; search and account are
 on the right; there is no floating toolbar container.
 
 **Nagoya implementation:** a full-width `.nav-hero` holds four cover images
-blurred into a theme-tinted wash that fades into `b6`. A transparent 64px
-navigation sits above it: rounded-square N badge + lowercase `nagoya`
-wordmark, lowercase links, 4px `h1` active underline, icon-only search/bell,
-38px circular avatar and account menu, plus a mobile panel below 960px.
-Clicking a nav link switches the active section and preview theme.
+blurred into a theme-tinted wash that fades into `b6`. A transparent 68px
+navigation sits above it: a circular `nagoya` wordmark badge following the
+community-site badge convention, lowercase links, 4px `h1` active underline,
+Font Awesome Free magnifying-glass/bell icons, 38px circular DiceBear
+Lorelei avatar and account menu, plus a mobile panel below 960px. Clicking a
+nav link switches the active section and preview theme.
 
 ### 1.3 Page header and section tabs form one compact block
 
@@ -157,12 +160,12 @@ Rows are independent rounded `b4` bands with flag + avatar + username; the
 sorted Performance column is bright/bold while other numbers recede.
 
 **Nagoya implementation:** `border-spacing: 0 4px` table; rounded `b4` rows
-and `b3` hover; 21×16px flags, 26px original illustrated avatars, 13px 700
-username; columns `#rank`, player, accuracy, play count, ranked score and
-performance; title-case 11.5px headers with Performance white/bold; secondary
-numbers `l2`, performance `c1` 700 with small `pp`. On phones only rank,
-player and performance remain. No grade-count columns or rank-change arrows
-because Nagoya's API does not provide them.
+and `b3` hover; 21×16px MIT flag SVGs, 26px DiceBear Lorelei CC0 avatars,
+13px 700 username; columns `#rank`, player, accuracy, play count, ranked
+score and performance; title-case 11.5px headers with Performance
+white/bold; secondary numbers `l2`, performance `c1` 700 with small `pp`.
+On phones only rank, player and performance remain. No grade-count columns
+or rank-change arrows because Nagoya's API does not provide them.
 
 ### 1.6 Score rows are compact segmented bands with expressive grades
 
@@ -184,13 +187,13 @@ main score detail and right stats are separate tonal segments; grade badge
 leads; mod icons sit before pp; pp is the loudest value.
 
 **Nagoya implementation:** 62px row with three tonal sections: `b3` main,
-`b2` mods and `b2` stats. Grade is an original SVG medal with a distinct
-shape per grade (SS eight-point rosette, S circle, A shield, B diamond,
-C hexagon, D triangle, F broken ring). Title 14px 700 + `[Difficulty]` in a
-lightened difficulty colour; 12px subline with mode icon, artist and date;
-mod chips are bright semantic fills with dark text; accuracy is 13px `l1`,
-pp is 17px `h1-soft`. No metric labels. Failed play shows the broken F medal
-and a red `Failed` value.
+`b2` mods and `b2` stats. Grade is a CSS colour circle with the grade letter
+and a small Font Awesome Free category icon bubble (SS crown, S medal,
+A shield-halved, B star, C certificate, D bolt, F ban). Title 14px 700 +
+`[Difficulty]` in a lightened difficulty colour; 12px subline with Font
+Awesome mode icon, artist and date; mod chips are bright semantic fills with
+dark text; accuracy is 13px `l1`, pp is 17px `h1-soft`. No metric labels.
+Failed play shows the muted F circle, dimmed title and a red `Failed` value.
 
 ### 1.7 Pagination is soft pills with a confident active page
 
@@ -255,8 +258,10 @@ monospace, no uppercase table headings, nothing below 11px at screen scale.
   pixel-identical layouts.
 - No grade-count columns, rank-change arrows, beatmap play buttons or
   profile covers that Nagoya's API does not support.
-- Original Nagoya brand mark, line icons, grade medals, player avatar
-  illustrations and all component CSS/JS were authored for this review build.
+- Original Nagoya circular wordmark badge; all interface, mode and grade
+  category icons use **Font Awesome Free 6.7.2 Solid** (CC BY 4.0), the same
+  icon family osu!web uses, attributed in `assets/FONT-AWESOME-LICENSE.txt`.
+  No hand-drawn icon set is authored.
 
 ## 4. Assets and licensing
 
@@ -271,8 +276,13 @@ monospace, no uppercase table headings, nothing below 11px at screen scale.
   `assets/img/flags/`.
 - **Type:** Quicksand (SIL OFL 1.1), source and license in
   `assets/fonts/OFL-Quicksand.txt` and `assets/CREDITS.md`.
-- **Original:** N mark, interface icons, grade medals, six avatars,
-  component CSS/JS/fixtures: AGPL-3.0-only.
+- **Font Awesome Free 6.7.2 Solid** (CC BY 4.0): interface, mode, account
+  and grade-category icons; path data in `assets/js/icons.js`; license and
+  attribution in `assets/FONT-AWESOME-LICENSE.txt`.
+- **DiceBear Lorelei** avatars (CC0 1.0): six synthetic player avatars in
+  `assets/img/avatars/`; each SVG carries embedded license metadata.
+- **Original:** circular `nagoya` wordmark badge and all component
+  CSS/JS/fixtures: AGPL-3.0-only.
 
 ## 5. Nagoya theme family
 
@@ -292,13 +302,13 @@ they stay fixed across themes.
 
 | Component | Files | Review build behaviour |
 |---|---|---|
-| Global navigation | `components.js` `navHtml()`, `app.js` `renderNav()`, `.nav-hero` | Cover-wash top band, N badge + wordmark, theme-switching links, account menu, mobile panel |
-| Page header | `index.html` `.page-header`, `app.js` `renderThemeSwitch()`, CSS tokens | `d4`/`d3` compact block, lowercase title, five-theme switcher, integrated component tabs |
-| Section tabs | `components.js` `galleryTabsHtml()`, `sectionTabsHtml()`, `modeTabsHtml()` | Integrated header tabs + underline tabs with counts + borderless ruleset pills; arrow-key roving focus |
+| Global navigation | `components.js` `navHtml()`, `icons.js` Font Awesome, `.nav-hero` | Cover-wash top band, circular wordmark badge, theme-switching links, account menu, mobile panel |
+| Page header | `index.html` `.page-header`, `app.js` `renderThemeSwitch()`, CSS tokens | `d4`/`d3` compact block, lowercase title, Font Awesome layer icon, five-theme switcher, integrated component tabs |
+| Section tabs | `components.js` `galleryTabsHtml()`, `sectionTabsHtml()`, `modeTabsHtml()` | Integrated header tabs + underline tabs with counts + borderless ruleset pills with Font Awesome mode icons; arrow-key roving focus |
 | Beatmap card | `components.js` `beatmapCard()`, `.beatmap-card` | Four CC0 covers, blurred cover backdrop, title/artist/mapper hierarchy, status pill, mode, difficulty dots |
-| Ranking row | `components.js` `rankingRows()`, `.ranking-table` | Flag + avatar + name, rounded `b4` rows, sorted Performance emphasis, responsive column hiding |
-| Score row | `components.js` `scoreRow()`, `gradeMedal()`, `.score-row` | Original grade medals, segmented band, mod chips, accuracy + pp, failed state |
-| Pagination | `components.js` `paginationHtml()`, `app.js` `renderPagination()` | Pill controls, accent active page, disabled states, full + compact sync |
+| Ranking row | `components.js` `rankingRows()`, `.ranking-table` | Flags, DiceBear avatars, rounded `b4` rows, sorted Performance emphasis, responsive column hiding |
+| Score row | `components.js` `scoreRow()`, `gradeMedal()`, `.score-row` | CSS grade circles with Font Awesome icons, segmented band, mod chips, accuracy + pp, failed state |
+| Pagination | `components.js` `paginationHtml()`, `app.js` `renderPagination()` | Pill controls, Font Awesome chevrons, accent active page, disabled states, full + compact sync |
 | Shared tokens | `assets/css/app.css` `:root` / `[data-theme]` | Hue-derived surface, text and accent family; Quicksand `@font-face` |
 
 ## 7. Verification

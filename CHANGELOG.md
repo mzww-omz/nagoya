@@ -13,15 +13,16 @@ contract was modified. Full evidence:
 
 ### Added
 
-- **Nagoya UI — reference-driven component gallery** — replaces the
-  rejected dashboard-like component gallery in `web/prototype/` with a
+- **Nagoya UI — reference-driven component gallery** — rebuilds the
+  rejected dashboard-like gallery in `web/prototype/` as a
   seven-component review build following osu!web's design principles:
-  hue-derived tinted surface/text/header/state tokens for five section
+  hue-derived tinted surfaces/text/header/state tokens for five section
   themes, cover-led beatmap cards (CC0 Art Institute of Chicago artwork),
-  soft individual ranking rows with flags and original avatars,
-  expressive original grade medals, compact score bands, integrated
-  header tabs and soft pagination. Self-hosted Quicksand (OFL),
-  MIT-licensed flag SVGs, fully credited in
+  soft individual ranking rows with flags and DiceBear Lorelei avatars,
+  expressive grade circles with Font Awesome icons, compact score bands,
+  integrated header tabs and soft pagination. Uses Font Awesome Free 6.7.2
+  Solid icons (CC BY 4.0), self-hosted Quicksand (OFL), MIT flag SVGs and
+  a circular Nagoya wordmark; fully credited in
   `web/prototype/assets/CREDITS.md`. No homepage, backend calls or
   production SvelteKit changes; review and approval still required. See
   `docs/research/web-design-direction.md`, `DESIGN.md` and

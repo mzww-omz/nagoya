@@ -121,8 +121,9 @@ members already know it: a global task bar over a full-width atmospheric wash,
 a compact theme-tinted page header with integrated section tabs, tinted
 content blocks, cover-led beatmap cards, dense rounded ranking rows, compact
 played-score bands and soft pagination. Nagoya's own identity comes from its
-rounded-square N badge and `nagoya` wordmark, Quicksand typography, original
-grade medals, original line icons and small illustrated player avatars.
+circular `nagoya` wordmark badge, Quicksand typography, CSS grade circles
+with Font Awesome category icons, Font Awesome Free interface icons (the
+same icon family osu!web uses) and DiceBear Lorelei player avatars.
 
 The key system decision is **full theme inheritance**. Each section supplies a
 single hue; every surface, text tint, header block, hover state, active
@@ -252,20 +253,22 @@ and tonal contrast do the separation.
 ## Components
 
 ### Global navigation
-Transparent 64px navigation on the cover wash: rounded-square N badge (44px)
-plus lowercase `nagoya` wordmark; lowercase links home, beatmaps, rankings,
-community, help at 14.5px 600; active link white with a 4px `h1` rounded
-underline; icon-only search and bell buttons; 38px circular account avatar
-with a dropdown menu; dedicated mobile panel below 960px. Clicking a nav
-link switches the active section and theme (specimen links).
+Transparent 68px navigation on the taller cover wash: circular `nagoya`
+wordmark badge (58px, like the site's circular community badge convention);
+lowercase links home, beatmaps, rankings, community, help at 14.5px 600;
+active link white with a 4px `h1` rounded underline; Font Awesome Free
+magnifying-glass and bell icon buttons; 38px circular DiceBear avatar with a
+dropdown menu; dedicated mobile panel below 960px. Clicking a nav link
+switches the active section and theme (specimen links). No hand-drawn icon
+set is used.
 
 ### Page header
-`d4` title row with a 26px outline icon, lowercase 21px title and a theme
-switch of five hue pills (labels hide on small screens, dots remain with
-accessible names). `d3` tab bar integrates the seven component anchors:
-navigation, page header, tabs, beatmap card, ranking row, score row,
-pagination. Active tab is white 700 with a 4px `h1` bar; inactive tabs are
-`l1` (theme-tinted); hover previews the underline.
+`d4` title row with a 26px Font Awesome `layer-group` icon, lowercase 21px
+title and a theme switch of five hue pills (labels hide on small screens,
+dots remain with accessible names). `d3` tab bar integrates the seven
+component anchors: navigation, page header, tabs, beatmap card, ranking row,
+score row, pagination. Active tab is white 700 with a 4px `h1` bar; inactive
+tabs are `l1` (theme-tinted); hover previews the underline.
 
 ### Section tabs
 - **Header tabs:** integrated navigation above.
@@ -292,12 +295,14 @@ case in `l2`; the sorted Performance header is white 700. Secondary numbers
 performance only.
 
 ### Score row
-62px rounded segmented band: 44px original grade medal (SS star/rosette,
-S circle, A shield, B diamond, C hexagon, D triangle, F broken ring), 14px
-title + `[Difficulty]` in lightened difficulty colour, 12px subline with mode
-icon, artist and date; mods as bright semantic chips with dark text; right
-`b2` block with 13px accuracy (`l1`) and 17px `h1-soft` pp. No metric labels.
-Failed row uses dashed F ring, dimmed title and a red `Failed` result.
+62px rounded segmented band: 44px CSS grade circle using the grade colour
+and letter, with a small Font Awesome category icon bubble (SS crown,
+S medal, A shield-halved, B star, C certificate, D bolt, F ban); 14px title
++ `[Difficulty]` in lightened difficulty colour, 12px subline with Font
+Awesome mode icon, artist and date; mods as bright semantic chips with dark
+text; right `b2` block with 13px accuracy (`l1`) and 17px `h1-soft` pp. No
+metric labels. Failed row uses a dashed muted F, dimmed title and a red
+`Failed` result.
 
 ### Pagination
 Pill page buttons; active page filled with `h1` and dark `d6` text; quick
@@ -308,13 +313,15 @@ round icon buttons.
 ## Do's and Don'ts
 
 ### Do:
+- **Do** use Font Awesome Free (CC BY 4.0) for interface, mode and category
+  icons, with recorded attribution.
 - **Do** derive every surface, text tint and interactive background from the
   section hue.
 - **Do** use Quicksand consistently at 500–700 weights and 11.5px or larger.
 - **Do** lead beatmap cards with authorized cover artwork and keep metadata
   hierarchy title → artist → mapper.
-- **Do** use flags, avatars, status pills, difficulty dots and grade medals as
-  meaningful gameplay indicators.
+- **Do** use flags, avatars, status pills, difficulty dots and CSS grade
+  circles with Font Awesome icons as meaningful gameplay indicators.
 - **Do** keep rows soft, individually spaced and free of visible grid borders.
 - **Do** credit every external asset and keep synthetic fixtures labelled.
 
@@ -327,7 +334,9 @@ round icon buttons.
   outlined controls or excessive labels.
 - **Don't** duplicate difficulty information in beatmap cards or show raw
   stat labels inside every score row.
-- **Don't** imitate osu!web's logo, pink brand, fonts, rank SVGs, cover images
-  or exact interface; Nagoya keeps its own mark, Quicksand, grade medals and
-  layout details.
+- **Don't** imitate osu!web's logo, pink brand, fonts, rank SVGs, cover
+  images or exact interface; Nagoya keeps its own circular wordmark,
+  Quicksand, grade indicators and layout details.
+- **Don't** draw custom interface or mode icons by hand; use Font Awesome
+  Free (CC BY 4.0) and established asset libraries with recorded licenses.
 - **Don't** proceed to homepage or full-site implementation before approval.

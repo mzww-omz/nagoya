@@ -86,9 +86,10 @@ gallery for the seven components currently in scope: global navigation,
 page header, section tabs, beatmap card, ranking row, score row and
 pagination. It follows osu!web's design principles closely — one hue per
 section drives tinted surfaces, text, header blocks, hover and active
-states — with Nagoya's own mark, Quicksand typography, original grade
-medals and avatars, and credited CC0 cover artwork. It does not import
-`src/`, call the API or build a homepage. Run it with the installed Vite:
+states — with its own circular Nagoya wordmark, Quicksand typography,
+Font Awesome Free icons (same icon family as osu!web), DiceBear Lorelei
+avatars and credited CC0 cover artwork. It does not import `src/`, call
+the API or build a homepage. Run it with the installed Vite:
 
 ```sh
 cd web/prototype

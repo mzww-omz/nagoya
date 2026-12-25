@@ -70,17 +70,19 @@ branding, no copied official interface or protected assets.
   page background and an original Nagoya logo; compact theme-aware page
   header without redundant descriptions; confident tabs with softly
   themed inactive labels; cover-led beatmap cards; individually rounded
-  ranking rows with flags and avatars; expressive grade medals and
+  ranking rows with flags and avatars; expressive grade circles and
   compact score rows; soft pagination.
 - **Explicitly prohibited:** inventing unrelated visual philosophies,
   neutral grey-only theming, uppercase enterprise table headers,
   decorative monospace, excessive outlined controls, decorative
   waveforms, artificial album artwork, generic dashboard look.
 - **Assets:** cover artwork uses four public-domain / CC0 works from the
-  Art Institute of Chicago with credits in
-  `web/prototype/assets/CREDITS.md`; flags use MIT-licensed
-  `lipis/flag-icons`; type is self-hosted Quicksand (SIL OFL 1.1);
-  Nagoya mark, icons, grade medals and avatars are original.
+  Art Institute of Chicago; flags use MIT-licensed `lipis/flag-icons`;
+  interface/mode/category icons use Font Awesome Free 6.7.2 Solid
+  (CC BY 4.0); player avatars use DiceBear Lorelei (CC0 1.0); type is
+  self-hosted Quicksand (SIL OFL 1.1). The circular `nagoya` wordmark
+  badge is original. Full credits in `web/prototype/assets/CREDITS.md`.
+  No hand-drawn interface icon set is authored.
 - **Fixtures:** all players, scores, beatmaps, counts and metadata are
   synthetic and labelled.
 - **Decision gate:** stop after the seven-component gallery and request

@@ -36,8 +36,29 @@ licensed under the SIL Open Font License 1.1; the full license is in
 stack (as the Vietnamese fallback), which makes it a reference-aligned yet
 independently licensed choice.
 
+## Interface icons
+
+`js/icons.js` embeds the path data of **Font Awesome Free 6.7.2 Solid**
+icons (Fonticons, Inc.), the same icon family osu!web uses. Icons are
+licensed CC BY 4.0. The full Font Awesome Free license and attribution are
+in `FONT-AWESOME-LICENSE.txt` and the header of `js/icons.js`.
+
+Used icons: magnifying-glass, bell, bars, xmark, chevron-down, chevron-left,
+chevron-right, user, gear, right-from-bracket, layer-group, circle-dot,
+drum, apple-whole, keyboard, crown, medal, shield-halved, star, certificate,
+bolt, ban.
+
+## Player avatars
+
+`img/avatars/{sora,kuro,hana,tidal,nori,mizu}.svg` are generated with the
+**DiceBear Lorelei** avatar style (`https://api.dicebear.com/9.x/lorelei/svg`),
+licensed **CC0 1.0 Universal** (public domain dedication). Seeds and
+background colours are synthetic fixture choices; each SVG carries DiceBear's
+embedded license metadata.
+
 ## Original Nagoya assets
 
-The Nagoya identity mark, interface line icons, original grade emblems and
-six small player-avatar illustrations (`img/avatars/*.svg`) were authored
-for this review build and are AGPL-3.0-only with the rest of Nagoya.
+The circular `nagoya` wordmark badge (navigation) and circular `n` favicon
+are original Nagoya identity assets, authored for this review build and
+AGPL-3.0-only with the rest of Nagoya. No hand-drawn interface icon set is
+used; all interface icons come from Font Awesome Free above.

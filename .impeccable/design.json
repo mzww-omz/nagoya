@@ -4,30 +4,127 @@
   "title": "Design System: Nagoya UI",
   "extensions": {
     "colorMeta": {
-      "accent": { "role": "primary", "displayName": "Section Accent", "canonical": "hsl(var(--hue) 80% 72%)", "tonalRamp": ["hsl(var(--hue) 80% 30%)", "hsl(var(--hue) 80% 38%)", "hsl(var(--hue) 80% 46%)", "hsl(var(--hue) 80% 54%)", "hsl(var(--hue) 80% 62%)", "hsl(var(--hue) 80% 72%)", "hsl(var(--hue) 82% 82%)", "hsl(var(--hue) 82% 92%)"] },
-      "surface-panel": { "role": "neutral", "displayName": "Panel b5", "canonical": "hsl(var(--hue) 11% 15%)", "tonalRamp": ["hsl(var(--hue) 12% 8%)", "hsl(var(--hue) 12% 11%)", "hsl(var(--hue) 11% 15%)", "hsl(var(--hue) 11% 20%)", "hsl(var(--hue) 11% 25%)", "hsl(var(--hue) 12% 30%)", "hsl(var(--hue) 12% 38%)", "hsl(var(--hue) 14% 48%)"] },
-      "theme-header": { "role": "secondary", "displayName": "Header d4", "canonical": "hsl(var(--hue) 24% 21%)", "tonalRamp": ["hsl(var(--hue) 26% 10%)", "hsl(var(--hue) 24% 14%)", "hsl(var(--hue) 24% 18%)", "hsl(var(--hue) 24% 21%)", "hsl(var(--hue) 26% 26%)", "hsl(var(--hue) 26% 32%)", "hsl(var(--hue) 26% 39%)", "hsl(var(--hue) 28% 48%)"] },
-      "text-primary": { "role": "neutral", "displayName": "Tinted White c1", "canonical": "hsl(var(--hue) 35% 98%)", "tonalRamp": ["hsl(var(--hue) 20% 20%)", "hsl(var(--hue) 20% 34%)", "hsl(var(--hue) 22% 48%)", "hsl(var(--hue) 24% 62%)", "hsl(var(--hue) 26% 72%)", "hsl(var(--hue) 28% 82%)", "hsl(var(--hue) 30% 92%)", "hsl(var(--hue) 35% 98%)"] }
+      "accent": {
+        "role": "primary",
+        "displayName": "Section Accent",
+        "canonical": "hsl(var(--hue) 80% 72%)",
+        "tonalRamp": [
+          "hsl(var(--hue) 80% 30%)",
+          "hsl(var(--hue) 80% 38%)",
+          "hsl(var(--hue) 80% 46%)",
+          "hsl(var(--hue) 80% 54%)",
+          "hsl(var(--hue) 80% 62%)",
+          "hsl(var(--hue) 80% 72%)",
+          "hsl(var(--hue) 82% 82%)",
+          "hsl(var(--hue) 82% 92%)"
+        ]
+      },
+      "surface-panel": {
+        "role": "neutral",
+        "displayName": "Panel b5",
+        "canonical": "hsl(var(--hue) 11% 15%)",
+        "tonalRamp": [
+          "hsl(var(--hue) 12% 8%)",
+          "hsl(var(--hue) 12% 11%)",
+          "hsl(var(--hue) 11% 15%)",
+          "hsl(var(--hue) 11% 20%)",
+          "hsl(var(--hue) 11% 25%)",
+          "hsl(var(--hue) 12% 30%)",
+          "hsl(var(--hue) 12% 38%)",
+          "hsl(var(--hue) 14% 48%)"
+        ]
+      },
+      "theme-header": {
+        "role": "secondary",
+        "displayName": "Header d4",
+        "canonical": "hsl(var(--hue) 24% 21%)",
+        "tonalRamp": [
+          "hsl(var(--hue) 26% 10%)",
+          "hsl(var(--hue) 24% 14%)",
+          "hsl(var(--hue) 24% 18%)",
+          "hsl(var(--hue) 24% 21%)",
+          "hsl(var(--hue) 26% 26%)",
+          "hsl(var(--hue) 26% 32%)",
+          "hsl(var(--hue) 26% 39%)",
+          "hsl(var(--hue) 28% 48%)"
+        ]
+      },
+      "text-primary": {
+        "role": "neutral",
+        "displayName": "Tinted White c1",
+        "canonical": "hsl(var(--hue) 35% 98%)",
+        "tonalRamp": [
+          "hsl(var(--hue) 20% 20%)",
+          "hsl(var(--hue) 20% 34%)",
+          "hsl(var(--hue) 22% 48%)",
+          "hsl(var(--hue) 24% 62%)",
+          "hsl(var(--hue) 26% 72%)",
+          "hsl(var(--hue) 28% 82%)",
+          "hsl(var(--hue) 30% 92%)",
+          "hsl(var(--hue) 35% 98%)"
+        ]
+      }
     },
     "typographyMeta": {
-      "brand-wordmark": { "displayName": "Brand wordmark", "purpose": "Lowercase nagoya wordmark next to N badge." },
-      "page-title": { "displayName": "Page title", "purpose": "Compact lowercase page header title." },
-      "section-title": { "displayName": "Section title", "purpose": "Component section and card headings." },
-      "body": { "displayName": "Body", "purpose": "Supporting copy, artists, mappers, metadata." }
+      "brand-wordmark": {
+        "displayName": "Brand wordmark",
+        "purpose": "Circular nagoya wordmark badge in the global navigation."
+      },
+      "page-title": {
+        "displayName": "Page title",
+        "purpose": "Compact lowercase page header title."
+      },
+      "section-title": {
+        "displayName": "Section title",
+        "purpose": "Component section and card headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Supporting copy, artists, mappers, metadata."
+      }
     },
     "shadows": [
-      { "name": "header", "value": "0 10px 26px hsl(var(--hue) 30% 4% / 0.24)", "purpose": "Page header separation from the cover wash." },
-      { "name": "menu", "value": "0 12px 28px hsl(var(--hue) 30% 4% / 0.38)", "purpose": "Account dropdown and mobile panel." },
-      { "name": "card-hover", "value": "0 8px 18px hsl(var(--hue) 30% 4% / 0.28)", "purpose": "1px beatmap card lift on hover." }
+      {
+        "name": "header",
+        "value": "0 10px 26px hsl(var(--hue) 30% 4% / 0.24)",
+        "purpose": "Page header separation from the cover wash."
+      },
+      {
+        "name": "menu",
+        "value": "0 12px 28px hsl(var(--hue) 30% 4% / 0.38)",
+        "purpose": "Account dropdown and mobile panel."
+      },
+      {
+        "name": "card-hover",
+        "value": "0 8px 18px hsl(var(--hue) 30% 4% / 0.28)",
+        "purpose": "1px beatmap card lift on hover."
+      }
     ],
     "motion": [
-      { "name": "state-fast", "value": "120ms ease", "purpose": "Hover, active and color transitions." },
-      { "name": "cover-zoom", "value": "260ms ease", "purpose": "Beatmap cover scale on hover." }
+      {
+        "name": "state-fast",
+        "value": "120ms ease",
+        "purpose": "Hover, active and color transitions."
+      },
+      {
+        "name": "cover-zoom",
+        "value": "260ms ease",
+        "purpose": "Beatmap cover scale on hover."
+      }
     ],
     "breakpoints": [
-      { "name": "nav-collapse", "value": "960px" },
-      { "name": "tablet", "value": "760px" },
-      { "name": "phone", "value": "520px" }
+      {
+        "name": "nav-collapse",
+        "value": "960px"
+      },
+      {
+        "name": "tablet",
+        "value": "760px"
+      },
+      {
+        "name": "phone",
+        "value": "520px"
+      }
     ]
   },
   "components": [
@@ -35,8 +132,8 @@
       "name": "Global Navigation",
       "kind": "nav",
       "refersTo": "global-navigation",
-      "description": "Transparent community navigation on a cover wash with original Nagoya badge, lowercase links, search, avatar menu and mobile panel.",
-      "html": "<div class=\"ds-nav\"><span class=\"ds-brand\"><span class=\"ds-mark\">N</span>nagoya</span><span class=\"ds-links\"><a>home</a><a class=\"is-active\">beatmaps</a><a>rankings</a></span><span class=\"ds-avatar\"></span></div>",
+      "description": "Transparent community navigation on a cover wash with circular Nagoya wordmark badge, lowercase links, Font Awesome icons, DiceBear avatar menu and mobile panel.",
+      "html": "<div class=\"ds-nav\"><span class=\"ds-brand\"><span class=\"ds-mark\">nagoya</span></span><span class=\"ds-links\"><a>home</a><a class=\"is-active\">beatmaps</a><a>rankings</a></span><span class=\"ds-avatar\"></span></div>",
       "css": ".ds-nav { display:flex; align-items:center; gap:20px; height:64px; padding:0 20px; color:#f8fafc; font:600 14.5px 'Quicksand',ui-rounded,system-ui,sans-serif; background:linear-gradient(180deg,#283b45,#191d1f); } .ds-brand { display:inline-flex; align-items:center; gap:10px; font-size:24px; font-weight:700; letter-spacing:-.02em; } .ds-mark { width:42px; height:42px; display:inline-flex; align-items:center; justify-content:center; border-radius:13px; background:rgba(255,255,255,.14); box-shadow:inset 0 0 0 2px rgba(255,255,255,.72); font-size:18px; font-weight:700; } .ds-links { display:flex; height:64px; gap:2px; } .ds-links a { position:relative; display:inline-flex; align-items:center; padding:0 11px; color:rgba(230,240,246,.78); text-decoration:none; } .ds-links a:hover { color:#f8fafc; } .ds-links a.is-active { color:#f8fafc; font-weight:700; } .ds-links a.is-active::after { content:''; position:absolute; left:11px; right:11px; bottom:8px; height:4px; border-radius:999px; background:#7ec7f1; } .ds-avatar { margin-left:auto; width:38px; height:38px; border-radius:50%; background:#3c6fa8; box-shadow:inset 0 0 0 2px rgba(255,255,255,.25); }"
     },
     {
@@ -75,7 +172,7 @@
       "name": "Score Row",
       "kind": "custom",
       "refersTo": "score-row",
-      "description": "Segmented horizontal score band with original grade medal, difficulty, artist, mods, accuracy and pp.",
+      "description": "Segmented horizontal score band with CSS grade circle + Font Awesome category icon, difficulty, artist, mods, accuracy and pp.",
       "html": "<article class=\"ds-score\"><span class=\"grade\">S</span><div class=\"main\"><strong>Stillwater <span>[Expert]</span></strong><small>Kite Theory · 2 days ago</small></div><div class=\"mods\"><b>HD</b><b>HR</b></div><div class=\"stats\"><span>98.71%</span><strong>312<small>pp</small></strong></div></article>",
       "css": ".ds-score { display:grid; grid-template-columns:64px minmax(0,1fr) auto auto; align-items:center; min-height:62px; border-radius:10px; overflow:hidden; background:#394247; color:#f8fafc; font-family:'Quicksand',ui-rounded,system-ui,sans-serif; } .grade { align-self:stretch; display:flex; align-items:center; justify-content:center; } .grade { font-size:0; } .grade::before { content:'S'; display:inline-flex; align-items:center; justify-content:center; width:42px; height:42px; border-radius:50%; background:#53cfdf; color:#102125; font-size:21px; font-weight:700; box-shadow:0 2px 4px rgba(8,15,18,.32); } .main { padding:8px 12px 8px 2px; } .main strong { display:block; font-size:14px; font-weight:700; } .main strong span { color:#a8d8f5; font-weight:600; } .main small { display:block; margin-top:2px; color:#b2c6d2; font-size:12px; font-weight:500; } .mods { align-self:stretch; display:flex; align-items:center; gap:4px; padding:0 12px; background:#434f56; } .mods b { display:inline-flex; align-items:center; justify-content:center; min-width:28px; height:24px; border-radius:7px; background:#f29a6a; color:#161a1c; font-size:11px; font-weight:700; } .mods b:last-child { background:#f29a6a; } .stats { align-self:stretch; display:flex; align-items:center; gap:16px; padding:0 16px; background:#434f56; } .stats span { color:#c9dae3; font-size:13px; font-weight:600; } .stats strong { color:#bee3f9; font-size:17px; font-weight:700; } .stats small { margin-left:1px; color:#c9dae3; font-size:11px; font-weight:600; } .ds-score:hover { background:#434f56; } .ds-score:hover .mods, .ds-score:hover .stats { background:#394247; }"
     },
@@ -83,14 +180,14 @@
       "name": "Pagination",
       "kind": "custom",
       "refersTo": "pagination-active",
-      "description": "Soft pill controls with accent active page and distinct disabled quick buttons.",
+      "description": "Soft pill controls with accent active page, Font Awesome chevrons and distinct disabled quick buttons.",
       "html": "<nav class=\"ds-pagination\"><button class=\"quick\">‹ prev</button><button>1</button><button>2</button><button class=\"is-active\" aria-current=\"page\">3</button><button>4</button><span>…</span><button>12</button><button class=\"quick\">next ›</button></nav>",
       "css": ".ds-pagination { display:flex; align-items:center; justify-content:center; gap:4px; padding:16px; border-radius:10px; background:#2d3439; font-family:'Quicksand',ui-rounded,system-ui,sans-serif; } .ds-pagination button { min-width:34px; height:34px; padding:0 10px; border:0; border-radius:999px; background:transparent; color:#c9dae3; font:600 13px 'Quicksand',ui-rounded,system-ui,sans-serif; cursor:pointer; } .ds-pagination button:hover { background:rgba(200,225,235,.12); color:#f8fafc; } .ds-pagination .quick { padding:0 12px; background:#434f56; } .ds-pagination .quick:hover { background:#55646d; } .ds-pagination .is-active { background:#7ec7f1; color:#191d1f; font-weight:700; box-shadow:0 2px 8px rgba(80,170,230,.24); } .ds-pagination span { width:24px; text-align:center; color:#b2c6d2; font-size:13px; }"
     }
   ],
   "narrative": {
     "northStar": "The Same Club, Different Room",
-    "overview": "Nagoya's UI follows osu!web's operating model closely because community members already know it: a global task bar over a full-width atmospheric wash, a compact theme-tinted page header with integrated section tabs, tinted content blocks, cover-led beatmap cards, dense rounded ranking rows, compact played-score bands and soft pagination. Nagoya's own identity comes from its rounded-square N badge and nagoya wordmark, Quicksand typography, original grade medals, original line icons and small illustrated player avatars. The key system decision is full theme inheritance. Each section supplies a single hue; every surface, text tint, header block, hover state, active indicator and control is derived from that hue using the same HSL roles. The page is never a neutral near-black shell with one coloured accent. Switching from beatmaps (202) to rankings (140) or community (328) changes the whole room while gameplay colours stay fixed and meaningful.",
+    "overview": "Nagoya's UI follows osu!web's operating model closely because community members already know it: a global task bar over a full-width atmospheric wash, a compact theme-tinted page header with integrated section tabs, tinted content blocks, cover-led beatmap cards, dense rounded ranking rows, compact played-score bands and soft pagination. Nagoya's own identity comes from its circular nagoya wordmark badge, Quicksand typography, CSS grade circles with Font Awesome category icons, Font Awesome Free interface icons and DiceBear Lorelei avatars. The key system decision is full theme inheritance. Each section supplies a single hue; every surface, text tint, header block, hover state, active indicator and control is derived from that hue using the same HSL roles. The page is never a neutral near-black shell with one coloured accent. Switching from beatmaps (202) to rankings (140) or community (328) changes the whole room while gameplay colours stay fixed and meaningful.",
     "keyCharacteristics": [
       "One --hue per section drives the complete surface and text family.",
       "Layered tinted HSL surfaces b6–b1 and stronger header tints d4/d3.",
@@ -100,15 +197,27 @@
       "Soft 6–10px radii, pill controls, shadow only on floating layers and menus."
     ],
     "rules": [
-      { "name": "The Full-Inheritance Rule", "body": "A theme changes surfaces, text tints, interactive backgrounds and accents together. Never leave components on one shared neutral grey while only swapping the accent.", "section": "colors" },
-      { "name": "The Gameplay-Only Rule", "body": "Status, difficulty, grade and mod colours never stand in for section decoration.", "section": "colors" },
-      { "name": "The No-Costume Rule", "body": "No monospace, no uppercase table headers, no letterspaced micro-labels except mandatory compact status pills.", "section": "typography" }
+      {
+        "name": "The Full-Inheritance Rule",
+        "body": "A theme changes surfaces, text tints, interactive backgrounds and accents together. Never leave components on one shared neutral grey while only swapping the accent.",
+        "section": "colors"
+      },
+      {
+        "name": "The Gameplay-Only Rule",
+        "body": "Status, difficulty, grade and mod colours never stand in for section decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The No-Costume Rule",
+        "body": "No monospace, no uppercase table headers, no letterspaced micro-labels except mandatory compact status pills.",
+        "section": "typography"
+      }
     ],
     "dos": [
       "Do derive every surface, text tint and interactive background from the section hue.",
       "Do use Quicksand consistently at 500–700 weights and 11.5px or larger.",
       "Do lead beatmap cards with authorized cover artwork and keep metadata hierarchy title → artist → mapper.",
-      "Do use flags, avatars, status pills, difficulty dots and grade medals as meaningful gameplay indicators.",
+      "Do use flags, avatars, status pills, difficulty dots and CSS grade circles with Font Awesome icons as meaningful gameplay indicators.",
       "Do keep rows soft, individually spaced and free of visible grid borders.",
       "Do credit every external asset and keep synthetic fixtures labelled."
     ],

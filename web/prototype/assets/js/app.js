@@ -215,6 +215,8 @@ function wirePagination() {
 
 function render() {
   document.documentElement.dataset.theme = state.theme;
+  const headerIcon = document.getElementById('page-header-icon');
+  if (headerIcon) headerIcon.innerHTML = icon('gallery');
   renderThemeSwitch();
   renderNav();
   renderGalleryTabs();

@@ -7,32 +7,44 @@ import {
   rulesets,
   sectionTabs
 } from './fixtures.js';
+import { FA_ICONS } from './icons.js';
 
-const ICONS = {
-  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/>',
-  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
-  close: '<path d="m6 6 12 12M18 6 6 18"/>',
-  'chevron-down': '<path d="m6 9 6 6 6-6"/>',
-  'chevron-left': '<path d="m14 6-6 6 6 6"/>',
-  'chevron-right': '<path d="m10 6 6 6-6 6"/>',
-  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 21h4"/>',
-  gallery: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 9h8M8 12.5h8M8 16h4"/>',
-  settings: '<path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>',
-  logout: '<path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9"/>',
-  'mode-osu': '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.4"/>',
-  'mode-taiko': '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M4.5 4.5 8.5 8.5M19.5 4.5l-4 4"/>',
-  'mode-catch': '<path d="M12 8c3-4 7-2 7 3 0 4-3 8-5 8-1 0-1.5-.5-2-.5s-1 .5-2 .5c-2 0-5-4-5-8 0-5 4-7 7-3Z"/><path d="M12 8c0-2 1-4 3-5"/>',
-  'mode-mania': '<path d="M6 5v14M10 5v14M14 5v14M18 5v14"/>'
+const ICON_ALIASES = {
+  search: 'magnifying-glass',
+  menu: 'bars',
+  close: 'xmark',
+  'chevron-down': 'chevron-down',
+  'chevron-left': 'chevron-left',
+  'chevron-right': 'chevron-right',
+  bell: 'bell',
+  gallery: 'layer-group',
+  user: 'user',
+  settings: 'gear',
+  logout: 'right-from-bracket',
+  'mode-osu': 'circle-dot',
+  'mode-taiko': 'drum',
+  'mode-catch': 'apple-whole',
+  'mode-mania': 'keyboard',
+  crown: 'crown',
+  medal: 'medal',
+  'shield-halved': 'shield-halved',
+  star: 'star',
+  certificate: 'certificate',
+  bolt: 'bolt',
+  ban: 'ban'
 };
 
 export function icon(name, className = '') {
-  return `<svg class="icon ${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] ?? ''}</svg>`;
+  const key = ICON_ALIASES[name] ?? name;
+  const data = FA_ICONS[key];
+  if (!data) return '';
+  return `<svg class="icon ${className}" viewBox="${data.viewBox}" fill="currentColor" aria-hidden="true">${data.paths.map((d) => `<path d="${d}"/>`).join('')}</svg>`;
 }
 
-export const NAGOYA_LOGO = `<svg class="nagoya-mark" viewBox="0 0 48 48" aria-hidden="true">
-  <rect x="3" y="3" width="42" height="42" rx="14" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-opacity=".72" stroke-width="2.4"/>
-  <path d="M15 33V15l18 18V15" fill="none" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="33" cy="33" r="3.4" fill="var(--h1)"/>
+// Original Nagoya wordmark badge, styled in the circular community-site idiom.
+export const NAGOYA_LOGO = `<svg class="nagoya-mark" viewBox="0 0 64 64" role="img" aria-label="nagoya">
+  <circle cx="32" cy="32" r="29" fill="hsl(var(--hue) 25% 12% / .68)" stroke="currentColor" stroke-width="3.2"/>
+  <text x="32" y="32.5" text-anchor="middle" dominant-baseline="central" fill="currentColor" font-family="Quicksand, ui-rounded, sans-serif" font-size="12.5" font-weight="700" letter-spacing="-0.2">nagoya</text>
 </svg>`;
 
 export function difficultyColor(stars) {
@@ -90,7 +102,7 @@ export function modChips(mods) {
 }
 
 export function avatar(player, className = '') {
-  return `<img class="avatar ${className}" src="assets/img/avatars/${player.avatar}.svg" alt="" width="40" height="40">`;
+  return `<img class="avatar ${className}" src="assets/img/avatars/${player.avatar}.svg" alt="" width="64" height="64">`;
 }
 
 export function flag(player) {
@@ -104,46 +116,22 @@ export function normalizeGrade(grade) {
 }
 
 const GRADE_META = {
-  SS: { color: '#f2c94c', text: '#1b1a14', size: 13.5, shape: 'star' },
-  S: { color: '#53cfdf', text: '#102125', size: 22, shape: 'circle' },
-  A: { color: '#8bd36f', text: '#122014', size: 21, shape: 'shield' },
-  B: { color: '#e8c455', text: '#201b0e', size: 21, shape: 'diamond' },
-  C: { color: '#ee9862', text: '#22140c', size: 21, shape: 'hex' },
-  D: { color: '#e7737c', text: '#241012', size: 16, shape: 'triangle' },
-  F: { color: '#8b96a8', text: '#e3e8ef', size: 21, shape: 'broken' }
+  SS: { color: '#f2c94c', text: '#201a0c', icon: 'crown', size: 14 },
+  S: { color: '#53cfdf', text: '#102125', icon: 'medal', size: 21 },
+  A: { color: '#8bd36f', text: '#122014', icon: 'shield-halved', size: 21 },
+  B: { color: '#e8c455', text: '#201b0e', icon: 'star', size: 21 },
+  C: { color: '#ee9862', text: '#22140c', icon: 'certificate', size: 20 },
+  D: { color: '#e7737c', text: '#241012', icon: 'bolt', size: 20 },
+  F: { color: '#8b96a8', text: '#e8edf3', icon: 'ban', size: 21, failed: true }
 };
-
-function gradeShape(shape, color) {
-  const fill = `fill="${color}" stroke="rgba(15,18,24,.28)" stroke-width="1.4"`;
-  if (shape === 'star') {
-    return `<path d="M24 2.5l4.7 6.2 7.4-2.1 1.6 7.5 7.3 2.8-2.7 7.2 3.8 6.7-6.3 4.3-.1 7.6-7.6.4-4.6 6.1-6.9-3.3-7.1 2.6-3.1-7-7.2-2.1 1.6-7.4L2.9 24l6.3-4.6-1.6-7.5 7.2-1.5L17 2.8l7 2.9Z" ${fill}/><circle cx="24" cy="24" r="17.6" fill="none" stroke="rgba(15,18,24,.26)" stroke-width="1.2"/>`;
-  }
-  if (shape === 'shield') {
-    return `<path d="M24 3.5c5 2.4 10.4 3.7 17 4v12.2c0 10-6.4 17.3-17 22.8C13.4 37 7 29.7 7 19.7V7.5c6.6-.3 12-1.6 17-4Z" ${fill}/><path d="M24 9c3.4 1.4 6.9 2.4 11 2.8v7.8c0 6.8-4 11.9-11 16.1-7-4.2-11-9.3-11-16.1v-7.8c4.1-.4 7.6-1.4 11-2.8Z" fill="rgba(255,255,255,.2)"/>`;
-  }
-  if (shape === 'diamond') {
-    return `<rect x="11.8" y="11.8" width="24.4" height="24.4" rx="5" transform="rotate(45 24 24)" ${fill}/><rect x="16.2" y="16.2" width="15.6" height="15.6" rx="3" transform="rotate(45 24 24)" fill="none" stroke="rgba(15,18,24,.2)" stroke-width="1.2"/>`;
-  }
-  if (shape === 'hex') {
-    return `<path d="M15.2 4.8h17.6L44.5 24 32.8 43.2H15.2L3.5 24Z" ${fill}/><path d="M17.5 9h13L40 24 30.5 39h-13L8 24Z" fill="none" stroke="rgba(15,18,24,.18)" stroke-width="1.2"/>`;
-  }
-  if (shape === 'triangle') {
-    return `<path d="M24 5 44.2 39.6a3.6 3.6 0 0 1-3.1 5.4H6.9a3.6 3.6 0 0 1-3.1-5.4Z" ${fill}/>`;
-  }
-  if (shape === 'broken') {
-    return `<circle cx="24" cy="24" r="19.5" fill="none" stroke="${color}" stroke-width="4.6" stroke-dasharray="6 4.8" stroke-linecap="round"/><circle cx="24" cy="24" r="13.5" fill="${color}" fill-opacity=".24"/>`;
-  }
-  return `<circle cx="24" cy="24" r="21" ${fill}/><circle cx="24" cy="24" r="16" fill="none" stroke="rgba(15,18,24,.2)" stroke-width="1.2"/>`;
-}
 
 export function gradeMedal(grade) {
   const normalized = normalizeGrade(grade);
   const meta = GRADE_META[normalized] ?? GRADE_META.F;
-  const y = meta.shape === 'triangle' ? 31 : meta.shape === 'star' ? 24.8 : 25;
-  return `<svg class="grade-medal grade-medal--${normalized.toLowerCase()}${normalized === 'F' ? ' is-failed' : ''}" viewBox="0 0 48 48" role="img" aria-label="Grade ${normalized}">
-    ${gradeShape(meta.shape, meta.color)}
-    <text x="24" y="${y}" text-anchor="middle" dominant-baseline="central" font-size="${meta.size}" font-weight="700" fill="${meta.text}">${normalized}</text>
-  </svg>`;
+  return `<span class="grade-medal grade-medal--${normalized.toLowerCase()}${meta.failed ? ' is-failed' : ''}" style="--grade-color:${meta.color};--grade-text:${meta.text};font-size:${meta.size}px" role="img" aria-label="Grade ${normalized}">
+    <span class="grade-medal__letter">${normalized}</span>
+    <span class="grade-medal__badge">${icon(meta.icon)}</span>
+  </span>`;
 }
 
 export function beatmapCard(beatmap) {
@@ -263,9 +251,8 @@ export function navHtml(active = 'beatmaps') {
   const linkHtml = links.map((link) => `<a class="nav-link${link.id === active ? ' is-active' : ''}" href="#" data-nav-theme="${link.id}"${link.id === active ? ' aria-current="page"' : ''}>${link.label}</a>`).join('');
   return `<header class="site-nav" aria-label="Global navigation">
     <div class="site-nav__inner">
-      <a class="site-brand" href="#navigation" aria-label="Nagoya">
-        <span class="site-brand__mark" aria-hidden="true">${NAGOYA_LOGO}</span>
-        <span class="site-brand__name">nagoya</span>
+      <a class="site-brand" href="#navigation" aria-label="Nagoya home">
+        <span class="site-brand__mark">${NAGOYA_LOGO}</span>
       </a>
       <nav class="nav-links" aria-label="Primary">${linkHtml}</nav>
       <div class="site-nav__actions">
@@ -277,7 +264,7 @@ export function navHtml(active = 'beatmaps') {
           </button>
           <div class="user-menu" id="user-menu" hidden>
             <div class="user-menu__head"><span class="user-menu__name">${currentUser.username}</span><span class="user-menu__meta">signed in · synthetic</span></div>
-            <a class="user-menu__item" href="#navigation">${icon('gallery')}profile</a>
+            <a class="user-menu__item" href="#navigation">${icon('user')}profile</a>
             <a class="user-menu__item" href="#navigation">${icon('settings')}settings</a>
             <a class="user-menu__item" href="#navigation">${icon('logout')}sign out</a>
           </div>

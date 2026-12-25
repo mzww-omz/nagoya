@@ -31,8 +31,8 @@ other assets are local.
 ## Page structure
 
 - The **global navigation** sits transparent on a full-width cover-art wash
-  at the top of the page, with the original rounded-square N badge and
-  lowercase `nagoya` wordmark.
+  at the top of the page, with the circular `nagoya` wordmark badge and
+  Font Awesome Free icons (the same icon family osu!web uses).
 - The **page header** is a compact `d4`/`d3` theme block directly below,
   with a lowercase `component gallery` title, five-theme switcher and the
   integrated **section tabs** for the seven components.
@@ -57,9 +57,12 @@ See [`assets/CREDITS.md`](assets/CREDITS.md).
   Chicago (Monet, Hokusai, Degas), downloaded at 600px and mapped to
   synthetic beatmapsets.
 - Flags: `lipis/flag-icons` (MIT).
+- Icons: **Font Awesome Free 6.7.2 Solid** (CC BY 4.0), same icon family
+  osu!web uses; path data in `assets/js/icons.js`, license in
+  `assets/FONT-AWESOME-LICENSE.txt`. No hand-drawn interface icons.
+- Player avatars: **DiceBear Lorelei** (CC0 1.0), six generated SVGs.
 - Typography: **Quicksand** variable (SIL OFL 1.1), self-hosted Latin WOFF2.
-- Original: Nagoya N badge, interface icons, grade medals and six player
-  avatar illustrations.
+- Original: circular Nagoya wordmark badge + component CSS/JS/fixtures.
 
 No upstream osu!web code, font, icon, logo, image or stylesheet is copied.
 
@@ -68,12 +71,14 @@ No upstream osu!web code, font, icon, logo, image or stylesheet is copied.
 - `index.html` — gallery shell, cover wash, page header, sections
 - `assets/css/app.css` — hue-derived theme tokens and component styles
 - `assets/js/fixtures.js` — synthetic beatmaps, players, scores, themes
-- `assets/js/components.js` — render functions, inline icons, grade medals
+- `assets/js/icons.js` — Font Awesome Free 6.7.2 Solid path data
+- `assets/js/components.js` — render functions, icon helper, grade circles
 - `assets/js/app.js` — theme switching, nav, tabs, pagination, scroll spy
 - `assets/img/covers/` — CC0 cover artwork + credits
 - `assets/img/flags/` — MIT flag SVGs + license
-- `assets/img/avatars/` — original avatar SVGs
+- `assets/img/avatars/` — DiceBear Lorelei CC0 avatar SVGs
 - `assets/fonts/` — Quicksand WOFF2 + OFL license
+- `assets/FONT-AWESOME-LICENSE.txt` — icon license and attribution
 - `screenshots/` — real-browser captures
 
 ## Screenshots and verification
