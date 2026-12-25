@@ -62,22 +62,35 @@ Source:
   the active section.
 - `resources/css/bem/nav-button.less`: circular icon buttons with a
   translucent light hover fill.
+- `resources/js/core/sticky-header.ts`: pins `body.js-header-is-pinned`
+  once `pageYOffset > 30`; `nav2.less` transitions the bar 90px → 50px,
+  `avatar.less` 70px → 40px, logo 80px → 40px, and `nav2-header.less` fades
+  a section-colour overlay (`h2`) to 100% over the fixed header, leaving a
+  solid theme-coloured compact bar while scrolling.
 - `resources/views/layout/_header_user.blade.php` and
   `resources/views/layout/header_mobile/nav.blade.php` +
   `navbar-mobile*.less` handle account and mobile navigation separately.
 
 Rendered reference: desktop navigation is transparent over a full-width
 artwork wash; the circular brand badge and lowercase task links sit directly
-on it. The active link has a thick coloured underline; search and account are
-on the right; there is no floating toolbar container.
+on it. Once scrolled, the same navigation becomes a solid, compact,
+theme-coloured 50px bar pinned to the top with a smaller badge, smaller
+avatar and a thin accent bottom edge. The active link has a thick coloured
+underline; search and account stay on the right; there is no floating
+toolbar container.
 
 **Nagoya implementation:** a full-width `.nav-hero` holds four cover images
-blurred into a theme-tinted wash that fades into `b6`. A transparent 68px
-navigation sits above it: a circular `nagoya` wordmark badge following the
-community-site badge convention, lowercase links, 4px `h1` active underline,
-Font Awesome Free magnifying-glass/bell icons, 38px circular DiceBear
-Lorelei avatar and account menu, plus a mobile panel below 960px. Clicking a
-nav link switches the active section and preview theme.
+blurred into a theme-tinted wash that fades into `b6` (with reserved height so
+the fixed header overlays it). The navigation is fixed to the top: at rest it
+is transparent, 68px tall, with a circular `nagoya` wordmark badge, lowercase
+links, 4px `h1` active underline, Font Awesome Free magnifying-glass/bell
+icons, 38px circular DiceBear Lorelei avatar and account menu. After 28px of
+scroll, `initStickyHeader()` adds `.is-pinned`: height shrinks to 50px, badge
+58→38px, avatar 38→30px, buttons 38→32px, and the bar becomes a solid
+theme-coloured strip (`hsl(var(--hue) 50% var(--pinned-l))`) with a soft
+shadow and `h1-soft` bottom edge; mobile shrinks 60→48px. `scroll-padding-top`
+keeps in-page tab targets below the pinned bar. Clicking a nav link switches
+the active section and preview theme.
 
 ### 1.3 Page header and section tabs form one compact block
 
@@ -315,11 +328,19 @@ they stay fixed across themes.
 
 - Chromium/Playwright at 1440×900: no console, page or request errors; all
   images loaded; Quicksand loaded.
-- 27 assertions passing: all five themes change hue and every sampled
-  surface (body, content panel, header, ranking row, score stats); gallery
-  tabs click/scroll; tabs click + arrow keys; ruleset tabs; account menu;
-  pagination page/next/compact sync; mobile nav theme switching; no overflow
-  at 1440, 1280, 1024, 768 or 390px; mobile ranking, cards and score rows fit.
+- 35 assertions passing:
+  - 27 core assertions: all five themes change hue and every sampled
+    surface (body, content panel, header, ranking row, score stats); gallery
+    tabs click/scroll; tabs click + arrow keys; ruleset tabs; account menu;
+    pagination page/next/compact sync; mobile nav theme switching; no
+    overflow at 1440, 1280, 1024, 768 or 390px; mobile ranking, cards and
+    score rows fit.
+  - 8 pinned-header assertions: fixed transparent 68px desktop header at
+    rest; pins to 50px solid theme bar after 28px scroll with 38px badge and
+    30px avatar; unpins to 68px on return to top; in-page targets clear the
+    pinned bar (`scroll-padding-top: 68px`); mobile fixed 60px header pins to
+    48px with 38px badge and 30px avatar; mobile panel opens under pinned
+    bar; no overflow while pinned.
 - Contrast checked across all five hue families for text, muted text, active
   tabs, score pp/accuracy, mod chips, status pills, grade text and difficulty
   dots.

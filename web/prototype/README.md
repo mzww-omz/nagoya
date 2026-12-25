@@ -32,7 +32,10 @@ other assets are local.
 
 - The **global navigation** sits transparent on a full-width cover-art wash
   at the top of the page, with the circular `nagoya` wordmark badge and
-  Font Awesome Free icons (the same icon family osu!web uses).
+  Font Awesome Free icons (the same icon family osu!web uses). After 28px of
+  scrolling it pins as a compact 50px solid section-coloured bar (48px on
+  mobile) with a smaller badge, avatar and buttons, like osu!web's pinned
+  `nav2` header.
 - The **page header** is a compact `d4`/`d3` theme block directly below,
   with a lowercase `component gallery` title, five-theme switcher and the
   integrated **section tabs** for the seven components.
@@ -90,15 +93,19 @@ Captured with Chromium/Playwright at 1440×900 and 390×844:
   `rankings-desktop.png`, `community-desktop.png`, `help-desktop.png`
 - `themes/beatmaps-mobile.png`, `rankings-mobile.png`
 - `states/user-menu.png`, `mobile-nav.png`, `pagination-page5.png`,
-  `beatmap-card-hover.png`, `ranking-row-hover.png`, `score-row-hover.png`
+  `beatmap-card-hover.png`, `ranking-row-hover.png`, `score-row-hover.png`,
+  `header-pinned.png`, `header-pinned-mobile.png`
 
 Checks run:
 
-- 27 interaction/layout assertions passing: five themes change hue and all
-  sampled surface families; gallery tab click + scroll; section tabs click +
-  arrow keys; ruleset tabs; account menu/Escape; pagination page/next/compact
-  sync; mobile nav theme switching; no overflow at 1440, 1280, 1024, 768 or
-  390px; mobile rankings, beatmap cards and score rows fit.
+- 27 core interaction/layout assertions and 8 pinned-header assertions
+  passing: five themes change hue and all sampled surface families; gallery
+  tab click + scroll; section tabs click + arrow keys; ruleset tabs; account
+  menu/Escape; pagination page/next/compact sync; mobile nav theme switching;
+  fixed header pins to a compact 50px solid theme bar after 28px of scroll
+  (48px on mobile) and restores on return to top; in-page targets clear the
+  pinned bar; no overflow at 1440, 1280, 1024, 768 or 390px; mobile rankings,
+  beatmap cards and score rows fit.
 - No console, page or request errors; all images loaded; Quicksand loaded.
 - Contrast checked across all five hue families.
 - Impeccable detector on `web/prototype`: 0 findings.

@@ -253,14 +253,17 @@ and tonal contrast do the separation.
 ## Components
 
 ### Global navigation
-Transparent 68px navigation on the taller cover wash: circular `nagoya`
-wordmark badge (58px, like the site's circular community badge convention);
-lowercase links home, beatmaps, rankings, community, help at 14.5px 600;
-active link white with a 4px `h1` rounded underline; Font Awesome Free
-magnifying-glass and bell icon buttons; 38px circular DiceBear avatar with a
-dropdown menu; dedicated mobile panel below 960px. Clicking a nav link
-switches the active section and theme (specimen links). No hand-drawn icon
-set is used.
+Fixed to the top. At rest it is a transparent 68px row on the cover wash:
+circular `nagoya` wordmark badge (58px); lowercase links home, beatmaps,
+rankings, community, help at 14.5px 600; active link white with a 4px `h1`
+rounded underline; Font Awesome Free magnifying-glass and bell icon buttons;
+38px circular DiceBear avatar with a dropdown menu; mobile panel below 960px.
+After 28px of scroll it pins as a simplified 50px solid section-coloured bar
+(theme-specific `--pinned-l` for contrast, `h1-soft` bottom edge, soft
+shadow): badge 58→38px, avatar 38→30px, buttons 38→32px, links 13.5px and
+active underline 4px from the bottom. Mobile shrinks 60→48px with a 34px
+badge. Clicking a link switches the active section and theme (specimen
+links). No hand-drawn icon set is used.
 
 ### Page header
 `d4` title row with a 26px Font Awesome `layer-group` icon, lowercase 21px

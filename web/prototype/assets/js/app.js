@@ -101,6 +101,29 @@ function renderNav() {
       applyTheme(link.dataset.navTheme);
     });
   });
+
+  const siteNav = host.querySelector('.site-nav');
+  if (siteNav) siteNav.classList.toggle('is-pinned', window.scrollY > 28);
+}
+
+function initStickyHeader() {
+  const siteNav = document.querySelector('.site-nav');
+  if (!siteNav) return;
+  let ticking = false;
+  const update = () => {
+    ticking = false;
+    const pinned = window.scrollY > 28;
+    siteNav.classList.toggle('is-pinned', pinned);
+    document.documentElement.classList.toggle('is-header-pinned', pinned);
+  };
+  const request = () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(update);
+  };
+  window.addEventListener('scroll', request, { passive: true });
+  window.addEventListener('resize', request);
+  update();
 }
 
 function setGalleryTab(id) {
@@ -219,6 +242,7 @@ function render() {
   if (headerIcon) headerIcon.innerHTML = icon('gallery');
   renderThemeSwitch();
   renderNav();
+  initStickyHeader();
   renderGalleryTabs();
 
   const tabs = document.getElementById('section-tabs-list');

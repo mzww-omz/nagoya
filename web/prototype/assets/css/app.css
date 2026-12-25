@@ -37,6 +37,7 @@
   --l2: hsl(var(--hue) 26% 76%);
   --l3: hsl(var(--hue) 22% 68%);
   --f1: hsl(var(--hue) 14% 72%);
+  --pinned-l: 34%;
   --shadow: 0 12px 28px hsl(var(--hue) 30% 4% / 0.38);
 
   --font: 'Quicksand', ui-rounded, 'SF Pro Rounded', 'Segoe UI', system-ui, sans-serif;
@@ -44,11 +45,11 @@
   --gutter: 20px;
 }
 
-:root[data-theme='home'] { --hue: 262; }
-:root[data-theme='beatmaps'] { --hue: 202; }
-:root[data-theme='rankings'] { --hue: 140; }
-:root[data-theme='community'] { --hue: 328; }
-:root[data-theme='help'] { --hue: 38; }
+:root[data-theme='home'] { --hue: 262; --pinned-l: 36%; }
+:root[data-theme='beatmaps'] { --hue: 202; --pinned-l: 36%; }
+:root[data-theme='rankings'] { --hue: 140; --pinned-l: 30%; }
+:root[data-theme='community'] { --hue: 328; --pinned-l: 33%; }
+:root[data-theme='help'] { --hue: 38; --pinned-l: 30%; }
 
 *,
 *::before,
@@ -58,7 +59,7 @@
 
 html {
   scroll-behavior: smooth;
-  scroll-padding-top: 18px;
+  scroll-padding-top: 68px;
   -webkit-text-size-adjust: 100%;
   scrollbar-color: var(--b1) var(--b6);
 }
@@ -150,7 +151,9 @@ button {
 
 .nav-hero {
   position: relative;
-  padding: 10px 0 44px;
+  /* Space reserved for the fixed navigation plus the overlap into the wash. */
+  height: 122px;
+  padding: 0;
   background: var(--d4);
 }
 
@@ -193,21 +196,43 @@ button {
 }
 
 .nav-hero__inner {
-  position: relative;
-  z-index: 3;
-  width: min(var(--frame-width), calc(100% - var(--gutter) * 2));
-  margin: 0 auto;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  width: 100%;
 }
 
 .site-nav {
   position: relative;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.site-nav.is-pinned {
+  border-bottom-color: var(--h1-soft);
+  background: hsl(var(--hue) 50% var(--pinned-l) / 0.98);
+  box-shadow: 0 3px 14px hsl(var(--hue) 30% 4% / 0.3);
 }
 
 .site-nav__inner {
   display: flex;
   align-items: center;
   gap: 20px;
+  width: min(var(--frame-width), calc(100% - var(--gutter) * 2));
   height: 68px;
+  margin: 0 auto;
+  transition: height 200ms ease;
+}
+
+.site-nav.is-pinned .site-nav__inner {
+  height: 50px;
+  gap: 16px;
 }
 
 .site-brand {
@@ -226,7 +251,7 @@ button {
   width: 58px;
   height: 58px;
   filter: drop-shadow(0 4px 10px hsl(var(--hue) 40% 4% / 0.3));
-  transition: transform 140ms ease;
+  transition: width 200ms ease, height 200ms ease, transform 140ms ease;
 }
 
 .site-brand:hover .site-brand__mark {
@@ -234,8 +259,13 @@ button {
 }
 
 .nagoya-mark {
-  width: 58px;
-  height: 58px;
+  width: 100%;
+  height: 100%;
+}
+
+.site-nav.is-pinned .site-brand__mark {
+  width: 38px;
+  height: 38px;
 }
 
 .nav-links {
@@ -256,7 +286,13 @@ button {
   font-weight: 600;
   white-space: nowrap;
   text-shadow: 0 1px 6px hsl(var(--hue) 32% 4% / 0.35);
-  transition: color 120ms ease;
+  transition: color 120ms ease, font-size 200ms ease, text-shadow 200ms ease;
+}
+
+.site-nav.is-pinned .nav-link {
+  color: var(--c2);
+  font-size: 13.5px;
+  text-shadow: none;
 }
 
 .nav-link:hover {
@@ -278,6 +314,12 @@ button {
   height: 4px;
   border-radius: 999px;
   background: var(--h1);
+  transition: bottom 200ms ease, background-color 200ms ease;
+}
+
+.site-nav.is-pinned .nav-link.is-active::after {
+  bottom: 4px;
+  background: var(--h1-soft);
 }
 
 .site-nav__actions {
@@ -298,7 +340,12 @@ button {
   background: transparent;
   color: var(--c1);
   cursor: pointer;
-  transition: background 120ms ease;
+  transition: background 120ms ease, width 200ms ease, height 200ms ease;
+}
+
+.site-nav.is-pinned .nav-icon-btn {
+  width: 32px;
+  height: 32px;
 }
 
 .nav-icon-btn:hover {
@@ -308,6 +355,12 @@ button {
 .nav-icon-btn .icon {
   width: 19px;
   height: 19px;
+  transition: width 200ms ease, height 200ms ease;
+}
+
+.site-nav.is-pinned .nav-icon-btn .icon {
+  width: 16px;
+  height: 16px;
 }
 
 .nav-user {
@@ -329,7 +382,12 @@ button {
   height: 38px;
   border-radius: 50%;
   box-shadow: 0 1px 5px hsl(var(--hue) 35% 4% / 0.35);
-  transition: box-shadow 120ms ease;
+  transition: box-shadow 120ms ease, width 200ms ease, height 200ms ease;
+}
+
+.site-nav.is-pinned .nav-user__trigger .avatar {
+  width: 30px;
+  height: 30px;
 }
 
 .nav-user__trigger:hover .avatar,
@@ -411,6 +469,12 @@ button {
   background: transparent;
   color: var(--c1);
   cursor: pointer;
+  transition: width 200ms ease, height 200ms ease;
+}
+
+.site-nav.is-pinned .nav-toggle {
+  width: 32px;
+  height: 32px;
 }
 
 .nav-toggle:hover {
@@ -423,9 +487,15 @@ button {
 }
 
 .mobile-panel {
-  border-radius: 12px;
+  width: min(var(--frame-width), calc(100% - var(--gutter) * 2));
+  margin: 0 auto;
+  border-radius: 0 0 12px 12px;
   background: var(--d4);
   box-shadow: var(--shadow);
+}
+
+.site-nav.is-pinned .mobile-panel {
+  background: hsl(var(--hue) 30% 18%);
 }
 
 .mobile-panel__inner {
@@ -1472,16 +1542,19 @@ button {
     --gutter: 14px;
   }
 
+  html {
+    scroll-padding-top: 62px;
+  }
+
   .nav-hero {
-    padding-bottom: 34px;
+    height: 104px;
   }
 
   .page-frame {
     margin-top: -18px;
   }
 
-  .site-brand__mark,
-  .nagoya-mark {
+  .site-brand__mark {
     width: 46px;
     height: 46px;
   }
@@ -1490,9 +1563,23 @@ button {
     height: 60px;
   }
 
+  .site-nav.is-pinned .site-nav__inner {
+    height: 48px;
+  }
+
+  .site-nav.is-pinned .site-brand__mark {
+    width: 38px;
+    height: 38px;
+  }
+
   .nav-user__trigger .avatar {
     width: 34px;
     height: 34px;
+  }
+
+  .site-nav.is-pinned .nav-user__trigger .avatar {
+    width: 30px;
+    height: 30px;
   }
 
   .page-header__title-row {

@@ -20,12 +20,14 @@ contract was modified. Full evidence:
   themes, cover-led beatmap cards (CC0 Art Institute of Chicago artwork),
   soft individual ranking rows with flags and DiceBear Lorelei avatars,
   expressive grade circles with Font Awesome icons, compact score bands,
-  integrated header tabs and soft pagination. Uses Font Awesome Free 6.7.2
-  Solid icons (CC BY 4.0), self-hosted Quicksand (OFL), MIT flag SVGs and
-  a circular Nagoya wordmark; fully credited in
-  `web/prototype/assets/CREDITS.md`. No homepage, backend calls or
-  production SvelteKit changes; review and approval still required. See
-  `docs/research/web-design-direction.md`, `DESIGN.md` and
+  integrated header tabs and soft pagination. The header is fixed over the
+  top cover wash and pins after 28px of scroll as a compact solid
+  theme-coloured bar (osu!web `nav2` behaviour), with mobile panel support.
+  Uses Font Awesome Free 6.7.2 Solid icons (CC BY 4.0), self-hosted Quicksand
+  (OFL), MIT flag SVGs, DiceBear Lorelei avatars (CC0) and a circular Nagoya
+  wordmark; fully credited in `web/prototype/assets/CREDITS.md`. No homepage,
+  backend calls or production SvelteKit changes; review and approval still
+  required. See `docs/research/web-design-direction.md`, `DESIGN.md` and
   `web/prototype/README.md`.
 
 ### Fixed
