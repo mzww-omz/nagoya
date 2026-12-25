@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
-  import { api, ApiError, type SessionEntry, type WebMeResponse } from '$lib/api';
+  import { api, ApiError, type SessionEntry, type UserPreferences, type WebMeResponse } from '$lib/api';
   import { refreshSession, session } from '$lib/auth';
   import { formatUnix } from '$lib/format';
   import Avatar from '$lib/components/Avatar.svelte';
@@ -29,6 +29,11 @@
   let countryCode = $state('');
   let countryBusy = $state(false);
 
+  let prefs = $state<UserPreferences | null>(null);
+  let prefsBusy = $state(false);
+  let prefsError = $state<string | null>(null);
+  let prefsNotice = $state<string | null>(null);
+
   let showRevoked = $state(false);
   let revokingId = $state<number | null>(null);
   let confirmingLogoutAll = $state(false);
@@ -52,6 +57,11 @@
       countryCode = me.country_code ?? '';
       const list = await api.webSessions();
       sessions = list.sessions;
+      try {
+        prefs = await api.preferences();
+      } catch {
+        prefs = null;
+      }
       authRequired = false;
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -85,6 +95,21 @@
       error = err instanceof ApiError ? err.message : 'country update failed';
     } finally {
       countryBusy = false;
+    }
+  }
+
+  async function savePreferences() {
+    if (!prefs) return;
+    prefsBusy = true;
+    prefsError = null;
+    prefsNotice = null;
+    try {
+      prefs = await api.updatePreferences(prefs);
+      prefsNotice = 'Preferences saved.';
+    } catch (err) {
+      prefsError = err instanceof ApiError ? err.message : 'failed to save preferences';
+    } finally {
+      prefsBusy = false;
     }
   }
 
@@ -346,6 +371,113 @@
       </div>
     </section>
 
+    <section class="page-section" id="notification-preferences" aria-labelledby="notification-preferences-heading">
+      <div class="page-section__head">
+        <div class="section-head">
+          <h2 id="notification-preferences-heading">notification preferences</h2>
+          <p>Choose which community activity generates notifications for your account. Disabled categories are not generated at all — they never appear in your notification list.</p>
+        </div>
+      </div>
+      {#if prefs}
+        <div class="surface-panel prefs-panel">
+          {#if prefsError}
+            <p class="notice notice--error" role="alert">{prefsError}</p>
+          {/if}
+          {#if prefsNotice}
+            <p class="notice notice--success" role="status">{prefsNotice}</p>
+          {/if}
+          <label class="prefs-check">
+            <input type="checkbox" bind:checked={prefs.notify_private_messages} />
+            <span>
+              <strong>Direct messages</strong>
+              <span class="field__hint">Notify me when someone sends me a private message while I am away.</span>
+            </span>
+          </label>
+          <label class="prefs-check">
+            <input type="checkbox" bind:checked={prefs.notify_mentions} />
+            <span>
+              <strong>Channel mentions</strong>
+              <span class="field__hint">Notify me when someone mentions my username in a public channel.</span>
+            </span>
+          </label>
+          <label class="prefs-check">
+            <input type="checkbox" bind:checked={prefs.notify_social} />
+            <span>
+              <strong>Community & moderation</strong>
+              <span class="field__hint">Room invitations, report resolutions and moderation updates.</span>
+            </span>
+          </label>
+          <div class="form-actions">
+            <button type="button" class="btn btn--primary" disabled={prefsBusy} onclick={savePreferences}>
+              {prefsBusy ? 'Saving…' : 'Save notification preferences'}
+            </button>
+          </div>
+        </div>
+      {:else}
+        <div class="surface-panel">
+          <p class="field__hint">Notification preferences are unavailable on this server.</p>
+        </div>
+      {/if}
+    </section>
+
+    <section class="page-section" id="privacy" aria-labelledby="privacy-heading">
+      <div class="page-section__head">
+        <div class="section-head">
+          <h2 id="privacy-heading">privacy</h2>
+          <p>Control who can see your profile and online state, and who can contact you. Moderators retain access for moderation duties.</p>
+        </div>
+      </div>
+      {#if prefs}
+        <div class="surface-panel prefs-panel">
+          <div class="field">
+            <label for="profile-visibility">Profile visibility</label>
+            <select id="profile-visibility" bind:value={prefs.profile_visibility}>
+              <option value="public">Everyone (default)</option>
+              <option value="friends">Friends only</option>
+              <option value="private">Only me (and moderators)</option>
+            </select>
+            <span class="field__hint">Who can view your profile page. Hidden profiles answer “not found” to everyone else and are excluded from user search.</span>
+          </div>
+          <div class="field">
+            <label for="presence-visibility">Online presence</label>
+            <select id="presence-visibility" bind:value={prefs.presence_visibility}>
+              <option value="public">Everyone (default)</option>
+              <option value="friends">Friends only</option>
+              <option value="hidden">Hidden — appear offline</option>
+            </select>
+            <span class="field__hint">Who sees you as online. You always see your own state.</span>
+          </div>
+          <div class="field">
+            <label for="pm-permissions">Direct messages</label>
+            <select id="pm-permissions" bind:value={prefs.pm_permissions}>
+              <option value="everyone">Everyone</option>
+              <option value="friends">Friends only (default)</option>
+              <option value="none">Nobody</option>
+            </select>
+            <span class="field__hint">Who may send you private messages. Blocked users are always refused regardless of this setting.</span>
+          </div>
+          <div class="field">
+            <label for="invite-permissions">Multiplayer invitations</label>
+            <select id="invite-permissions" bind:value={prefs.invite_permissions}>
+              <option value="everyone">Everyone (default)</option>
+              <option value="friends">Friends only</option>
+              <option value="none">Nobody</option>
+            </select>
+            <span class="field__hint">Who may invite you to multiplayer rooms.</span>
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn btn--primary" disabled={prefsBusy} onclick={savePreferences}>
+              {prefsBusy ? 'Saving…' : 'Save privacy settings'}
+            </button>
+          </div>
+        </div>
+      {:else}
+        <div class="surface-panel">
+          <p class="field__hint">Privacy settings are unavailable on this server.</p>
+        </div>
+      {/if}
+    </section>
+
     <section class="page-section" id="sessions" aria-labelledby="sessions-heading">
       <div class="page-section__head">
         <div class="section-head">
@@ -421,6 +553,39 @@
 <style>
   .page-notice {
     margin-bottom: 10px;
+  }
+
+  .prefs-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .prefs-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    cursor: pointer;
+  }
+
+  .prefs-check input[type='checkbox'] {
+    margin-top: 3px;
+    width: 15px;
+    height: 15px;
+    accent-color: var(--h1);
+    cursor: pointer;
+  }
+
+  .prefs-check span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .prefs-check strong {
+    color: var(--c1);
+    font-size: 13px;
+    font-weight: 700;
   }
 
   .profile-hero__body--settings {
