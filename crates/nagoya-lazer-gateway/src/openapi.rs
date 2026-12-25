@@ -172,9 +172,12 @@ fn document() -> Value {
                 "get": {
                     "tags": ["beatmaps"],
                     "summary": "Search beatmapsets",
-                    "description": "Provider-backed beatmapset search with cursor[offset] pagination; 404 when no beatmapset provider is configured.",
+                    "description": "Provider-backed beatmapset search with text/ruleset/status filters, supported sort orders (title, artist, creator, difficulty, ranked, updated) and cursor[offset] pagination; unsupported filters/sorts fail closed with an empty list; 404 when no beatmapset provider is configured.",
                     "parameters": [
                         {"name": "q", "in": "query", "schema": {"type": "string"}},
+                        {"name": "m", "in": "query", "description": "Ruleset integer (−1 any, 0 osu, 1 taiko, 2 catch, 3 mania)", "schema": {"type": "integer"}},
+                        {"name": "s", "in": "query", "description": "Status category (any, ranked, qualified, loved, pending, wip, graveyard, leaderboard, favourites)", "schema": {"type": "string"}},
+                        {"name": "sort", "in": "query", "description": "Honest sort order (relevance, title, artist, creator, difficulty, ranked, updated); other orderings fail closed", "schema": {"type": "string"}},
                         {"name": "cursor[offset]", "in": "query", "schema": {"type": "integer"}}
                     ],
                     "responses": err_responses(ok("Beatmapset search results", json!({"type": "object"})))

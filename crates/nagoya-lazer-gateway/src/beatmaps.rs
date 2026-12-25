@@ -39,7 +39,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use nagoya_beatmaps::{BeatmapLookupError, BeatmapSearchQuery, BeatmapSetProvider};
+use nagoya_beatmaps::{
+    BeatmapLookupError, BeatmapSearchQuery, BeatmapSearchSort, BeatmapSetProvider,
+};
 use nagoya_core::RankingService;
 use nagoya_domain::{
     BeatmapId, BeatmapSetMetadata, BeatmapStatus, BeatmapsetId, RankingCategory, RankingPartition,
@@ -326,6 +328,33 @@ pub async fn search_beatmapsets(
     let mut statuses: Option<Vec<BeatmapStatus>> = None;
     let mut featured_artist: Option<bool> = None;
     let mut favourites_filter = false;
+    let sort = match params.sort.as_deref() {
+        None | Some("") | Some("relevance") => None,
+        Some("title") => Some(BeatmapSearchSort::Title),
+        Some("artist") => Some(BeatmapSearchSort::Artist),
+        Some("creator") => Some(BeatmapSearchSort::Creator),
+        Some("difficulty") => Some(BeatmapSearchSort::Difficulty),
+        Some("ranked") => Some(BeatmapSearchSort::Ranked),
+        Some("updated") => Some(BeatmapSearchSort::Updated),
+        // rating/plays/favourites/nominations have no honest stored
+        // ordering here: fail closed rather than silently ignoring sort.
+        Some(_) => {
+            debug!("search with unsupported sort; failing closed with an empty result");
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "beatmapsets": [],
+                    "total": 0,
+                    "cursor": Value::Null,
+                    "cursor_string": Value::Null,
+                    "search": { "sort": params.sort },
+                    "recommended_difficulty": Value::Null,
+                    "error": Value::Null,
+                })),
+            )
+                .into_response();
+        }
+    };
     let mut unsupported = params.g.is_some()
         || params.l.is_some()
         || params.e.is_some()
@@ -454,6 +483,7 @@ pub async fn search_beatmapsets(
         statuses,
         featured_artist,
         set_ids,
+        sort,
         limit: 50,
         offset,
     };

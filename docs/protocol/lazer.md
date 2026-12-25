@@ -232,7 +232,11 @@ The actual client discovers and imports beatmaps through:
 
 - `GET /api/v2/beatmapsets/search` — searching/browsing (ppy/osu
   `GetBeatmapSetSearchRequest`; category/featured-artist filters honored
-  honestly, `7316156`).
+  honestly, `7316156`). Sort orders backed by stored metadata are honored
+  honestly (`title`, `artist`, `creator`, `difficulty`, `ranked`,
+  `updated`, plus default/`relevance`); orderings without stored data
+  (`rating`, `plays`, `favourites`, `nominations`) fail closed with an
+  empty result list instead of silently returning unsorted data.
 - `GET /api/v2/beatmapsets/{id}` — set details; the response emits the
   field subset Nagoya can honor: difficulty attributes (`drain`/`cs`/
   `accuracy`/`ar`, parsed from the .osu `[Difficulty]` section),

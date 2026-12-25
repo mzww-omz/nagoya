@@ -73,11 +73,74 @@ where
     }
 }
 
+/// Supported honest beatmapset search sort orders (osu-web
+/// `sortNames` subset backed by stored metadata).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BeatmapSearchSort {
+    /// Set title, case-insensitive A–Z.
+    Title,
+    /// Artist name, case-insensitive A–Z.
+    Artist,
+    /// Mapper/creator name, case-insensitive A–Z.
+    Creator,
+    /// Highest star rating first.
+    Difficulty,
+    /// Most recently ranked first (unranked sets last).
+    Ranked,
+    /// Most recently updated first (sets without a timestamp last).
+    Updated,
+}
+
+/// Sort matched beatmapset metadata in place. Ties fall back to set ID so
+/// pagination is deterministic. `None` preserves provider default order.
+pub(crate) fn sort_beatmap_sets(sets: &mut [BeatmapSetMetadata], sort: Option<BeatmapSearchSort>) {
+    let Some(sort) = sort else { return };
+    let lowercase = |value: &str| value.to_ascii_lowercase();
+    sets.sort_by(|a, b| {
+        let tie = || a.beatmapset_id.get().cmp(&b.beatmapset_id.get());
+        match sort {
+            BeatmapSearchSort::Title => {
+                lowercase(&a.title).cmp(&lowercase(&b.title)).then_with(tie)
+            }
+            BeatmapSearchSort::Artist => lowercase(&a.artist)
+                .cmp(&lowercase(&b.artist))
+                .then_with(|| lowercase(&a.title).cmp(&lowercase(&b.title)))
+                .then_with(tie),
+            BeatmapSearchSort::Creator => lowercase(&a.creator)
+                .cmp(&lowercase(&b.creator))
+                .then_with(|| lowercase(&a.title).cmp(&lowercase(&b.title)))
+                .then_with(tie),
+            BeatmapSearchSort::Difficulty => {
+                let max_stars = |set: &BeatmapSetMetadata| {
+                    set.beatmaps
+                        .iter()
+                        .map(|beatmap| beatmap.difficulty_rating)
+                        .fold(f64::NEG_INFINITY, f64::max)
+                };
+                max_stars(b)
+                    .partial_cmp(&max_stars(a))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(tie)
+            }
+            BeatmapSearchSort::Ranked => b
+                .ranked_date
+                .map(|ts| ts.unix())
+                .cmp(&a.ranked_date.map(|ts| ts.unix()))
+                .then_with(tie),
+            BeatmapSearchSort::Updated => b
+                .last_updated
+                .map(|ts| ts.unix())
+                .cmp(&a.last_updated.map(|ts| ts.unix()))
+                .then_with(tie),
+        }
+    });
+}
+
 /// A beatmapset search request (lazer `SearchBeatmapSetsRequest`
-/// subset Nagoya honors: text query, ruleset, status category and
-/// featured-artist filters, pagination). Filters the server cannot
-/// honor honestly are rejected by the gateway (fail-closed empty
-/// results) rather than silently ignored.
+/// subset Nagoya honors: text query, ruleset, status category,
+/// featured-artist filters, supported sort order and pagination). Filters
+/// the server cannot honor honestly are rejected by the gateway
+/// (fail-closed empty results) rather than silently ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BeatmapSearchQuery {
     /// Free-text query matched against title, artist, creator and
@@ -96,6 +159,8 @@ pub struct BeatmapSearchQuery {
     /// (applied after the other matchers); `None` means no restriction.
     /// An empty list matches nothing.
     pub set_ids: Option<Vec<BeatmapsetId>>,
+    /// Optional honest sort order applied before pagination.
+    pub sort: Option<BeatmapSearchSort>,
     /// Maximum number of sets to return (bounded by the provider).
     pub limit: usize,
     /// Offset into the result list (cursor pagination).
@@ -174,5 +239,98 @@ where
         filename: &str,
     ) -> Result<Option<BeatmapMetadata>, BeatmapLookupError> {
         (**self).beatmap_by_filename(filename).await
+    }
+}
+
+#[cfg(test)]
+mod sort_tests {
+    use super::{sort_beatmap_sets, BeatmapSearchSort};
+    use nagoya_domain::{
+        BeatmapId, BeatmapMetadata, BeatmapSetMetadata, BeatmapStatus, BeatmapsetId, Ruleset,
+        Timestamp,
+    };
+
+    fn beatmap(id: u64, set_id: u64, stars: f64) -> BeatmapMetadata {
+        BeatmapMetadata {
+            beatmap_id: BeatmapId::new_trusted(id),
+            beatmapset_id: BeatmapsetId::new_trusted(set_id),
+            md5: "00000000000000000000000000000000".to_owned(),
+            status: BeatmapStatus::Ranked,
+            ruleset: Ruleset::Osu,
+            mapper: "mapper".to_owned(),
+            title: "title".to_owned(),
+            artist: "artist".to_owned(),
+            version: "Normal".to_owned(),
+            difficulty_rating: stars,
+            hp_drain: 5.0,
+            circle_size: 4.0,
+            overall_difficulty: 8.0,
+            approach_rate: 9.0,
+            bpm: 120.0,
+            hit_length_ms: 60_000,
+            total_length_ms: 65_000,
+            count_circles: 100,
+            count_sliders: 0,
+            count_spinners: 0,
+            last_updated: None,
+            ranked_date: None,
+        }
+    }
+
+    fn set(
+        id: u64,
+        title: &str,
+        artist: &str,
+        creator: &str,
+        stars: f64,
+        ranked: Option<i64>,
+        updated: Option<i64>,
+    ) -> BeatmapSetMetadata {
+        BeatmapSetMetadata {
+            beatmapset_id: BeatmapsetId::new_trusted(id),
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+            creator: creator.to_owned(),
+            creator_user_id: None,
+            status: BeatmapStatus::Ranked,
+            bpm: 120.0,
+            source: String::new(),
+            tags: Vec::new(),
+            featured_artist: false,
+            has_video: false,
+            has_storyboard: false,
+            beatmaps: vec![beatmap(id * 10, id, stars)],
+            last_updated: updated.map(Timestamp::from_unix),
+            ranked_date: ranked.map(Timestamp::from_unix),
+            submitted_date: None,
+        }
+    }
+
+    fn ids(sets: &[BeatmapSetMetadata]) -> Vec<u64> {
+        sets.iter().map(|set| set.beatmapset_id.get()).collect()
+    }
+
+    #[test]
+    fn sorts_sets_deterministically_by_supported_keys() {
+        let mut sets = vec![
+            set(2, "Beta", "Zeta", "hana", 3.0, Some(100), Some(500)),
+            set(1, "alpha", "Alpha", "kuro", 6.2, Some(300), None),
+            set(3, "Gamma", "Alpha", "hana", 5.1, None, Some(700)),
+        ];
+        sort_beatmap_sets(&mut sets, Some(BeatmapSearchSort::Title));
+        assert_eq!(ids(&sets), vec![1, 2, 3]);
+        sort_beatmap_sets(&mut sets, Some(BeatmapSearchSort::Artist));
+        assert_eq!(ids(&sets), vec![1, 3, 2]);
+        sort_beatmap_sets(&mut sets, Some(BeatmapSearchSort::Creator));
+        assert_eq!(ids(&sets), vec![2, 3, 1]);
+        sort_beatmap_sets(&mut sets, Some(BeatmapSearchSort::Difficulty));
+        assert_eq!(ids(&sets), vec![1, 3, 2]);
+        sort_beatmap_sets(&mut sets, Some(BeatmapSearchSort::Ranked));
+        assert_eq!(ids(&sets), vec![1, 2, 3]);
+        sort_beatmap_sets(&mut sets, Some(BeatmapSearchSort::Updated));
+        assert_eq!(ids(&sets), vec![3, 2, 1]);
+        // Default order leaves the caller-owned order untouched.
+        sort_beatmap_sets(&mut sets, None);
+        assert_eq!(ids(&sets), vec![3, 2, 1]);
     }
 }

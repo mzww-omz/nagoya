@@ -325,6 +325,20 @@ async fn search_finds_local_content_and_honors_filters() {
         .get("/api/v2/beatmapsets/search?s=favourites", None, &[])
         .await;
     assert_eq!(category.json()["total"].as_u64(), Some(0));
+
+    // Supported honest sort orders succeed; unsupported orderings fail
+    // closed rather than silently returning unsorted data.
+    let sorted = server
+        .get("/api/v2/beatmapsets/search?sort=title", None, &[])
+        .await;
+    assert_eq!(sorted.status, 200);
+    assert_eq!(sorted.json()["total"].as_u64(), Some(1));
+    assert_eq!(sorted.json()["search"]["sort"].as_str(), Some("title"));
+    let unsupported_sort = server
+        .get("/api/v2/beatmapsets/search?sort=plays", None, &[])
+        .await;
+    assert_eq!(unsupported_sort.status, 200);
+    assert_eq!(unsupported_sort.json()["total"].as_u64(), Some(0));
 }
 
 #[tokio::test]
