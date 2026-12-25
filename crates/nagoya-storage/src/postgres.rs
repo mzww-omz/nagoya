@@ -79,6 +79,19 @@ fn map_user_row(row: &sqlx::postgres::PgRow) -> Result<StoredUser, PostgresStora
     let privileges: i32 = row.try_get("privileges")?;
     let restricted: bool = row.try_get("restricted")?;
     let country_code: Option<String> = row.try_get("country_code")?;
+    let avatar_media_id: Option<i64> = row.try_get("avatar_media_id")?;
+    let profile_cover_media_id: Option<i64> = row.try_get("profile_cover_media_id")?;
+    let media_id = |value: Option<i64>,
+                    column: &str|
+     -> Result<Option<nagoya_domain::MediaId>, PostgresStorageError> {
+        match value {
+            Some(id) if id > 0 => Ok(Some(nagoya_domain::MediaId(id as u64))),
+            Some(_) => Err(PostgresStorageError::InvalidRow(format!(
+                "invalid {column}"
+            ))),
+            None => Ok(None),
+        }
+    };
     let created_at: i64 = row.try_get("created_at")?;
     let credential_hash: String = row.try_get("credential_hash")?;
 
@@ -98,6 +111,8 @@ fn map_user_row(row: &sqlx::postgres::PgRow) -> Result<StoredUser, PostgresStora
         privileges: ClientPrivileges(privileges as u8),
         restricted,
         country_code: country,
+        avatar_media_id: media_id(avatar_media_id, "avatar_media_id")?,
+        profile_cover_media_id: media_id(profile_cover_media_id, "profile_cover_media_id")?,
         created_at: Timestamp::from_unix(created_at),
     };
     Ok(StoredUser {
@@ -171,7 +186,7 @@ impl UserRepository for PostgresStorage {
         let row = sqlx::query(
             "INSERT INTO users (username, username_lower, credential_kind, credential_hash, created_at)
              VALUES ($1, $2, $3, $4, $5)
-             RETURNING id, username, credential_kind, credential_hash, privileges, restricted, country_code, created_at",
+             RETURNING id, username, credential_kind, credential_hash, privileges, restricted, country_code, avatar_media_id, profile_cover_media_id, created_at",
         )
         .bind(&new.username)
         .bind(new.username.to_lowercase())
@@ -191,7 +206,7 @@ impl UserRepository for PostgresStorage {
 
     async fn find_user_by_name(&self, username: &str) -> Result<Option<StoredUser>, StorageError> {
         let row = sqlx::query(
-            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, country_code, created_at
+            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, country_code, avatar_media_id, profile_cover_media_id, created_at
              FROM users WHERE username_lower = $1",
         )
         .bind(username.to_lowercase())
@@ -206,7 +221,7 @@ impl UserRepository for PostgresStorage {
 
     async fn find_user_by_id(&self, id: UserId) -> Result<Option<StoredUser>, StorageError> {
         let row = sqlx::query(
-            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, country_code, created_at
+            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, country_code, avatar_media_id, profile_cover_media_id, created_at
              FROM users WHERE id = $1",
         )
         .bind(id.get())
@@ -229,7 +244,7 @@ impl UserRepository for PostgresStorage {
         // POSITION/STARTS_WITH avoid LIKE-escaping concerns entirely.
         // Restricted accounts are treated as nonexistent (project policy).
         let rows = sqlx::query(
-            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, country_code, created_at
+            "SELECT id, username, credential_kind, credential_hash, privileges, restricted, country_code, avatar_media_id, profile_cover_media_id, created_at
              FROM users
              WHERE restricted = FALSE AND POSITION($1 IN username_lower) > 0
              ORDER BY CASE
@@ -286,6 +301,34 @@ impl UserRepository for PostgresStorage {
         let result = sqlx::query("UPDATE users SET country_code = $2 WHERE id = $1")
             .bind(user_id.get())
             .bind(country.map(|c| c.as_str().to_owned()))
+            .execute(&self.pool)
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn set_avatar_media(
+        &self,
+        user_id: UserId,
+        media_id: Option<nagoya_domain::MediaId>,
+    ) -> Result<bool, StorageError> {
+        let result = sqlx::query("UPDATE users SET avatar_media_id = $2 WHERE id = $1")
+            .bind(user_id.get())
+            .bind(media_id.map(|id| id.0 as i64))
+            .execute(&self.pool)
+            .await
+            .map_err(|e| StorageError::Other(e.to_string()))?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn set_profile_cover_media(
+        &self,
+        user_id: UserId,
+        media_id: Option<nagoya_domain::MediaId>,
+    ) -> Result<bool, StorageError> {
+        let result = sqlx::query("UPDATE users SET profile_cover_media_id = $2 WHERE id = $1")
+            .bind(user_id.get())
+            .bind(media_id.map(|id| id.0 as i64))
             .execute(&self.pool)
             .await
             .map_err(|e| StorageError::Other(e.to_string()))?;

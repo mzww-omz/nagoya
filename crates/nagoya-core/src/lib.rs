@@ -16,8 +16,10 @@
 
 mod accounts;
 mod favourites;
+mod media;
 mod news;
 mod presence;
+mod rank_history;
 mod ranking;
 mod replays;
 mod scores;
@@ -27,14 +29,20 @@ pub mod ports;
 
 pub use accounts::{AccountService, AuthError, AuthRateLimit, RegisterError};
 pub use favourites::{FavouriteError, FavouriteService};
-pub use news::{slugify, year_start_unix, NewNewsPost, NewsError, NewsPost, NewsService};
+pub use media::{extract_cover_from_archive, MediaConfig, MediaError, MediaService};
+pub use news::{
+    slugify, year_start_unix, NewNewsPost, NewsError, NewsPost, NewsService, UpdateNewsPost,
+};
 pub use ports::{
-    FavouriteRepository, GlobalRankingSort, NewScoreToken, NewSession, NewUser, NewsRepository,
-    ReplayBlobStore, ScoreRecord, ScoreRepository, ScoreToken, ScoreTokenRepository,
-    ScoreTokenState, ScoreTotals, SessionRepository, StatsUpdate, StorageError, StoredReplay,
-    StoredUser, TokenConsumeResult, UserRepository, UserScoreKind, UserScoresQuery,
+    FavouriteRepository, GlobalRankingSort, MediaBlobStore, MediaRepository, NewScoreToken,
+    NewSession, NewUser, NewsRepository, PlayerExtraStatistics, PlayerGradeCounts,
+    RankHistoryRepository, ReplayBlobStore, ScoreRecord, ScoreRepository, ScoreToken,
+    ScoreTokenRepository, ScoreTokenState, ScoreTotals, SessionRepository, StatsUpdate,
+    StorageError, StoredReplay, StoredUser, TokenConsumeResult, UserRepository, UserScoreKind,
+    UserScoresQuery,
 };
 pub use presence::{PresenceEvent, PresenceService, StatusCommand, MAXQUEUED_EVENTS};
+pub use rank_history::{RankHistoryConfig, RankHistoryError, RankHistoryService};
 pub use ranking::{LeaderboardEntry, RankingError, RankingService, RecalculateReport};
 pub use replays::{ReplayError, ReplayService, MAX_REPLAY_BYTES};
 pub use scores::{ScoreService, SubmitError, SubmitOutcome};

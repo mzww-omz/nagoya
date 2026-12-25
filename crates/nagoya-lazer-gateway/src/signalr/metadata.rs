@@ -771,6 +771,8 @@ mod tests {
             privileges: nagoya_domain::ClientPrivileges::player(),
             restricted: false,
             country_code: None,
+            avatar_media_id: None,
+            profile_cover_media_id: None,
             created_at: nagoya_domain::Timestamp::from_unix(1_700_000_000),
         };
         let stable_session = nagoya_domain::SessionId(99);

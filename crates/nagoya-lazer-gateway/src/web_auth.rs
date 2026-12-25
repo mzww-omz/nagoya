@@ -647,6 +647,8 @@ pub async fn web_me(State(state): State<Arc<LazerGatewayState>>, headers: Header
                     "is_admin": user.privileges.is_admin(),
                     "is_online": presence.is_some(),
                     "country_code": user.country_code.map(|c| c.as_str().to_owned()),
+                    "avatar_url": user.avatar_media_id.map(|id| format!("/api/v2/media/{}/thumb", id.get())),
+                    "profile_cover_url": user.profile_cover_media_id.map(|id| format!("/api/v2/media/{}/original", id.get())),
                     "created_at": user.created_at.unix(),
                 })),
             )

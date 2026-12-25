@@ -796,20 +796,49 @@ pub async fn get_updates(
         .into_response()
 }
 
-// --- friends and blocks ---
+// --- friends, blocks and mutes (bearer or web cookie auth) ---
+
+async fn relation_auth(
+    state: &LazerGatewayState,
+    headers: &HeaderMap,
+    mutating: bool,
+) -> Result<UserId, Response> {
+    let auth = match crate::web_auth::resolve_auth(state, headers).await {
+        Ok(Some(auth)) => auth,
+        Ok(None) => return Err(StatusCode::UNAUTHORIZED.into_response()),
+        Err(status) => return Err(status.into_response()),
+    };
+    if mutating {
+        crate::web_auth::verify_csrf(headers, auth.method)?;
+    }
+    Ok(auth.user_id)
+}
+
+fn relation_target(
+    query: &std::collections::HashMap<String, String>,
+    params: &std::collections::HashMap<String, String>,
+) -> Option<UserId> {
+    query
+        .get("target")
+        .or_else(|| params.get("target"))
+        .or_else(|| params.get("user_id"))
+        .or_else(|| query.get("user_id"))
+        .and_then(|v| v.parse::<i32>().ok())
+        .and_then(UserId::new)
+}
 
 /// `GET /api/v2/friends` — list friend relations (`GetFriendsRequest`
-/// → `List<APIRelation>`).
+/// → `List<APIRelation>`). Bearer or web session cookie.
 pub async fn list_friends(
     State(state): State<Arc<LazerGatewayState>>,
     headers: HeaderMap,
 ) -> Response {
     let social = social_or_404!(state);
-    let session = match authenticate(&state, &headers).await {
-        Ok(s) => s,
+    let user_id = match relation_auth(&state, &headers, false).await {
+        Ok(id) => id,
         Err(r) => return r,
     };
-    let friends = match social.list_friends(session.user_id).await {
+    let friends = match social.list_friends(user_id).await {
         Ok(f) => f,
         Err(err) => {
             warn!(%err, "friends listing failed");
@@ -819,7 +848,7 @@ pub async fn list_friends(
     let mut out = Vec::with_capacity(friends.len());
     for friend in friends {
         let mutual = social
-            .is_friend(friend.user_id, session.user_id)
+            .is_friend(friend.user_id, user_id)
             .await
             .unwrap_or(false);
         out.push(RelationJson {
@@ -831,9 +860,7 @@ pub async fn list_friends(
     (StatusCode::OK, axum::Json(out)).into_response()
 }
 
-/// `POST /api/v2/friends?target={id}` — add a friend
-/// (`AddFriendRequest` sends `target` as a query parameter; response
-/// `AddFriendResponse` → `{user_relation: APIRelation}`).
+/// `POST /api/v2/friends?target={id}` — add a friend.
 pub async fn add_friend(
     State(state): State<Arc<LazerGatewayState>>,
     Query(query): Query<std::collections::HashMap<String, String>>,
@@ -841,32 +868,24 @@ pub async fn add_friend(
     body: axum::body::Bytes,
 ) -> Response {
     let social = social_or_404!(state);
-    let session = match authenticate(&state, &headers).await {
-        Ok(s) => s,
+    let user_id = match relation_auth(&state, &headers, true).await {
+        Ok(id) => id,
         Err(r) => return r,
     };
     let params = merged_params(&query, &headers, body).await;
-    // The client sends `target`; accept `user_id` as an alias.
-    let target_raw = params
-        .get("target")
-        .or_else(|| params.get("user_id"))
-        .and_then(|v| v.parse::<i32>().ok());
-    let Some(target_id) = target_raw.and_then(UserId::new) else {
+    let Some(target_id) = relation_target(&query, &params) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if target_id == session.user_id {
+    if target_id == user_id {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
             axum::Json(json!({"error": "cannot friend yourself"})),
         )
             .into_response();
     }
-    match social.add_friend(session.user_id, target_id).await {
+    match social.add_friend(user_id, target_id).await {
         Ok(_) => {
-            let mutual = social
-                .is_friend(target_id, session.user_id)
-                .await
-                .unwrap_or(false);
+            let mutual = social.is_friend(target_id, user_id).await.unwrap_or(false);
             (
                 StatusCode::OK,
                 axum::Json(json!({
@@ -883,22 +902,21 @@ pub async fn add_friend(
     }
 }
 
-/// `DELETE /api/v2/friends/{id}` — remove a friend
-/// (`DeleteFriendRequest`).
+/// `DELETE /api/v2/friends/{id}` — remove a friend.
 pub async fn remove_friend(
     State(state): State<Arc<LazerGatewayState>>,
     Path(target_id): Path<i32>,
     headers: HeaderMap,
 ) -> Response {
     let social = social_or_404!(state);
-    let session = match authenticate(&state, &headers).await {
-        Ok(s) => s,
+    let user_id = match relation_auth(&state, &headers, true).await {
+        Ok(id) => id,
         Err(r) => return r,
     };
     let Some(target) = UserId::new(target_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match social.remove_friend(session.user_id, target).await {
+    match social.remove_friend(user_id, target).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => StatusCode::NOT_FOUND.into_response(),
         Err(err) => social_error_response(&err),
@@ -911,11 +929,11 @@ pub async fn list_blocks(
     headers: HeaderMap,
 ) -> Response {
     let social = social_or_404!(state);
-    let session = match authenticate(&state, &headers).await {
-        Ok(s) => s,
+    let user_id = match relation_auth(&state, &headers, false).await {
+        Ok(id) => id,
         Err(r) => return r,
     };
-    let blocks = match social.list_blocks(session.user_id).await {
+    let blocks = match social.list_blocks(user_id).await {
         Ok(b) => b,
         Err(err) => {
             warn!(%err, "blocks listing failed");
@@ -933,7 +951,7 @@ pub async fn list_blocks(
     (StatusCode::OK, axum::Json(out)).into_response()
 }
 
-/// `POST /api/v2/blocks?target={id}` — block a user (`BlockUserRequest`).
+/// `POST /api/v2/blocks?target={id}` — block a user.
 pub async fn add_block(
     State(state): State<Arc<LazerGatewayState>>,
     Query(query): Query<std::collections::HashMap<String, String>>,
@@ -941,19 +959,15 @@ pub async fn add_block(
     body: axum::body::Bytes,
 ) -> Response {
     let social = social_or_404!(state);
-    let session = match authenticate(&state, &headers).await {
-        Ok(s) => s,
+    let user_id = match relation_auth(&state, &headers, true).await {
+        Ok(id) => id,
         Err(r) => return r,
     };
     let params = merged_params(&query, &headers, body).await;
-    let target_raw = params
-        .get("target")
-        .or_else(|| params.get("user_id"))
-        .and_then(|v| v.parse::<i32>().ok());
-    let Some(target_id) = target_raw.and_then(UserId::new) else {
+    let Some(target_id) = relation_target(&query, &params) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match social.block(session.user_id, target_id).await {
+    match social.block(user_id, target_id).await {
         Ok(_) => (
             StatusCode::OK,
             axum::Json(json!({
@@ -969,21 +983,104 @@ pub async fn add_block(
     }
 }
 
-/// `DELETE /api/v2/blocks/{id}` — unblock a user (`UnblockUserRequest`).
+/// `DELETE /api/v2/blocks/{id}` — unblock a user.
 pub async fn remove_block(
     State(state): State<Arc<LazerGatewayState>>,
     Path(target_id): Path<i32>,
     headers: HeaderMap,
 ) -> Response {
     let social = social_or_404!(state);
-    let session = match authenticate(&state, &headers).await {
-        Ok(s) => s,
+    let user_id = match relation_auth(&state, &headers, true).await {
+        Ok(id) => id,
         Err(r) => return r,
     };
     let Some(target) = UserId::new(target_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match social.unblock(session.user_id, target).await {
+    match social.unblock(user_id, target).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => StatusCode::NOT_FOUND.into_response(),
+        Err(err) => social_error_response(&err),
+    }
+}
+
+/// `GET /api/v2/mutes` — list mute relations (v0.10.0 web contract).
+pub async fn list_mutes(
+    State(state): State<Arc<LazerGatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    let social = social_or_404!(state);
+    let user_id = match relation_auth(&state, &headers, false).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    let mutes = match social.list_mutes(user_id).await {
+        Ok(m) => m,
+        Err(err) => {
+            warn!(%err, "mutes listing failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let out: Vec<serde_json::Value> = mutes
+        .iter()
+        .map(|m| {
+            json!({
+                "target_id": m.user_id.get(),
+                "relation_type": "mute",
+                "mutual": false,
+            })
+        })
+        .collect();
+    (StatusCode::OK, axum::Json(out)).into_response()
+}
+
+/// `POST /api/v2/mutes?target={id}` — mute a user's channel messages.
+pub async fn add_mute(
+    State(state): State<Arc<LazerGatewayState>>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let social = social_or_404!(state);
+    let user_id = match relation_auth(&state, &headers, true).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    let params = merged_params(&query, &headers, body).await;
+    let Some(target_id) = relation_target(&query, &params) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match social.mute(user_id, target_id).await {
+        Ok(_) => (
+            StatusCode::OK,
+            axum::Json(json!({
+                "user_relation": {
+                    "target_id": target_id.get(),
+                    "relation_type": "mute",
+                    "mutual": false,
+                }
+            })),
+        )
+            .into_response(),
+        Err(err) => social_error_response(&err),
+    }
+}
+
+/// `DELETE /api/v2/mutes/{id}` — unmute a user.
+pub async fn remove_mute(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(target_id): Path<i32>,
+    headers: HeaderMap,
+) -> Response {
+    let social = social_or_404!(state);
+    let user_id = match relation_auth(&state, &headers, true).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    let Some(target) = UserId::new(target_id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match social.unmute(user_id, target).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => StatusCode::NOT_FOUND.into_response(),
         Err(err) => social_error_response(&err),

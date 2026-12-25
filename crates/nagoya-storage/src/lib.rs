@@ -14,14 +14,19 @@
 mod beatmap_cache;
 #[cfg(feature = "postgres")]
 mod event_detail;
+mod media_blobs;
 mod memory;
 mod multiplayer;
 #[cfg(feature = "postgres")]
 mod postgres;
 #[cfg(feature = "postgres")]
+mod postgres_media;
+#[cfg(feature = "postgres")]
 mod postgres_multiplayer;
 #[cfg(feature = "postgres")]
 mod postgres_news;
+#[cfg(feature = "postgres")]
+mod postgres_rank_history;
 #[cfg(feature = "postgres")]
 mod postgres_social;
 mod replay_blobs;
@@ -31,6 +36,7 @@ mod social;
 #[cfg(feature = "postgres")]
 mod tokens;
 
+pub use media_blobs::{FileMediaBlobStore, MemoryMediaBlobStore};
 pub use memory::MemoryStorage;
 #[cfg(feature = "postgres")]
 pub use postgres::{PostgresStorage, PostgresStorageError};

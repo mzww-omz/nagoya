@@ -496,6 +496,7 @@ pub async fn search_beatmapsets(
     for set in &result.sets {
         body.push(set_json_for_viewer(&state, set, viewer_favourites.as_deref()).await);
     }
+    crate::media::decorate_beatmapsets_covers(&state, &mut body).await;
     // Cursor pagination: the client echoes cursor properties back as
     // `cursor[<key>]` query parameters (`WebRequestExtensions.AddCursor`).
     let next_offset = offset + body.len();
@@ -540,7 +541,9 @@ pub async fn get_beatmapset(
     };
     match sets.set_by_id(set_id).await {
         Ok(set) => {
-            let body = set_json_for_viewer(&state, &set, viewer_favourites.as_deref()).await;
+            let mut body = set_json_for_viewer(&state, &set, viewer_favourites.as_deref()).await;
+            crate::media::decorate_beatmapset_cover(&state, set.beatmapset_id.get(), &mut body)
+                .await;
             (StatusCode::OK, Json(body)).into_response()
         }
         Err(err) => lookup_error(err),
@@ -688,7 +691,14 @@ pub async fn get_beatmaps(
                 if let Some(creator) = set.creator_user_id {
                     item["user_id"] = json!(creator.get());
                 }
-                item["beatmapset"] = beatmap_set_json(&set);
+                let mut set_json = beatmap_set_json(&set);
+                crate::media::decorate_beatmapset_cover(
+                    &state,
+                    set.beatmapset_id.get(),
+                    &mut set_json,
+                )
+                .await;
+                item["beatmapset"] = set_json;
             }
         }
         body.push(item);

@@ -3,6 +3,7 @@
 use crate::client::CredentialKind;
 use crate::country::CountryCode;
 use crate::ids::{UserId, Username};
+use crate::media::MediaId;
 use crate::ruleset::Ruleset;
 use crate::time::Timestamp;
 
@@ -21,6 +22,10 @@ pub struct User {
     /// Optional user-selected ISO 3166-1 alpha-2 country code (v0.9.0).
     /// Never inferred from IP; user-controlled and optional.
     pub country_code: Option<CountryCode>,
+    /// Current avatar media asset (v0.10.0); `None` = initials fallback.
+    pub avatar_media_id: Option<MediaId>,
+    /// Current profile cover media asset (v0.10.0); `None` = gradient fallback.
+    pub profile_cover_media_id: Option<MediaId>,
     pub created_at: Timestamp,
 }
 

@@ -292,9 +292,19 @@ pub async fn get_room(
         Some(session) => multiplayer.get_room(session.user_id, RoomId(room_id)).await,
         None => multiplayer.get_room_anonymous(RoomId(room_id)).await,
     };
-    match result {
+    let full = match &viewer {
+        Some(session) => {
+            multiplayer
+                .get_room_view(session.user_id, RoomId(room_id))
+                .await
+        }
+        None => multiplayer.get_room_view_anonymous(RoomId(room_id)).await,
+    };
+    let _ = result;
+    match full {
         Ok(room) => {
-            let json = room_json(state.as_ref(), &room).await;
+            let snapshot = room.snapshot();
+            let json = room_json_view(state.as_ref(), &snapshot, Some(&room)).await;
             (StatusCode::OK, axum::Json(json)).into_response()
         }
         Err(err) => map_service_error(&err),
@@ -701,6 +711,20 @@ pub(crate) struct RoomJson {
     playlist: Vec<PlaylistItemJson>,
     pinned: bool,
     auto_skip: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    participants: Option<Vec<ParticipantJson>>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ParticipantJson {
+    user_id: i32,
+    username: String,
+    user: serde_json::Value,
+    slot: u8,
+    readiness: &'static str,
+    team: &'static str,
+    mods: Vec<String>,
+    connected: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -748,6 +772,14 @@ fn iso(ts: Timestamp) -> String {
 }
 
 async fn room_json(state: &LazerGatewayState, room: &RoomSnapshot) -> RoomJson {
+    room_json_view(state, room, None).await
+}
+
+async fn room_json_view(
+    state: &LazerGatewayState,
+    room: &RoomSnapshot,
+    full: Option<&nagoya_domain::MultiplayerRoom>,
+) -> RoomJson {
     let kind = match (room.kind, room.team_mode) {
         (RoomKind::Playlist, _) => "playlists",
         (RoomKind::Realtime, TeamMode::HeadToHead) => "head_to_head",
@@ -798,6 +830,45 @@ async fn room_json(state: &LazerGatewayState, room: &RoomSnapshot) -> RoomJson {
         playlist,
         pinned: false,
         auto_skip: room.auto_skip,
+        participants: match full {
+            Some(view) => {
+                let mut out = Vec::new();
+                for (slot, player) in view.players() {
+                    let Some(user_id) = nagoya_domain::UserId::new(player.user_id.get()) else {
+                        continue;
+                    };
+                    let Some(stored) = state.accounts.find_user(user_id).await.ok().flatten()
+                    else {
+                        continue;
+                    };
+                    if stored.restricted {
+                        continue;
+                    }
+                    let mods = match &player.mods {
+                        nagoya_domain::ModConfiguration::Lazer { acronyms } => acronyms.clone(),
+                        nagoya_domain::ModConfiguration::Stable { legacy_bits } => {
+                            if *legacy_bits == 0 {
+                                Vec::new()
+                            } else {
+                                vec![format!("legacy:{legacy_bits:#x}")]
+                            }
+                        }
+                    };
+                    out.push(ParticipantJson {
+                        user_id: stored.id.get(),
+                        username: stored.username.as_str().to_owned(),
+                        user: crate::models::user_compact_json(state, &stored),
+                        slot,
+                        readiness: player.readiness.as_str(),
+                        team: player.team.as_str(),
+                        mods,
+                        connected: player.connected,
+                    });
+                }
+                Some(out)
+            }
+            None => None,
+        },
     }
 }
 
@@ -1871,6 +1942,7 @@ pub async fn room_events(
             }
         }
     }
+    crate::media::decorate_beatmapsets_covers(&state, &mut beatmapsets).await;
     let mut users = Vec::new();
     for user_id in user_ids {
         match state.accounts.find_user(user_id).await {
@@ -1910,6 +1982,90 @@ pub async fn room_events(
             "room": room_base_json(&page.room),
             "users": users,
         })),
+    )
+        .into_response()
+}
+
+/// `GET /api/v2/rooms/{room}/matches` — durable match results for a room
+/// (v0.10.0 web contract). Public room visibility rules apply (private
+/// rooms only for participants/moderators). Returns an honest empty list
+/// when no matches have been recorded.
+pub async fn room_matches(
+    State(state): State<Arc<LazerGatewayState>>,
+    Path(room_id): Path<u64>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(multiplayer) = &state.multiplayer else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let viewer = optional_session(&state, &headers)
+        .await
+        .map(|session| session.user_id);
+    if let Err(response) = require_room_visible(multiplayer, viewer, room_id).await {
+        return response;
+    }
+    let results = match multiplayer.room_match_results(RoomId(room_id), 20).await {
+        Ok(results) => results,
+        Err(err) => return map_service_error(&err),
+    };
+    let mut out = Vec::with_capacity(results.len());
+    for result in results {
+        let mut entries = Vec::with_capacity(result.entries.len());
+        for entry in &result.entries {
+            let user = match state.accounts.find_user(entry.user_id).await {
+                Ok(Some(stored)) if !stored.restricted => {
+                    crate::models::user_compact_json(&state, &stored)
+                }
+                _ => serde_json::Value::Null,
+            };
+            let mods = match &entry.mods {
+                nagoya_domain::ModConfiguration::Lazer { acronyms } => acronyms.clone(),
+                nagoya_domain::ModConfiguration::Stable { legacy_bits } => {
+                    if *legacy_bits == 0 {
+                        Vec::new()
+                    } else {
+                        vec![format!("legacy:{legacy_bits:#x}")]
+                    }
+                }
+            };
+            entries.push(serde_json::json!({
+                "user_id": entry.user_id.get(),
+                "user": user,
+                "slot": entry.slot,
+                "team": entry.team.as_str(),
+                "placement": entry.placement,
+                "readiness": entry.readiness.as_str(),
+                "mods": mods,
+                "score": entry.score.as_ref().map(|score| serde_json::json!({
+                    "total_score": score.total_score,
+                    "accuracy": score.accuracy,
+                    "max_combo": score.max_combo,
+                    "combo": score.combo,
+                    "misses": score.misses,
+                })),
+            }));
+        }
+        out.push(serde_json::json!({
+            "id": result.id,
+            "room_id": result.room_id.0,
+            "room_name": result.room_name,
+            "ruleset": crate::models::ruleset_short_name(result.ruleset),
+            "beatmap_id": result.beatmap_id.map(|id| id.get()),
+            "team_mode": result.team_mode.as_str(),
+            "win_condition": match result.win_condition {
+                nagoya_domain::WinCondition::Score => "score",
+                nagoya_domain::WinCondition::Accuracy => "accuracy",
+                nagoya_domain::WinCondition::Combo => "combo",
+                nagoya_domain::WinCondition::ScoreV2 => "scorev2",
+            },
+            "started_at": iso(result.started_at),
+            "ended_at": iso(result.ended_at),
+            "entries": entries,
+        }));
+    }
+    (
+        StatusCode::OK,
+        axum::Json(serde_json::json!({ "matches": out })),
     )
         .into_response()
 }

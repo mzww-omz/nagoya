@@ -96,10 +96,12 @@ pub async fn notifications(
     State(state): State<Arc<LazerGatewayState>>,
     headers: HeaderMap,
 ) -> Response {
-    let session = match crate::chat::authenticate(&state, &headers).await {
-        Ok(s) => s,
-        Err(r) => return r,
+    let auth = match crate::web_auth::resolve_auth(&state, &headers).await {
+        Ok(Some(auth)) => auth,
+        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
+        Err(status) => return status.into_response(),
     };
+    let user_id = auth.user_id;
 
     #[derive(Serialize)]
     struct NotificationJson {
@@ -133,13 +135,13 @@ pub async fn notifications(
     let (list, unread_count, has_more) = match &state.social {
         Some(social) => {
             let list = match social
-                .list_notifications(session.user_id, PAGE_SIZE + 1, false)
+                .list_notifications(user_id, PAGE_SIZE + 1, false)
                 .await
             {
                 Ok(list) => list,
                 Err(err) => return notification_error_response(&err),
             };
-            let unread = match social.unread_notification_count(session.user_id).await {
+            let unread = match social.unread_notification_count(user_id).await {
                 Ok(count) => count,
                 Err(err) => return notification_error_response(&err),
             };
@@ -203,10 +205,14 @@ pub async fn mark_notifications_read(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let session = match crate::chat::authenticate(&state, &headers).await {
-        Ok(s) => s,
-        Err(r) => return r,
+    let auth = match crate::web_auth::resolve_auth(&state, &headers).await {
+        Ok(Some(auth)) => auth,
+        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
+        Err(status) => return status.into_response(),
     };
+    if let Err(response) = crate::web_auth::verify_csrf(&headers, auth.method) {
+        return response;
+    }
     let Some(social) = &state.social else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -233,14 +239,14 @@ pub async fn mark_notifications_read(
     };
 
     let result = if parsed.ids.is_empty() {
-        social.mark_all_notifications_read(session.user_id).await
+        social.mark_all_notifications_read(auth.user_id).await
     } else {
         let ids: Vec<nagoya_social::NotificationId> = parsed
             .ids
             .into_iter()
             .map(nagoya_social::NotificationId)
             .collect();
-        social.mark_notifications_read(session.user_id, &ids).await
+        social.mark_notifications_read(auth.user_id, &ids).await
     };
     match result {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
@@ -443,7 +449,7 @@ async fn news_post_json(state: &LazerGatewayState, post: &nagoya_core::NewsPost)
         .unwrap_or_default();
     // Preview derived from the stored body (osu-web `previewText`).
     let preview: String = post.body.chars().take(255).collect();
-    json!({
+    let mut body = json!({
         "id": post.id,
         "author": author,
         "published_at": format!("{}Z", crate::me::unix_to_iso(post.published_at.unix())),
@@ -451,7 +457,12 @@ async fn news_post_json(state: &LazerGatewayState, post: &nagoya_core::NewsPost)
         "slug": post.slug,
         "title": post.title,
         "preview": preview,
-    })
+    });
+    if let Some((artwork_url, artwork_thumb_url)) = crate::media::artwork_urls(post.art_media_id) {
+        body["artwork_url"] = json!(artwork_url);
+        body["artwork_thumb_url"] = json!(artwork_thumb_url);
+    }
+    body
 }
 
 /// The honest empty listing (no news service configured): no posts, no

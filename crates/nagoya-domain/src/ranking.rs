@@ -125,3 +125,22 @@ pub struct PlayerStatistics {
     pub global_rank: Option<u32>,
     pub updated_at: crate::time::Timestamp,
 }
+
+/// One persisted historical ranking snapshot for a player in a bucket
+/// (v0.10.0). Snapshots are only recorded from the moment collection starts;
+/// no values are fabricated for earlier periods.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RankHistoryPoint {
+    pub user_id: crate::ids::UserId,
+    pub ruleset: crate::ruleset::Ruleset,
+    pub category: RankingCategory,
+    pub partition: RankingPartition,
+    /// Snapshot instant (unix seconds, aligned to the configured cadence).
+    pub recorded_at: crate::time::Timestamp,
+    /// 1-based global rank at snapshot time (only ranked players are stored).
+    pub global_rank: u32,
+    pub pp: f64,
+    pub ranked_score: i64,
+    /// Weighted accuracy percentage (0-100).
+    pub accuracy: f64,
+}

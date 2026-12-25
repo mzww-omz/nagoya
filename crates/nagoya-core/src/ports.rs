@@ -6,8 +6,9 @@
 use async_trait::async_trait;
 use nagoya_auth::TokenDigest;
 use nagoya_domain::{
-    BeatmapId, BeatmapsetId, ClientKind, CredentialKind, PlayerSession, RankingCategory,
-    RankingPartition, Ruleset, ScoreId, SessionId, SessionState, Timestamp, User, UserId,
+    BeatmapId, BeatmapsetId, ClientKind, CredentialKind, ImageFormat, MediaAsset, MediaId,
+    MediaVariant, NewMediaAsset, PlayerSession, RankingCategory, RankingPartition, Ruleset,
+    ScoreId, SessionId, SessionState, Timestamp, User, UserId,
 };
 use thiserror::Error;
 
@@ -99,6 +100,20 @@ pub trait UserRepository: Send + Sync {
         &self,
         user_id: UserId,
         country: Option<nagoya_domain::CountryCode>,
+    ) -> Result<bool, StorageError>;
+
+    /// Set or clear a user's avatar media reference (v0.10.0).
+    async fn set_avatar_media(
+        &self,
+        user_id: UserId,
+        media_id: Option<MediaId>,
+    ) -> Result<bool, StorageError>;
+
+    /// Set or clear a user's profile cover media reference (v0.10.0).
+    async fn set_profile_cover_media(
+        &self,
+        user_id: UserId,
+        media_id: Option<MediaId>,
     ) -> Result<bool, StorageError>;
 }
 
@@ -342,6 +357,42 @@ impl GlobalRankingSort {
 ///
 /// `record_submission` is the transactional boundary: the score insert
 /// and its statistics effects succeed or fail together.
+/// Grade counts across all eligible scores in a ranking bucket
+/// (v0.10.0 — computed from stored scores, never from a best/latest sample).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlayerGradeCounts {
+    pub ss: u64,
+    pub s: u64,
+    pub a: u64,
+    pub b: u64,
+    pub c: u64,
+    pub d: u64,
+    pub f: u64,
+}
+
+impl PlayerGradeCounts {
+    pub fn record(&mut self, grade: nagoya_domain::Grade) {
+        use nagoya_domain::Grade;
+        match grade {
+            Grade::X | Grade::XH => self.ss += 1,
+            Grade::S | Grade::SH => self.s += 1,
+            Grade::A => self.a += 1,
+            Grade::B => self.b += 1,
+            Grade::C => self.c += 1,
+            Grade::D => self.d += 1,
+            Grade::F | Grade::N => self.f += 1,
+        }
+    }
+}
+
+/// Extra per-player statistics derived from stored scores (bounded,
+/// all-scores aggregation — not a latest/best sample).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayerExtraStatistics {
+    pub grade_counts: PlayerGradeCounts,
+    pub maximum_combo: Option<u32>,
+}
+
 #[async_trait]
 pub trait ScoreRepository: Send + Sync {
     /// Atomically insert the score and apply the statistics update.
@@ -488,6 +539,36 @@ pub trait ScoreRepository: Send + Sync {
         partition: nagoya_domain::RankingPartition,
     ) -> Result<ScoreTotals, StorageError>;
 
+    /// All-scores grade counts + maximum combo for one player bucket
+    /// (v0.10.0). Does not sample best/recent lists.
+    async fn player_extra_statistics(
+        &self,
+        user_id: UserId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<PlayerExtraStatistics, StorageError>;
+
+    /// Country-filtered performance rank for one player (v0.10.0):
+    /// matches the `?country=XX` performance ranking semantics; `None`
+    /// when the user has no country, is restricted, or is unranked.
+    async fn country_rank(
+        &self,
+        user_id: UserId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Option<u32>, StorageError>;
+
+    /// All player statistics for a bucket (rank-history snapshots,
+    /// v0.10.0), ordered by performance rank (weighted pp desc, user id asc).
+    async fn all_player_statistics(
+        &self,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+    ) -> Result<Vec<nagoya_domain::PlayerStatistics>, StorageError>;
+
     /// Transactionally replace every statistics row of a bucket with
     /// `rows` (full-ranking recalculation, v0.4.1). The rows carry
     /// their final global ranks; the replacement is all-or-nothing so
@@ -606,15 +687,40 @@ pub trait FavouriteRepository: Send + Sync {
 /// PostgreSQL (migration 0017).
 #[async_trait]
 pub trait NewsRepository: Send + Sync {
-    /// Insert a post; the adapter assigns the ID. Duplicate slugs are
-    /// rejected by the adapter (unique constraint).
+    /// Insert a visible post; the adapter assigns the ID. Duplicate slugs
+    /// are rejected by the adapter (unique constraint).
     async fn create_news_post(
         &self,
         new: &crate::news::NewNewsPost,
     ) -> Result<crate::news::NewsPost, StorageError>;
 
+    /// Insert a post with an explicit visibility state (v0.10.0 drafts).
+    async fn create_news_post_with_visibility(
+        &self,
+        new: &crate::news::NewNewsPost,
+        visible: bool,
+    ) -> Result<crate::news::NewsPost, StorageError>;
+
     /// Find a post by ID (visible or hidden; callers filter).
     async fn find_news_post(&self, id: u64) -> Result<Option<crate::news::NewsPost>, StorageError>;
+
+    /// Save editable fields of an existing post (slug/title/body/timestamps/
+    /// visibility/artwork). Returns the updated post, or `None` when missing.
+    async fn save_news_post(
+        &self,
+        post: &crate::news::NewsPost,
+    ) -> Result<Option<crate::news::NewsPost>, StorageError>;
+
+    /// All posts including drafts, newest first, bounded and cursor-paged
+    /// (moderator management, v0.10.0).
+    async fn list_all_news(
+        &self,
+        limit: u32,
+        before: Option<(i64, u64)>,
+    ) -> Result<Vec<crate::news::NewsPost>, StorageError>;
+
+    /// Permanently remove a post (v0.10.0). Returns whether it existed.
+    async fn delete_news_post(&self, id: u64) -> Result<bool, StorageError>;
 
     /// Visible posts, newest first ((published_at, id) descending).
     /// `published_range` is an optional half-open unix-seconds range
@@ -744,4 +850,114 @@ pub trait ScoreTokenRepository: Send + Sync {
     /// number transitioned. Correctness never depends on this cleanup
     /// (callers check `expires_at`); it bounds storage growth.
     async fn expire_tokens(&self, now: Timestamp) -> Result<u64, StorageError>;
+}
+
+/// Persistence port for typed media metadata and references (v0.10.0).
+///
+/// Blob bytes live behind [`MediaBlobStore`]; this port records asset
+/// metadata, ownership and the references from users, beatmap sets and
+/// news posts. Adapters: in-memory and PostgreSQL (migration 0019).
+#[async_trait]
+pub trait MediaRepository: Send + Sync {
+    /// Record a new asset and assign its stable ID.
+    async fn create_media_asset(&self, new: &NewMediaAsset) -> Result<MediaAsset, StorageError>;
+
+    /// Find one media asset by ID.
+    async fn find_media_asset(&self, id: MediaId) -> Result<Option<MediaAsset>, StorageError>;
+
+    /// Delete a media asset metadata row. Returns `true` when a row was
+    /// removed.
+    async fn delete_media_asset(&self, id: MediaId) -> Result<bool, StorageError>;
+
+    /// Number of live references to an asset across users, beatmap sets
+    /// and news posts. Used before deletion and by orphan cleanup.
+    async fn media_reference_count(&self, id: MediaId) -> Result<u64, StorageError>;
+
+    /// Unreferenced assets created at or before `older_than`, oldest
+    /// first, capped at `limit` (orphan cleanup / bounded sweep).
+    async fn list_unreferenced_media(
+        &self,
+        older_than: Timestamp,
+        limit: u32,
+    ) -> Result<Vec<MediaAsset>, StorageError>;
+
+    /// Current cover asset for a beatmapset, when attached.
+    async fn get_beatmap_cover(&self, beatmapset_id: u64) -> Result<Option<MediaId>, StorageError>;
+
+    /// Batch cover lookup for search/list rendering.
+    async fn get_beatmap_covers(
+        &self,
+        beatmapset_ids: &[u64],
+    ) -> Result<std::collections::HashMap<u64, MediaId>, StorageError>;
+
+    /// Attach or replace a beatmapset cover reference. Returns the previous
+    /// media ID when one existed.
+    async fn set_beatmap_cover(
+        &self,
+        beatmapset_id: u64,
+        media_id: MediaId,
+        updated_at: Timestamp,
+    ) -> Result<Option<MediaId>, StorageError>;
+
+    /// Remove a beatmapset cover reference, returning the previous media ID.
+    async fn remove_beatmap_cover(
+        &self,
+        beatmapset_id: u64,
+    ) -> Result<Option<MediaId>, StorageError>;
+}
+
+/// Blob storage for media variants (v0.10.0). Filesystem adapter in
+/// `nagoya-storage`; object storage can implement the same port without
+/// touching the media service or gateways.
+#[async_trait]
+pub trait MediaBlobStore: Send + Sync {
+    /// Atomically store a variant blob. Keys are derived from the media ID,
+    /// variant and format — never from client filenames.
+    async fn put_media_blob(
+        &self,
+        id: MediaId,
+        variant: MediaVariant,
+        format: ImageFormat,
+        bytes: &[u8],
+    ) -> Result<(), StorageError>;
+
+    /// Read a variant blob, or `Ok(None)` when absent.
+    async fn get_media_blob(
+        &self,
+        id: MediaId,
+        variant: MediaVariant,
+        format: ImageFormat,
+    ) -> Result<Option<Vec<u8>>, StorageError>;
+
+    /// Remove every stored variant blob for an asset.
+    async fn delete_media_blobs(&self, id: MediaId) -> Result<(), StorageError>;
+}
+
+/// Persistence port for historical ranking snapshots (v0.10.0,
+/// migration 0020). Bounded retention + indexed per-user queries; both
+/// memory and PostgreSQL adapters implement it.
+#[async_trait]
+pub trait RankHistoryRepository: Send + Sync {
+    /// Insert a batch of snapshot points idempotently (duplicate
+    /// user/ruleset/category/partition/recorded_at rows are ignored).
+    /// Returns the number of newly inserted rows.
+    async fn record_rank_history(
+        &self,
+        points: &[nagoya_domain::RankHistoryPoint],
+    ) -> Result<u64, StorageError>;
+
+    /// Newest-first history for one user/ruleset bucket, optionally only
+    /// points at/after `since` (unix seconds), capped at `limit`.
+    async fn list_rank_history(
+        &self,
+        user_id: UserId,
+        ruleset: nagoya_domain::Ruleset,
+        category: nagoya_domain::RankingCategory,
+        partition: nagoya_domain::RankingPartition,
+        since: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<nagoya_domain::RankHistoryPoint>, StorageError>;
+
+    /// Delete snapshots older than `before`. Returns rows removed.
+    async fn prune_rank_history(&self, before: Timestamp) -> Result<u64, StorageError>;
 }

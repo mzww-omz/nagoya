@@ -1388,3 +1388,107 @@ impl nagoya_social::SocialRepository for FailingNotificationReads {
         self.inner.prune_notifications(user_id, keep).await
     }
 }
+
+#[tokio::test]
+async fn room_details_include_participant_roster_and_match_history_endpoint() {
+    let server = TestServer::new().await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    server.register("carol").await;
+    let alice_token = server.login("alice").await;
+    let carol_token = server.login("carol").await;
+
+    let room = server
+        .multiplayer
+        .create_room(alice, RoomSettings::new("roster room".to_owned()), t(0))
+        .await
+        .unwrap();
+    server
+        .multiplayer
+        .join_room(bob, room.id, None, t(1))
+        .await
+        .unwrap();
+
+    // Full room view includes the participant roster (participants and
+    // spectators can see who is in a public room).
+    let response = server
+        .get(&format!("/api/v2/rooms/{}", room.id.0), Some(&alice_token))
+        .await;
+    assert_eq!(response.status, 200);
+    let detail = response.json();
+    let participants = detail["participants"]
+        .as_array()
+        .expect("participants roster");
+    assert_eq!(participants.len(), 2);
+    let usernames: Vec<&str> = participants
+        .iter()
+        .filter_map(|p| p["username"].as_str())
+        .collect();
+    assert!(usernames.contains(&"alice"));
+    assert!(usernames.contains(&"bob"));
+    for participant in participants {
+        assert!(participant["slot"].is_number());
+        assert!(participant["readiness"].is_string());
+        assert!(participant["team"].is_string());
+        assert_eq!(participant["user"]["username"], participant["username"]);
+    }
+    // Anonymous public view returns the same roster.
+    let anonymous = server
+        .get(&format!("/api/v2/rooms/{}", room.id.0), None)
+        .await;
+    assert_eq!(anonymous.status, 200);
+    assert_eq!(
+        anonymous.json()["participants"].as_array().map(Vec::len),
+        Some(2)
+    );
+
+    // Durable match history endpoint answers honestly (no fabricated matches).
+    let matches = server
+        .get(&format!("/api/v2/rooms/{}/matches", room.id.0), None)
+        .await;
+    assert_eq!(matches.status, 200);
+    assert_eq!(matches.json()["matches"].as_array().map(Vec::len), Some(0));
+    let with_token = server
+        .get(
+            &format!("/api/v2/rooms/{}/matches", room.id.0),
+            Some(&alice_token),
+        )
+        .await;
+    assert_eq!(with_token.status, 200);
+
+    // Private rooms stay hidden from non-participants for roster/matches.
+    let dave = server.register("dave").await;
+    let dave_token = server.login("dave").await;
+    let mut settings = RoomSettings::new("private roster".to_owned());
+    settings.password = Some("pw".to_owned());
+    let private = server
+        .multiplayer
+        .create_room(dave, settings, t(2))
+        .await
+        .unwrap();
+    let response = server
+        .get(
+            &format!("/api/v2/rooms/{}", private.id.0),
+            Some(&carol_token),
+        )
+        .await;
+    assert_eq!(response.status, 404);
+    let response = server
+        .get(&format!("/api/v2/rooms/{}", private.id.0), None)
+        .await;
+    assert_eq!(response.status, 404);
+    let response = server
+        .get(
+            &format!("/api/v2/rooms/{}/matches", private.id.0),
+            Some(&carol_token),
+        )
+        .await;
+    assert_eq!(response.status, 404);
+    let response = server
+        .get(
+            &format!("/api/v2/rooms/{}/matches", private.id.0),
+            Some(&dave_token),
+        )
+        .await;
+    assert_eq!(response.status, 200);
+}

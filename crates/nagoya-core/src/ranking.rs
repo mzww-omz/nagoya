@@ -199,6 +199,59 @@ impl RankingService {
             .await?)
     }
 
+    /// All-scores grade counts + maximum combo for one player bucket
+    /// (v0.10.0). Computed by storage from every eligible score; never a
+    /// best/latest sample.
+    pub async fn player_extra_statistics(
+        &self,
+        user_id: UserId,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+    ) -> Result<crate::ports::PlayerExtraStatistics, RankingError> {
+        if !category.supports(ruleset) {
+            return Err(RankingError::UnsupportedCategory { category, ruleset });
+        }
+        Ok(self
+            .scores
+            .player_extra_statistics(user_id, ruleset, category, partition)
+            .await?)
+    }
+
+    /// Country-filtered performance rank for a user (v0.10.0).
+    pub async fn country_rank(
+        &self,
+        user_id: UserId,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+    ) -> Result<Option<u32>, RankingError> {
+        if !category.supports(ruleset) {
+            return Err(RankingError::UnsupportedCategory { category, ruleset });
+        }
+        Ok(self
+            .scores
+            .country_rank(user_id, ruleset, category, partition)
+            .await?)
+    }
+
+    /// All player statistics rows for a bucket (rank-history snapshots,
+    /// v0.10.0), ordered by performance rank.
+    pub async fn all_player_statistics(
+        &self,
+        ruleset: Ruleset,
+        category: RankingCategory,
+        partition: RankingPartition,
+    ) -> Result<Vec<PlayerStatistics>, RankingError> {
+        if !category.supports(ruleset) {
+            return Err(RankingError::UnsupportedCategory { category, ruleset });
+        }
+        Ok(self
+            .scores
+            .all_player_statistics(ruleset, category, partition)
+            .await?)
+    }
+
     /// A per-user score listing (v0.5.0): best / recent / firsts /
     /// pinned over the score repository.
     pub async fn user_scores(&self, query: &UserScoresQuery) -> Result<Page<Score>, RankingError> {
