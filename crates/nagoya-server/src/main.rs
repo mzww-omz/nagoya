@@ -21,6 +21,11 @@
 //! | `NAGOYA_NOTIFICATIONS_WS_URL` | unset | public WebSocket URL advertised to lazer clients as `notification_endpoint` (realtime chat socket) |
 //! | `NAGOYA_REGISTRATION_ENABLED` | `true` | self-service registration (`POST /api/v2/users`); `false`/`0` disables |
 //! | `NAGOYA_SHUTDOWN_GRACE_SECS` | `10` | bounded graceful-shutdown connection drain |
+//! | `NAGOYA_WEB_ORIGINS` | unset | comma-separated allowed `Origin` values for the browser realtime socket (v0.11.0); unset = same-host origins only |
+//! | `NAGOYA_MEDIA_PER_USER_BYTES` | `67108864` | per-user stored media budget (v0.11.0) |
+//! | `NAGOYA_MEDIA_GLOBAL_BYTES` | `8589934592` | global media storage budget (v0.11.0) |
+//! | `NAGOYA_MEDIA_UPLOADS_PER_MINUTE` | `12` | per-user upload rate limit (v0.11.0) |
+//! | `NAGOYA_MEDIA_MAX_CONCURRENT_PROCESSING` | `2` | concurrent image decodes process-wide (v0.11.0) |
 //!
 //! Numeric settings are validated at startup: malformed values abort
 //! with a clear error instead of silently falling back to defaults
@@ -370,7 +375,11 @@ struct SocialInvitePolicy {
 
 #[async_trait::async_trait]
 impl nagoya_multiplayer::InvitePolicy for SocialInvitePolicy {
-    async fn allows_invite(&self, actor: nagoya_domain::UserId, target: nagoya_domain::UserId) -> bool {
+    async fn allows_invite(
+        &self,
+        actor: nagoya_domain::UserId,
+        target: nagoya_domain::UserId,
+    ) -> bool {
         let prefs = self.preferences.get(target).await.unwrap_or_default();
         // Same direction as the PM policy: the target must have
         // friended the actor.
@@ -1463,6 +1472,17 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
                     as usize,
                 max_source_pixels: env_u64("NAGOYA_MEDIA_MAX_SOURCE_PIXELS", 24_000_000, 10_000)?,
                 orphan_grace_secs: env_u64("NAGOYA_MEDIA_ORPHAN_GRACE_SECS", 3600, 0)? as i64,
+                // v0.11.0 abuse prevention: storage budgets, upload
+                // frequency and concurrent processing bounds.
+                per_user_bytes: env_u64("NAGOYA_MEDIA_PER_USER_BYTES", 64 * 1024 * 1024, 1024)?,
+                global_bytes: env_u64(
+                    "NAGOYA_MEDIA_GLOBAL_BYTES",
+                    8 * 1024 * 1024 * 1024,
+                    1024 * 1024,
+                )?,
+                uploads_per_minute: env_u64("NAGOYA_MEDIA_UPLOADS_PER_MINUTE", 12, 1)? as u32,
+                max_concurrent_processing: env_u64("NAGOYA_MEDIA_MAX_CONCURRENT_PROCESSING", 2, 1)?
+                    as usize,
                 ..nagoya_core::MediaConfig::default()
             };
             info!(%dir, max_upload_bytes = config.max_upload_bytes, "using the local filesystem media store");

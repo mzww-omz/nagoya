@@ -287,7 +287,9 @@ async fn flush_outbox(
 /// `NewPrivateNotificationEvent` payload (`NotificationTransformer`
 /// field names; object_id/source_user_id are numeric in the socket
 /// contract, unlike the REST bundle's string object_id).
-pub(crate) fn notification_event_json(notification: &nagoya_social::Notification) -> serde_json::Value {
+pub(crate) fn notification_event_json(
+    notification: &nagoya_social::Notification,
+) -> serde_json::Value {
     json!({
         "id": notification.id.0,
         "name": notification.name,

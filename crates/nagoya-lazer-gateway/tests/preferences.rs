@@ -132,7 +132,10 @@ impl TestServer {
         let mut raw = Vec::new();
         stream.read_to_end(&mut raw).await.unwrap();
         let text = String::from_utf8_lossy(&raw).into_owned();
-        let body = text.splitn(2, "\r\n\r\n").nth(1).unwrap_or("");
+        let body = text
+            .split_once("\r\n\r\n")
+            .map(|parts| parts.1)
+            .unwrap_or("");
         serde_json::from_str::<serde_json::Value>(body).unwrap()["access_token"]
             .as_str()
             .unwrap()
@@ -231,7 +234,9 @@ async fn preferences_reject_invalid_values() {
     assert_eq!(status, 422);
 
     // Unauthenticated requests are rejected.
-    let (status, _) = server.http("GET", "/api/v2/auth/preferences", None, "").await;
+    let (status, _) = server
+        .http("GET", "/api/v2/auth/preferences", None, "")
+        .await;
     assert_eq!(status, 401);
 }
 
@@ -333,7 +338,12 @@ async fn private_profile_answers_404_for_strangers() {
 
     // Anonymous viewers too.
     let (status, _) = server
-        .http("GET", &format!("/api/v2/users/{}", alice.id.get()), None, "")
+        .http(
+            "GET",
+            &format!("/api/v2/users/{}", alice.id.get()),
+            None,
+            "",
+        )
         .await;
     assert_eq!(status, 404);
 
@@ -471,8 +481,5 @@ async fn pm_permissions_none_blocks_direct_messages() {
         .social
         .send_private_message(bob.id, "alice", "hello again", false, None)
         .await;
-    assert!(matches!(
-        outcome,
-        Err(nagoya_social::SocialError::Blocked)
-    ));
+    assert!(matches!(outcome, Err(nagoya_social::SocialError::Blocked)));
 }

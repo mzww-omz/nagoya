@@ -49,8 +49,8 @@ mod web;
 mod web_auth;
 
 pub use clients::{ClientAuthError, ClientConfigError, ClientRegistry, OAuthClient, OAuthGrant};
-pub use realtime::RealtimeConfig;
 pub use oauth::LazerGatewayState;
+pub use realtime::RealtimeConfig;
 pub use scores::ScoreServices;
 pub use signalr::SignalrState;
 
@@ -372,6 +372,11 @@ pub fn router(state: Arc<LazerGatewayState>) -> Router {
         // Media (v0.10.0): public immutable variant delivery + owned
         // avatar/profile-cover upload/removal + moderator artwork tools.
         .route("/api/v2/media/{id}/{variant}", get(media::get_media))
+        // Media usage visibility (v0.11.0): own usage against the
+        // configured limits; moderator global usage + orphan sweep.
+        .route("/api/v2/auth/media-usage", get(media::get_my_media_usage))
+        .route("/api/v2/mod/media/usage", get(media::get_mod_media_usage))
+        .route("/api/v2/mod/media/cleanup", post(media::run_media_cleanup))
         .route(
             "/api/v2/auth/avatar",
             post(media::upload_avatar)

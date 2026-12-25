@@ -188,8 +188,7 @@ pub async fn get_rankings(
                 // context — friends-only/hidden presence shows
                 // offline here; viewer-aware surfaces apply the
                 // full policy).
-                let is_online =
-                    crate::models::visible_online(&state, user.id, None, false).await;
+                let is_online = crate::models::visible_online(&state, user.id, None, false).await;
                 entry["user"] =
                     crate::models::user_compact_json_with_online(&state, &user, is_online);
             }

@@ -254,7 +254,9 @@ fn social_event_frames(event: &SocialEvent) -> Vec<serde_json::Value> {
 /// High-frequency game-domain events (scores, countdowns, slot
 /// updates) are omitted; the browser room surface re-fetches room
 /// state over REST when it receives a hint.
-fn multiplayer_event_frame(event: &nagoya_multiplayer::MultiplayerEvent) -> Option<serde_json::Value> {
+fn multiplayer_event_frame(
+    event: &nagoya_multiplayer::MultiplayerEvent,
+) -> Option<serde_json::Value> {
     use nagoya_multiplayer::MultiplayerEvent as E;
     let (name, data) = match event {
         E::PlayerJoined {
@@ -282,19 +284,14 @@ fn multiplayer_event_frame(event: &nagoya_multiplayer::MultiplayerEvent) -> Opti
             "room.updated",
             json!({ "room_id": room.id.0, "name": room.name }),
         ),
-        E::RoomClosed { room_id, name } => (
-            "room.closed",
-            json!({ "room_id": room_id.0, "name": name }),
-        ),
-        E::MatchStarted { room_id, .. } => {
-            ("room.match_started", json!({ "room_id": room_id.0 }))
+        E::RoomClosed { room_id, name } => {
+            ("room.closed", json!({ "room_id": room_id.0, "name": name }))
         }
+        E::MatchStarted { room_id, .. } => ("room.match_started", json!({ "room_id": room_id.0 })),
         E::MatchCompleted { room_id, .. } => {
             ("room.match_completed", json!({ "room_id": room_id.0 }))
         }
-        E::MatchAborted { room_id } => {
-            ("room.match_aborted", json!({ "room_id": room_id.0 }))
-        }
+        E::MatchAborted { room_id } => ("room.match_aborted", json!({ "room_id": room_id.0 })),
         E::ReturnedToLobby { room_id } => {
             ("room.returned_to_lobby", json!({ "room_id": room_id.0 }))
         }
@@ -312,10 +309,9 @@ fn multiplayer_event_frame(event: &nagoya_multiplayer::MultiplayerEvent) -> Opti
                 "from_name": from_name,
             }),
         ),
-        E::Kicked { room_id, name } => (
-            "room.kicked",
-            json!({ "room_id": room_id.0, "name": name }),
-        ),
+        E::Kicked { room_id, name } => {
+            ("room.kicked", json!({ "room_id": room_id.0, "name": name }))
+        }
         E::RoomCreated { .. }
         | E::SlotUpdated { .. }
         | E::MatchCountdownStarted { .. }
@@ -335,11 +331,7 @@ fn multiplayer_event_frame(event: &nagoya_multiplayer::MultiplayerEvent) -> Opti
 /// v0.11.0: whether `viewer` may see `target`'s presence transitions
 /// (the target's presence visibility preference; friends context).
 /// Without a preferences service the pre-v0.11.0 behavior applies.
-async fn presence_visible_to(
-    state: &LazerGatewayState,
-    viewer: UserId,
-    target: UserId,
-) -> bool {
+async fn presence_visible_to(state: &LazerGatewayState, viewer: UserId, target: UserId) -> bool {
     let Some(preferences) = &state.preferences else {
         return true;
     };
@@ -367,9 +359,7 @@ async fn handle_socket(
     // queue for this connection (same pattern as the other gateways).
     social.router().register_session(session_id, user_id);
     if let Some(multiplayer) = &state.multiplayer {
-        multiplayer
-            .router()
-            .register_session(session_id, user_id);
+        multiplayer.router().register_session(session_id, user_id);
     }
 
     // Friend set for presence filtering (refreshed on the
@@ -384,10 +374,7 @@ async fn handle_socket(
 
     // Authoritative starting state (REST remains the reconciliation
     // source after reconnects).
-    let unread_count = social
-        .unread_notification_count(user_id)
-        .await
-        .unwrap_or(0);
+    let unread_count = social.unread_notification_count(user_id).await.unwrap_or(0);
     if send_json(
         &mut socket,
         json!({

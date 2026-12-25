@@ -1600,6 +1600,54 @@ impl nagoya_core::NewsRepository for MemoryStorage {
 
 #[async_trait]
 impl MediaRepository for MemoryStorage {
+    async fn user_media_usage(
+        &self,
+        owner_id: nagoya_domain::UserId,
+    ) -> Result<(u64, u64), StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut count = 0u64;
+        let mut bytes = 0u64;
+        for asset in inner.media_assets.values() {
+            if asset.owner_id == Some(owner_id) {
+                count += 1;
+                bytes = bytes.saturating_add(asset.byte_size);
+            }
+        }
+        Ok((count, bytes))
+    }
+
+    async fn total_media_usage(&self) -> Result<(u64, u64), StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let count = inner.media_assets.len() as u64;
+        let bytes = inner
+            .media_assets
+            .values()
+            .fold(0u64, |acc, asset| acc.saturating_add(asset.byte_size));
+        Ok((count, bytes))
+    }
+
+    async fn list_media_usage_by_owner(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<(nagoya_domain::UserId, u64, u64)>, StorageError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut by_owner: HashMap<nagoya_domain::UserId, (u64, u64)> = HashMap::new();
+        for asset in inner.media_assets.values() {
+            if let Some(owner) = asset.owner_id {
+                let entry = by_owner.entry(owner).or_insert((0, 0));
+                entry.0 += 1;
+                entry.1 = entry.1.saturating_add(asset.byte_size);
+            }
+        }
+        let mut rows: Vec<(nagoya_domain::UserId, u64, u64)> = by_owner
+            .into_iter()
+            .map(|(owner, (count, bytes))| (owner, count, bytes))
+            .collect();
+        rows.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+        rows.truncate(limit as usize);
+        Ok(rows)
+    }
+
     async fn create_media_asset(&self, new: &NewMediaAsset) -> Result<MediaAsset, StorageError> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let id = inner.next_media_id;
@@ -1799,7 +1847,6 @@ impl RankHistoryRepository for MemoryStorage {
         Ok((total - inner.rank_history.len()) as u64)
     }
 }
-
 
 #[async_trait]
 impl nagoya_core::PreferenceRepository for MemoryStorage {

@@ -861,7 +861,9 @@ async fn room_json_view(
                     out.push(ParticipantJson {
                         user_id: stored.id.get(),
                         username: stored.username.as_str().to_owned(),
-                        user: crate::models::user_compact_json_with_online(state, &stored, is_online),
+                        user: crate::models::user_compact_json_with_online(
+                            state, &stored, is_online,
+                        ),
                         slot,
                         readiness: player.readiness.as_str(),
                         team: player.team.as_str(),
@@ -1955,8 +1957,7 @@ pub async fn room_events(
         match state.accounts.find_user(user_id).await {
             Ok(Some(user)) if !user.restricted => {
                 // v0.11.0: presence visibility (anonymous context).
-                let is_online =
-                    crate::models::visible_online(&state, user.id, None, false).await;
+                let is_online = crate::models::visible_online(&state, user.id, None, false).await;
                 users.push(crate::models::user_compact_json_with_online(
                     &state, &user, is_online,
                 ));

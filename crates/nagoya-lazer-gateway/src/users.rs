@@ -314,8 +314,7 @@ async fn profile_response(
             }
         }
     }
-    let is_online =
-        crate::models::visible_online(&state, user.id, viewer, viewer_is_friend).await;
+    let is_online = crate::models::visible_online(&state, user.id, viewer, viewer_is_friend).await;
     let mut body = crate::models::user_compact_json_with_online(&state, &user, is_online);
     // osu-web `UserTransformer` emits the ordered profile sections and
     // the client only renders sections listed here. Nagoya lists only
@@ -474,7 +473,9 @@ pub async fn search(
         }
         let is_online =
             crate::models::visible_online(&state, user.id, viewer, viewer_is_friend).await;
-        data.push(crate::models::user_compact_json_with_online(&state, user, is_online));
+        data.push(crate::models::user_compact_json_with_online(
+            &state, user, is_online,
+        ));
     }
     (
         StatusCode::OK,

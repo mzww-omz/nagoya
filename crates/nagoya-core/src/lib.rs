@@ -35,10 +35,10 @@ pub use news::{
     slugify, year_start_unix, NewNewsPost, NewsError, NewsPost, NewsService, UpdateNewsPost,
 };
 pub use ports::{
-    FavouriteRepository, PreferenceRepository, GlobalRankingSort, MediaBlobStore, MediaRepository, NewScoreToken,
+    FavouriteRepository, GlobalRankingSort, MediaBlobStore, MediaRepository, NewScoreToken,
     NewSession, NewUser, NewsRepository, PlayerExtraStatistics, PlayerGradeCounts,
-    RankHistoryRepository, ReplayBlobStore, ScoreRecord, ScoreRepository, ScoreToken,
-    ScoreTokenRepository, ScoreTokenState, ScoreTotals, SessionRepository, StatsUpdate,
+    PreferenceRepository, RankHistoryRepository, ReplayBlobStore, ScoreRecord, ScoreRepository,
+    ScoreToken, ScoreTokenRepository, ScoreTokenState, ScoreTotals, SessionRepository, StatsUpdate,
     StorageError, StoredReplay, StoredUser, TokenConsumeResult, UserRepository, UserScoreKind,
     UserScoresQuery,
 };

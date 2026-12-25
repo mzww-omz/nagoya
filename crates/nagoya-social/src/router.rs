@@ -95,10 +95,7 @@ pub enum SocialEvent {
     /// acting user's sessions so other connected clients update read
     /// state and the unread count without polling (v0.11.0). Gateways
     /// with their own read-state flow (the lazer client) ignore it.
-    NotificationsRead {
-        ids: Vec<u64>,
-        unread_count: u64,
-    },
+    NotificationsRead { ids: Vec<u64>, unread_count: u64 },
 }
 
 impl SocialEvent {

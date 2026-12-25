@@ -36,12 +36,14 @@ pub use ids::{
 pub use judgement::{JudgementResult, JudgementStatistics, LazerJudgementStats};
 pub use media::{ImageFormat, MediaAsset, MediaId, MediaKind, MediaVariant, NewMediaAsset};
 pub use mods::{legacy_bits, ModConfiguration};
-pub use preferences::{InvitePermission, PmPermission, PresenceVisibility, UserPreferences, Visibility};
 pub use multiplayer::{
     MatchCountdown, MatchPhase, MatchResult, MatchScoreEntry, MultiplayerRoom, PlayerSlot,
     PlaylistError, PlaylistItem, QueueMode, Readiness, RoomChatMessage, RoomKind, RoomSettings,
     RoomSettingsError, RoomSnapshot, RoomState, SlotIndex, SlotScore, SlotState, Team, TeamMode,
     WinCondition, MAX_SLOTS,
+};
+pub use preferences::{
+    InvitePermission, PmPermission, PresenceVisibility, UserPreferences, Visibility,
 };
 pub use ranking::{PlayerStatistics, RankHistoryPoint, RankingCategory, RankingPartition};
 pub use ruleset::{GameMode, Ruleset};

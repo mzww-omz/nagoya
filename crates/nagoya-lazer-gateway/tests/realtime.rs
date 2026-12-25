@@ -34,10 +34,7 @@ impl TestServer {
         Self::start_with(None, None).await
     }
 
-    async fn start_with(
-        origins: Option<Vec<String>>,
-        config: Option<RealtimeConfig>,
-    ) -> Self {
+    async fn start_with(origins: Option<Vec<String>>, config: Option<RealtimeConfig>) -> Self {
         let storage = Arc::new(MemoryStorage::new());
         let accounts = Arc::new(AccountService::new(
             storage.clone(),
@@ -58,14 +55,10 @@ impl TestServer {
             SocialConfig::default(),
         ));
         let (shutdown_watch, shutdown_rx) = tokio::sync::watch::channel(false);
-        let mut state = LazerGatewayState::new(
-            accounts,
-            sessions,
-            presence,
-            Duration::from_secs(3600),
-        )
-        .with_social(social.clone())
-        .with_realtime_shutdown(shutdown_rx);
+        let mut state =
+            LazerGatewayState::new(accounts, sessions, presence, Duration::from_secs(3600))
+                .with_social(social.clone())
+                .with_realtime_shutdown(shutdown_rx);
         if let Some(origins) = origins {
             state = state.with_realtime_origins(origins);
         }
@@ -139,7 +132,13 @@ impl TestServer {
         (status, head, parts.next().unwrap_or("").to_owned())
     }
 
-    async fn http(&self, method: &str, path: &str, token: Option<&str>, body: &str) -> (u16, String) {
+    async fn http(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: &str,
+    ) -> (u16, String) {
         let auth = token
             .map(|t| format!("Authorization: Bearer {t}\r\n"))
             .unwrap_or_default();
@@ -335,8 +334,7 @@ async fn rejects_foreign_origin_and_accepts_same_host() {
 
 #[tokio::test]
 async fn origin_allowlist_overrides_same_host_default() {
-    let server =
-        TestServer::start_with(Some(vec!["https://app.example".to_owned()]), None).await;
+    let server = TestServer::start_with(Some(vec!["https://app.example".to_owned()]), None).await;
     let _user = server.register("alice", "password123").await;
     let token = server.login("alice", "password123").await;
     let auth = format!("Bearer {token}");
@@ -411,10 +409,7 @@ async fn delivers_notification_and_read_events() {
         .unwrap();
 
     let new_event = wait_event(&mut stream, "notification.new", Duration::from_secs(2)).await;
-    assert_eq!(
-        new_event["data"]["id"].as_u64(),
-        Some(notification.id.0)
-    );
+    assert_eq!(new_event["data"]["id"].as_u64(), Some(notification.id.0));
     let count_event = wait_event(&mut stream, "notifications.count", Duration::from_secs(2)).await;
     assert_eq!(count_event["data"]["unread_count"].as_u64(), Some(1));
 
@@ -486,18 +481,27 @@ async fn delivers_friend_and_presence_events() {
         },
     );
     let presence = wait_event(&mut stream, "presence", Duration::from_secs(2)).await;
-    assert_eq!(presence["data"]["user_id"].as_u64(), Some(bob.id.get() as u64));
+    assert_eq!(
+        presence["data"]["user_id"].as_u64(),
+        Some(bob.id.get() as u64)
+    );
     assert_eq!(presence["data"]["online"].as_bool(), Some(true));
 
     server.state.presence.sign_out(SessionId(9002), bob.id);
     let presence = wait_event(&mut stream, "presence", Duration::from_secs(2)).await;
-    assert_eq!(presence["data"]["user_id"].as_u64(), Some(bob.id.get() as u64));
+    assert_eq!(
+        presence["data"]["user_id"].as_u64(),
+        Some(bob.id.get() as u64)
+    );
     assert_eq!(presence["data"]["online"].as_bool(), Some(false));
 
     // Friend removal reaches the socket.
     server.social.remove_friend(alice.id, bob.id).await.unwrap();
     let removed = wait_event(&mut stream, "friend.removed", Duration::from_secs(2)).await;
-    assert_eq!(removed["data"]["user_id"].as_u64(), Some(bob.id.get() as u64));
+    assert_eq!(
+        removed["data"]["user_id"].as_u64(),
+        Some(bob.id.get() as u64)
+    );
 }
 
 #[tokio::test]

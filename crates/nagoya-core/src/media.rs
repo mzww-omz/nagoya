@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::sync::Arc;
+use std::time::Duration;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageFormat as CodecFormat};
@@ -42,6 +43,20 @@ pub struct MediaConfig {
     pub max_archive_entries: usize,
     /// Maximum uncompressed cover bytes extracted from an archive.
     pub max_archive_entry_bytes: usize,
+    /// Per-user stored media budget in bytes (v0.11.0). Applies to
+    /// assets owned by a user (avatars, profile covers, news artwork
+    /// uploaded with an owner); moderator-managed beatmap covers are
+    /// governed by the global budget only.
+    pub per_user_bytes: u64,
+    /// Global media storage budget in bytes (v0.11.0).
+    pub global_bytes: u64,
+    /// Maximum uploads per user per minute (v0.11.0, token bucket).
+    pub uploads_per_minute: u32,
+    /// Maximum concurrent image decodes process-wide (v0.11.0);
+    /// decoding runs on blocking threads behind this semaphore so
+    /// resource-intensive processing never stalls unrelated async
+    /// request handling.
+    pub max_concurrent_processing: usize,
 }
 
 impl Default for MediaConfig {
@@ -53,6 +68,10 @@ impl Default for MediaConfig {
             orphan_grace_secs: 3600,
             max_archive_entries: 512,
             max_archive_entry_bytes: 8 * 1024 * 1024,
+            per_user_bytes: 64 * 1024 * 1024,
+            global_bytes: 8 * 1024 * 1024 * 1024,
+            uploads_per_minute: 12,
+            max_concurrent_processing: 2,
         }
     }
 }
@@ -78,6 +97,12 @@ pub enum MediaError {
     InvalidArchive(String),
     #[error("archive contains no usable cover image")]
     NoCoverInArchive,
+    /// Upload rate limit exceeded (v0.11.0).
+    #[error("upload rate limit exceeded; retry after {0:?}")]
+    RateLimited(std::time::Duration),
+    /// Storage quota exceeded (v0.11.0): `used + incoming > limit`.
+    #[error("media storage quota exceeded ({used} of {limit} bytes used)")]
+    QuotaExceeded { limit: u64, used: u64 },
     #[error("storage failure: {0}")]
     Storage(#[from] StorageError),
 }
@@ -91,9 +116,24 @@ impl MediaError {
             Self::TooLarge { .. } | Self::DimensionsTooLarge | Self::InvalidImage => 422,
             Self::UnsupportedFormat => 415,
             Self::InvalidArchive(_) | Self::NoCoverInArchive => 422,
+            Self::RateLimited(_) => 429,
+            Self::QuotaExceeded { .. } => 507,
             Self::Storage(_) => 500,
         }
     }
+}
+
+/// Number of stripes for the per-owner upload serialization locks
+/// (v0.11.0). Uploads by the same owner serialize on one stripe so
+/// quota checks stay correct under concurrent requests; different
+/// owners proceed in parallel.
+const UPLOAD_LOCK_STRIPES: usize = 64;
+
+/// Simple token bucket for the per-user upload rate limit (v0.11.0).
+#[derive(Debug, Clone)]
+struct UploadBucket {
+    tokens: f64,
+    last_refill: std::time::Instant,
 }
 
 /// The media application service.
@@ -103,7 +143,17 @@ pub struct MediaService {
     news: Arc<dyn NewsRepository>,
     blobs: Arc<dyn MediaBlobStore>,
     config: MediaConfig,
+    /// Striped per-owner upload locks (v0.11.0). Owner-less uploads
+    /// (moderator beatmap artwork) serialize on the last stripe.
+    upload_locks: Vec<tokio::sync::Mutex<()>>,
+    /// Per-user upload rate buckets (v0.11.0); bounded with eviction.
+    rate_buckets: std::sync::Mutex<HashMap<UserId, UploadBucket>>,
+    /// Bound on concurrent image decodes (v0.11.0).
+    processing: Arc<tokio::sync::Semaphore>,
 }
+
+/// Maximum tracked rate-limit buckets before eviction (v0.11.0).
+const MAX_RATE_BUCKETS: usize = 4096;
 
 impl MediaService {
     pub fn new(
@@ -113,12 +163,18 @@ impl MediaService {
         blobs: Arc<dyn MediaBlobStore>,
         config: MediaConfig,
     ) -> Self {
+        let processing_permits = config.max_concurrent_processing.max(1);
         Self {
             repo,
             users,
             news,
             blobs,
             config,
+            upload_locks: (0..=UPLOAD_LOCK_STRIPES)
+                .map(|_| tokio::sync::Mutex::new(()))
+                .collect(),
+            rate_buckets: std::sync::Mutex::new(HashMap::new()),
+            processing: Arc::new(tokio::sync::Semaphore::new(processing_permits)),
         }
     }
 
@@ -129,6 +185,13 @@ impl MediaService {
     /// Validate, normalize and store an uploaded image, returning its typed
     /// metadata. Thumbnail generation happens before any metadata is
     /// committed; failures leave no partial asset behind.
+    ///
+    /// v0.11.0 abuse prevention: uploads by the same owner serialize on a
+    /// striped lock so the quota check-and-commit is atomic per owner;
+    /// a per-user token bucket rate-limits upload frequency; per-user
+    /// and global storage budgets are checked before committing; image
+    /// decoding runs on a blocking thread behind a process-wide
+    /// semaphore so heavy processing never stalls unrelated async work.
     pub async fn upload(
         &self,
         owner_id: Option<UserId>,
@@ -143,7 +206,42 @@ impl MediaService {
                 max: self.config.max_upload_bytes,
             });
         }
-        let processed = process_image(bytes, kind, &self.config)?;
+
+        // Serialize same-owner uploads so quota accounting stays
+        // correct under concurrent requests.
+        let stripe = match owner_id {
+            Some(id) => (id.get() as usize) % UPLOAD_LOCK_STRIPES,
+            None => UPLOAD_LOCK_STRIPES,
+        };
+        let _guard = self.upload_locks[stripe].lock().await;
+
+        if let Some(owner) = owner_id {
+            self.check_upload_rate(owner)?;
+        }
+        // Fail-fast budget pre-check with the raw upload size (an
+        // upper bound of the stored size in practice); the exact
+        // post-encode size is re-checked before committing.
+        self.check_budgets(owner_id, bytes.len() as u64).await?;
+
+        // Decode on a blocking thread behind the concurrency bound.
+        let permit = self
+            .processing
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| MediaError::Unavailable)?;
+        let config = self.config.clone();
+        let input = bytes.to_vec();
+        let processed = tokio::task::spawn_blocking(move || process_image(&input, kind, &config))
+            .await
+            .map_err(|_| MediaError::InvalidImage)??;
+        drop(permit);
+
+        // Exact budget check with the stored size, still under the
+        // owner lock.
+        self.check_budgets(owner_id, processed.original.len() as u64)
+            .await?;
+
         let now = Timestamp::now();
         let new = NewMediaAsset {
             owner_id,
@@ -163,6 +261,79 @@ impl MediaService {
             return Err(err);
         }
         Ok(asset)
+    }
+
+    /// Token-bucket upload rate check for one owner (v0.11.0).
+    fn check_upload_rate(&self, owner: UserId) -> Result<(), MediaError> {
+        let capacity = f64::from(self.config.uploads_per_minute.max(1));
+        let refill_per_sec = capacity / 60.0;
+        let mut buckets = self.rate_buckets.lock().unwrap_or_else(|e| e.into_inner());
+        if !buckets.contains_key(&owner) && buckets.len() >= MAX_RATE_BUCKETS {
+            // Bounded map: evict an arbitrary stale entry rather than
+            // growing without limit.
+            if let Some(key) = buckets.keys().next().copied() {
+                buckets.remove(&key);
+            }
+        }
+        let now = std::time::Instant::now();
+        let bucket = buckets.entry(owner).or_insert(UploadBucket {
+            tokens: capacity,
+            last_refill: now,
+        });
+        let elapsed = now.duration_since(bucket.last_refill).as_secs_f64();
+        bucket.tokens = (bucket.tokens + elapsed * refill_per_sec).min(capacity);
+        bucket.last_refill = now;
+        if bucket.tokens < 1.0 {
+            let wait = Duration::from_secs_f64((1.0 - bucket.tokens) / refill_per_sec);
+            return Err(MediaError::RateLimited(wait));
+        }
+        bucket.tokens -= 1.0;
+        Ok(())
+    }
+
+    /// Storage budget check (v0.11.0): per-user quota for owned
+    /// assets, global budget for everything. `incoming` is the byte
+    /// size the new asset would add.
+    async fn check_budgets(
+        &self,
+        owner_id: Option<UserId>,
+        incoming: u64,
+    ) -> Result<(), MediaError> {
+        if let Some(owner) = owner_id {
+            let (_, used) = self.repo.user_media_usage(owner).await?;
+            if used.saturating_add(incoming) > self.config.per_user_bytes {
+                return Err(MediaError::QuotaExceeded {
+                    limit: self.config.per_user_bytes,
+                    used,
+                });
+            }
+        }
+        let (_, used) = self.repo.total_media_usage().await?;
+        if used.saturating_add(incoming) > self.config.global_bytes {
+            return Err(MediaError::QuotaExceeded {
+                limit: self.config.global_bytes,
+                used,
+            });
+        }
+        Ok(())
+    }
+
+    /// The stored media usage of one user: (asset count, bytes)
+    /// (v0.11.0, operator/self visibility).
+    pub async fn user_usage(&self, user_id: UserId) -> Result<(u64, u64), MediaError> {
+        Ok(self.repo.user_media_usage(user_id).await?)
+    }
+
+    /// The global stored media usage: (asset count, bytes) (v0.11.0).
+    pub async fn total_usage(&self) -> Result<(u64, u64), MediaError> {
+        Ok(self.repo.total_media_usage().await?)
+    }
+
+    /// The heaviest media owners: (user id, asset count, bytes),
+    /// descending by bytes, capped at `limit` (v0.11.0, moderator
+    /// visibility).
+    pub async fn top_users(&self, limit: u32) -> Result<Vec<(UserId, u64, u64)>, MediaError> {
+        Ok(self.repo.list_media_usage_by_owner(limit.min(100)).await?)
     }
 
     async fn store_blobs(

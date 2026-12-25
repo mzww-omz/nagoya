@@ -890,6 +890,22 @@ pub trait MediaRepository: Send + Sync {
         beatmapset_ids: &[u64],
     ) -> Result<std::collections::HashMap<u64, MediaId>, StorageError>;
 
+    /// Stored media usage of one owner: (asset count, total bytes).
+    /// v0.11.0 quota accounting.
+    async fn user_media_usage(&self, owner_id: UserId) -> Result<(u64, u64), StorageError>;
+
+    /// Global stored media usage: (asset count, total bytes).
+    /// v0.11.0 quota accounting.
+    async fn total_media_usage(&self) -> Result<(u64, u64), StorageError>;
+
+    /// The heaviest media owners: (user id, asset count, bytes),
+    /// descending by bytes, capped at `limit` (v0.11.0 operator
+    /// visibility).
+    async fn list_media_usage_by_owner(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<(UserId, u64, u64)>, StorageError>;
+
     /// Attach or replace a beatmapset cover reference. Returns the previous
     /// media ID when one existed.
     async fn set_beatmap_cover(

@@ -851,10 +851,7 @@ pub async fn put_preferences(
                 prefs.notify_social = enabled;
             }
             "profile_visibility" => {
-                let Some(parsed) = value
-                    .as_str()
-                    .and_then(nagoya_domain::Visibility::parse)
-                else {
+                let Some(parsed) = value.as_str().and_then(nagoya_domain::Visibility::parse) else {
                     return error_response(
                         StatusCode::UNPROCESSABLE_ENTITY,
                         "profile_visibility must be one of: public, friends, private",
@@ -875,9 +872,7 @@ pub async fn put_preferences(
                 prefs.presence_visibility = parsed;
             }
             "pm_permissions" => {
-                let Some(parsed) = value
-                    .as_str()
-                    .and_then(nagoya_domain::PmPermission::parse)
+                let Some(parsed) = value.as_str().and_then(nagoya_domain::PmPermission::parse)
                 else {
                     return error_response(
                         StatusCode::UNPROCESSABLE_ENTITY,
@@ -911,7 +906,10 @@ pub async fn put_preferences(
         Ok(()) => (StatusCode::OK, axum::Json(preferences_json(&prefs))).into_response(),
         Err(err) => {
             warn!(%err, "preferences save failed");
-            error_response(StatusCode::INTERNAL_SERVER_ERROR, "failed to save preferences")
+            error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to save preferences",
+            )
         }
     }
 }
