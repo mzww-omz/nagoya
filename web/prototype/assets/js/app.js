@@ -1,5 +1,6 @@
 import {
   beatmaps,
+  galleryTabs,
   pagination,
   players,
   scores,
@@ -7,29 +8,51 @@ import {
 } from './fixtures.js';
 import {
   beatmapCard,
+  galleryTabsHtml,
   icon,
   modeTabsHtml,
   navHtml,
-  pageHeaderHtml,
   paginationHtml,
   rankingRows,
   scoreRow,
   sectionTabsHtml
 } from './components.js';
 
-const THEME_COLORS = {
-  home: '#9488e0',
-  beatmaps: '#5b9fe0',
-  rankings: '#5cba8a',
-  community: '#d9a05b',
-  help: '#d98492'
-};
-
 const state = {
   theme: 'beatmaps',
   page: pagination.currentPage,
-  lastPage: pagination.lastPage
+  lastPage: pagination.lastPage,
+  galleryTab: 'navigation'
 };
+
+function applyTheme(key) {
+  if (!themes[key]) return;
+  state.theme = key;
+  document.documentElement.dataset.theme = key;
+
+  document.querySelectorAll('[data-theme-key]').forEach((button) => {
+    const active = button.dataset.themeKey === key;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+
+  document.querySelectorAll('[data-nav-theme]').forEach((link) => {
+    const active = link.dataset.navTheme === key;
+    link.classList.toggle('is-active', active);
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+}
+
+function renderThemeSwitch() {
+  const host = document.getElementById('theme-switch');
+  if (!host) return;
+  host.innerHTML = `<span class="theme-switch__label">theme</span>${Object.entries(themes).map(([key, theme]) => `<button class="theme-btn${key === state.theme ? ' is-active' : ''}" type="button" aria-pressed="${key === state.theme}" aria-label="${theme.label} theme" title="${theme.label} theme" data-theme-key="${key}"><span class="theme-btn__dot" style="--swatch:hsl(${theme.hue} 80% 72%)" aria-hidden="true"></span><span class="theme-btn__label">${theme.label}</span></button>`).join('')}`;
+  host.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-theme-key]');
+    if (button) applyTheme(button.dataset.themeKey);
+  });
+}
 
 function renderNav() {
   const host = document.getElementById('nav-specimen');
@@ -68,29 +91,76 @@ function renderNav() {
     };
     navToggle.addEventListener('click', () => setOpen(mobilePanel.hidden));
     mobilePanel.addEventListener('click', (event) => {
-      if (event.target.closest('a')) setOpen(false);
+      if (event.target.closest('[data-nav-theme]')) setOpen(false);
     });
   }
+
+  host.querySelectorAll('[data-nav-theme]').forEach((link) => {
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      applyTheme(link.dataset.navTheme);
+    });
+  });
 }
 
-function renderThemeSwitch() {
-  const host = document.getElementById('theme-switch');
-  if (!host) return;
-  host.innerHTML = Object.entries(themes).map(([key, theme]) => `<button class="theme-btn${key === state.theme ? ' is-active' : ''}" type="button" aria-pressed="${key === state.theme}" data-theme-key="${key}"><span class="theme-btn__dot" style="--theme-color:${THEME_COLORS[key]}" aria-hidden="true"></span>${theme.label}</button>`).join('');
-  host.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-theme-key]');
-    if (!button) return;
-    state.theme = button.dataset.themeKey;
-    document.documentElement.dataset.theme = state.theme;
-    renderNav();
-    host.querySelectorAll('[data-theme-key]').forEach((item) => {
-      const active = item === button;
-      item.classList.toggle('is-active', active);
-      item.setAttribute('aria-pressed', String(active));
-    });
-    const header = document.getElementById('page-header-specimen');
-    if (header) header.innerHTML = pageHeaderHtml(state.theme);
+function setGalleryTab(id) {
+  if (!galleryTabs.some((tab) => tab.id === id)) return;
+  state.galleryTab = id;
+  document.querySelectorAll('[data-gallery-tab]').forEach((button) => {
+    const active = button.dataset.galleryTab === id;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-selected', String(active));
   });
+}
+
+function renderGalleryTabs() {
+  const host = document.getElementById('gallery-tabs');
+  if (!host) return;
+  host.innerHTML = galleryTabsHtml(state.galleryTab);
+
+  host.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-gallery-tab]');
+    if (!button) return;
+    const id = button.dataset.galleryTab;
+    setGalleryTab(id);
+    const target = document.getElementById(id);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  host.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const items = [...host.querySelectorAll('[data-gallery-tab]')];
+    const current = items.indexOf(document.activeElement);
+    if (current < 0) return;
+    event.preventDefault();
+    let next = current;
+    if (event.key === 'ArrowLeft') next = (current - 1 + items.length) % items.length;
+    if (event.key === 'ArrowRight') next = (current + 1) % items.length;
+    if (event.key === 'Home') next = 0;
+    if (event.key === 'End') next = items.length - 1;
+    items[next].focus();
+    items[next].click();
+  });
+
+  let ticking = false;
+  const updateFromScroll = () => {
+    ticking = false;
+    let current = 'navigation';
+    for (const tab of galleryTabs) {
+      const element = document.getElementById(tab.id);
+      if (!element) continue;
+      if (element.getBoundingClientRect().top <= 140) current = tab.id;
+    }
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) {
+      current = galleryTabs[galleryTabs.length - 1].id;
+    }
+    if (current !== state.galleryTab) setGalleryTab(current);
+  };
+  window.addEventListener('scroll', () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(updateFromScroll);
+  }, { passive: true });
 }
 
 function wireTablist(container) {
@@ -131,7 +201,7 @@ function renderPagination() {
 }
 
 function wirePagination() {
-  const stage = document.querySelector('.pagination-stage');
+  const stage = document.querySelector('.specimen--pagination');
   if (!stage) return;
   stage.addEventListener('click', (event) => {
     const button = event.target.closest('[data-page]');
@@ -145,12 +215,9 @@ function wirePagination() {
 
 function render() {
   document.documentElement.dataset.theme = state.theme;
-
-  renderNav();
-
-  const header = document.getElementById('page-header-specimen');
-  if (header) header.innerHTML = pageHeaderHtml(state.theme);
   renderThemeSwitch();
+  renderNav();
+  renderGalleryTabs();
 
   const tabs = document.getElementById('section-tabs-list');
   if (tabs) tabs.innerHTML = sectionTabsHtml('best');

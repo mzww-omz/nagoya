@@ -1,35 +1,32 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-25T08:45:00.000Z",
-  "title": "Design System: Nagoya UI Library",
+  "generatedAt": "2026-12-25T09:35:00.000Z",
+  "title": "Design System: Nagoya UI",
   "extensions": {
     "colorMeta": {
-      "page-ground": { "role": "neutral", "displayName": "Page Ground", "canonical": "#0f1218", "tonalRamp": ["#07090c", "#0f1218", "#151a22", "#1c222c", "#242b37", "#2e3644", "#3a4352", "#4b5668"] },
-      "surface-1": { "role": "neutral", "displayName": "Surface 1", "canonical": "#171b22", "tonalRamp": ["#0c0f13", "#171b22", "#1d222b", "#252b36", "#2e3542", "#394250", "#475161", "#586375"] },
-      "text-primary": { "role": "neutral", "displayName": "Text Primary", "canonical": "#e6eaf0", "tonalRamp": ["#1b1e24", "#343942", "#505663", "#6d7584", "#8d96a6", "#aeb7c6", "#d2d8e2", "#eef1f6"] },
-      "theme-beatmaps": { "role": "primary", "displayName": "Azure Beatmaps", "canonical": "#5b9fe0", "tonalRamp": ["#0d1c2b", "#17334d", "#234c72", "#31679a", "#4284c1", "#5b9fe0", "#8cbdee", "#c3ddf8"] },
-      "theme-rankings": { "role": "secondary", "displayName": "Rankings Jade", "canonical": "#5cba8a", "tonalRamp": ["#0d2118", "#183c2b", "#255b42", "#347d5b", "#48a176", "#5cba8a", "#8fd3b1", "#c5ecd9"] },
-      "theme-community": { "role": "secondary", "displayName": "Community Amber", "canonical": "#d9a05b", "tonalRamp": ["#2a1c0d", "#4b3217", "#704b22", "#986730", "#c28442", "#d9a05b", "#e7c18f", "#f5e1c6"] },
-      "theme-help": { "role": "secondary", "displayName": "Help Rose", "canonical": "#d98492", "tonalRamp": ["#2a1419", "#4c252e", "#733845", "#9b4d5e", "#c26478", "#d98492", "#e8acb5", "#f5d6db"] },
-      "theme-home": { "role": "secondary", "displayName": "Home Violet", "canonical": "#9488e0", "tonalRamp": ["#191630", "#2d2857", "#433b83", "#5b50ae", "#7669cc", "#9488e0", "#b9b1ee", "#dfdbf8"] }
+      "accent": { "role": "primary", "displayName": "Section Accent", "canonical": "hsl(var(--hue) 80% 72%)", "tonalRamp": ["hsl(var(--hue) 80% 30%)", "hsl(var(--hue) 80% 38%)", "hsl(var(--hue) 80% 46%)", "hsl(var(--hue) 80% 54%)", "hsl(var(--hue) 80% 62%)", "hsl(var(--hue) 80% 72%)", "hsl(var(--hue) 82% 82%)", "hsl(var(--hue) 82% 92%)"] },
+      "surface-panel": { "role": "neutral", "displayName": "Panel b5", "canonical": "hsl(var(--hue) 11% 15%)", "tonalRamp": ["hsl(var(--hue) 12% 8%)", "hsl(var(--hue) 12% 11%)", "hsl(var(--hue) 11% 15%)", "hsl(var(--hue) 11% 20%)", "hsl(var(--hue) 11% 25%)", "hsl(var(--hue) 12% 30%)", "hsl(var(--hue) 12% 38%)", "hsl(var(--hue) 14% 48%)"] },
+      "theme-header": { "role": "secondary", "displayName": "Header d4", "canonical": "hsl(var(--hue) 24% 21%)", "tonalRamp": ["hsl(var(--hue) 26% 10%)", "hsl(var(--hue) 24% 14%)", "hsl(var(--hue) 24% 18%)", "hsl(var(--hue) 24% 21%)", "hsl(var(--hue) 26% 26%)", "hsl(var(--hue) 26% 32%)", "hsl(var(--hue) 26% 39%)", "hsl(var(--hue) 28% 48%)"] },
+      "text-primary": { "role": "neutral", "displayName": "Tinted White c1", "canonical": "hsl(var(--hue) 35% 98%)", "tonalRamp": ["hsl(var(--hue) 20% 20%)", "hsl(var(--hue) 20% 34%)", "hsl(var(--hue) 22% 48%)", "hsl(var(--hue) 24% 62%)", "hsl(var(--hue) 26% 72%)", "hsl(var(--hue) 28% 82%)", "hsl(var(--hue) 30% 92%)", "hsl(var(--hue) 35% 98%)"] }
     },
     "typographyMeta": {
-      "page-title": { "displayName": "Page Title", "purpose": "Gallery heading only; compact 24px." },
-      "page-header-title": { "displayName": "Page Header Title", "purpose": "Section title inside the page header component." },
-      "section-title": { "displayName": "Section Title", "purpose": "Component section headings and card titles." },
-      "body": { "displayName": "Body", "purpose": "Supporting copy and metadata." },
-      "data": { "displayName": "Tabular Data", "purpose": "Rank, accuracy, pp, score, BPM and time with tabular figures." }
+      "brand-wordmark": { "displayName": "Brand wordmark", "purpose": "Lowercase nagoya wordmark next to N badge." },
+      "page-title": { "displayName": "Page title", "purpose": "Compact lowercase page header title." },
+      "section-title": { "displayName": "Section title", "purpose": "Component section and card headings." },
+      "body": { "displayName": "Body", "purpose": "Supporting copy, artists, mappers, metadata." }
     },
     "shadows": [
-      { "name": "user-menu", "value": "0 10px 24px rgba(0, 0, 0, 0.35)", "purpose": "Detached account menu above content." }
+      { "name": "header", "value": "0 10px 26px hsl(var(--hue) 30% 4% / 0.24)", "purpose": "Page header separation from the cover wash." },
+      { "name": "menu", "value": "0 12px 28px hsl(var(--hue) 30% 4% / 0.38)", "purpose": "Account dropdown and mobile panel." },
+      { "name": "card-hover", "value": "0 8px 18px hsl(var(--hue) 30% 4% / 0.28)", "purpose": "1px beatmap card lift on hover." }
     ],
     "motion": [
-      { "name": "state-fast", "value": "100ms ease", "purpose": "Hover, active and focus-adjacent colour transitions." },
-      { "name": "card-state", "value": "120ms ease", "purpose": "Beatmap card surface and border change." }
+      { "name": "state-fast", "value": "120ms ease", "purpose": "Hover, active and color transitions." },
+      { "name": "cover-zoom", "value": "260ms ease", "purpose": "Beatmap cover scale on hover." }
     ],
     "breakpoints": [
       { "name": "nav-collapse", "value": "960px" },
-      { "name": "tablet", "value": "720px" },
+      { "name": "tablet", "value": "760px" },
       { "name": "phone", "value": "520px" }
     ]
   },
@@ -38,90 +35,90 @@
       "name": "Global Navigation",
       "kind": "nav",
       "refersTo": "global-navigation",
-      "description": "Community task navigation with brand, search, notifications, account menu and mobile panel.",
-      "html": "<div class=\"ds-nav\"><span class=\"ds-brand\">NAGOYA</span><span class=\"ds-links\"><a class=\"is-active\">Beatmaps</a><a>Rankings</a><a>Community</a></span><span class=\"ds-user\">mizu</span></div>",
-      "css": ".ds-nav { display:flex; align-items:center; gap:18px; height:50px; padding:0 18px; background:#12161d; color:#e6eaf0; font:500 13px ui-sans-serif,system-ui,sans-serif; border-bottom:1px solid #29303b; } .ds-brand { font-weight:700; letter-spacing:.075em; font-size:13px; } .ds-links { display:flex; align-self:stretch; gap:2px; } .ds-links a { display:inline-flex; align-items:center; padding:0 10px; color:#aab4c3; font-size:13px; position:relative; text-decoration:none; } .ds-links a:hover { color:#e6eaf0; background:#1e232c; } .ds-links a.is-active { color:#e6eaf0; font-weight:600; } .ds-links a.is-active::after { content:''; position:absolute; left:10px; right:10px; bottom:0; height:2px; background:#5b9fe0; } .ds-user { margin-left:auto; font-size:12.5px; padding:6px 8px; border-radius:5px; background:#1e232c; }"
+      "description": "Transparent community navigation on a cover wash with original Nagoya badge, lowercase links, search, avatar menu and mobile panel.",
+      "html": "<div class=\"ds-nav\"><span class=\"ds-brand\"><span class=\"ds-mark\">N</span>nagoya</span><span class=\"ds-links\"><a>home</a><a class=\"is-active\">beatmaps</a><a>rankings</a></span><span class=\"ds-avatar\"></span></div>",
+      "css": ".ds-nav { display:flex; align-items:center; gap:20px; height:64px; padding:0 20px; color:#f8fafc; font:600 14.5px 'Quicksand',ui-rounded,system-ui,sans-serif; background:linear-gradient(180deg,#283b45,#191d1f); } .ds-brand { display:inline-flex; align-items:center; gap:10px; font-size:24px; font-weight:700; letter-spacing:-.02em; } .ds-mark { width:42px; height:42px; display:inline-flex; align-items:center; justify-content:center; border-radius:13px; background:rgba(255,255,255,.14); box-shadow:inset 0 0 0 2px rgba(255,255,255,.72); font-size:18px; font-weight:700; } .ds-links { display:flex; height:64px; gap:2px; } .ds-links a { position:relative; display:inline-flex; align-items:center; padding:0 11px; color:rgba(230,240,246,.78); text-decoration:none; } .ds-links a:hover { color:#f8fafc; } .ds-links a.is-active { color:#f8fafc; font-weight:700; } .ds-links a.is-active::after { content:''; position:absolute; left:11px; right:11px; bottom:8px; height:4px; border-radius:999px; background:#7ec7f1; } .ds-avatar { margin-left:auto; width:38px; height:38px; border-radius:50%; background:#3c6fa8; box-shadow:inset 0 0 0 2px rgba(255,255,255,.25); }"
     },
     {
       "name": "Page Header",
       "kind": "custom",
       "refersTo": "page-header",
-      "description": "Section-tinted title row using the cascading section token.",
-      "html": "<header class=\"ds-page-head\"><span class=\"ds-head-icon\">B</span><div><div class=\"ds-head-title\">Beatmaps</div><div class=\"ds-head-sub\">Browse ranked, loved and pending beatmapsets.</div></div><span class=\"ds-head-meta\">1,284 ranked sets</span></header>",
-      "css": ".ds-page-head { display:flex; align-items:center; gap:12px; min-height:64px; padding:14px 18px; background:#1a232e; border-bottom:1px solid #344b66; color:#e6eaf0; font-family:ui-sans-serif,system-ui,sans-serif; } .ds-head-icon { width:34px; height:34px; border-radius:7px; display:inline-flex; align-items:center; justify-content:center; background:#1f2c3d; border:1px solid #3b5270; color:#5b9fe0; font:650 13px ui-sans-serif,system-ui,sans-serif; } .ds-head-title { font-size:20px; font-weight:650; letter-spacing:-.015em; line-height:1.2; } .ds-head-sub { margin-top:2px; color:#aab4c3; font-size:12.5px; } .ds-head-meta { margin-left:auto; color:#aab4c3; font-size:12px; white-space:nowrap; }"
+      "description": "Theme-tinted title row with integrated section tabs and theme pills.",
+      "html": "<header class=\"ds-head\"><div class=\"ds-head-title\"><span class=\"ds-head-icon\"></span><strong>component gallery</strong><span class=\"ds-theme\">home · <b>beatmaps</b> · rankings</span></div><nav class=\"ds-head-tabs\"><a class=\"is-active\">navigation</a><a>page header</a><a>tabs</a><a>beatmap card</a></nav></header>",
+      "css": ".ds-head { border-radius:10px; overflow:hidden; background:#293942; color:#f8fafc; font-family:'Quicksand',ui-rounded,system-ui,sans-serif; box-shadow:0 10px 26px rgba(8,15,18,.24); } .ds-head-title { display:flex; align-items:center; gap:12px; min-height:58px; padding:0 22px; } .ds-head-icon { width:24px; height:24px; border-radius:7px; background:rgba(255,255,255,.16); } .ds-head-title strong { font-size:21px; font-weight:600; letter-spacing:-.01em; } .ds-theme { margin-left:auto; font-size:12.5px; font-weight:600; color:#b2c6d2; } .ds-theme b { padding:5px 9px; border-radius:999px; background:rgba(255,255,255,.16); color:#f8fafc; } .ds-head-tabs { display:flex; gap:20px; min-height:46px; padding:0 22px; background:#314754; align-items:stretch; } .ds-head-tabs a { position:relative; display:inline-flex; align-items:center; color:#c9dae3; font-size:14px; font-weight:600; text-decoration:none; } .ds-head-tabs a.is-active { color:#f8fafc; font-weight:700; } .ds-head-tabs a.is-active::after { content:''; position:absolute; left:0; right:0; bottom:4px; height:4px; border-radius:999px; background:#7ec7f1; }"
     },
     {
       "name": "Section Tabs",
       "kind": "nav",
-      "refersTo": "tabs-active",
-      "description": "Underline tabs for sections with optional counts and section-colour indicator.",
-      "html": "<div class=\"ds-tabs\" role=\"tablist\"><button class=\"is-active\" role=\"tab\" aria-selected=\"true\">Top plays <span>100</span></button><button role=\"tab\" aria-selected=\"false\">Recent <span>50</span></button><button role=\"tab\" aria-selected=\"false\">Firsts <span>12</span></button></div>",
-      "css": ".ds-tabs { display:flex; gap:18px; border-bottom:1px solid #29303b; font-family:ui-sans-serif,system-ui,sans-serif; } .ds-tabs button { position:relative; border:0; background:transparent; padding:6px 0 9px; color:#8b96a8; font:500 13px ui-sans-serif,system-ui,sans-serif; cursor:pointer; } .ds-tabs button span { font-size:11px; color:#8b96a8; } .ds-tabs button:hover { color:#e6eaf0; } .ds-tabs button.is-active { color:#e6eaf0; font-weight:600; } .ds-tabs button.is-active span { color:#aab4c3; } .ds-tabs button.is-active::after { content:''; position:absolute; left:0; right:0; bottom:-1px; height:2px; background:#5b9fe0; } .ds-tabs button:focus-visible { outline:2px solid #5b9fe0; outline-offset:2px; }"
+      "refersTo": "header-tab-active",
+      "description": "Underline tabs with plain counts and borderless ruleset pills.",
+      "html": "<div class=\"ds-tabs\"><button class=\"is-active\">Top plays <span>100</span></button><button>Recent <span>50</span></button><button>Firsts <span>12</span></button></div>",
+      "css": ".ds-tabs { display:flex; gap:20px; padding:12px 16px; border-radius:10px; background:#2d3439; border-bottom:1px solid rgba(160,195,210,.18); font-family:'Quicksand',ui-rounded,system-ui,sans-serif; } .ds-tabs button { position:relative; border:0; background:transparent; padding:2px 0 10px; color:#b2c6d2; font:600 13px 'Quicksand',ui-rounded,system-ui,sans-serif; cursor:pointer; } .ds-tabs button span { margin-left:5px; font-size:11.5px; font-weight:500; color:#aebac2; } .ds-tabs button:hover { color:#f8fafc; } .ds-tabs button.is-active { color:#f8fafc; font-weight:700; } .ds-tabs button.is-active::after { content:''; position:absolute; left:0; right:0; bottom:-1px; height:4px; border-radius:999px; background:#7ec7f1; }"
     },
     {
       "name": "Beatmap Card",
       "kind": "card",
       "refersTo": "beatmap-card",
-      "description": "Metadata-led beatmap card with difficulty spectrum dots, status and difficulty badges.",
-      "html": "<article class=\"ds-map\"><div class=\"ds-map-preview\"><span>osu!</span><span class=\"ds-dots\"><i></i><i></i><i></i><i></i></span><small>2.1–6.9★</small></div><div class=\"ds-map-body\"><div class=\"ds-map-top\"><span class=\"ds-status\">Ranked</span><span>174 BPM · 3:42</span></div><h3>Signal Bloom</h3><p>Kite Theory · mapped by hana</p><div class=\"ds-map-diffs\"><span>2.14★ Easy</span><span>4.82★ Hard</span><span>5.61★ Insane</span><span>6.93★ Expert</span></div></div></article>",
-      "css": ".ds-map { display:grid; grid-template-columns:114px minmax(0,1fr); background:#1e232c; border:1px solid #29303b; border-radius:6px; overflow:hidden; color:#e6eaf0; font-family:ui-sans-serif,system-ui,sans-serif; } .ds-map-preview { display:flex; flex-direction:column; justify-content:space-between; padding:10px; background:#171b22; border-right:1px solid #29303b; color:#aab4c3; font-size:11px; } .ds-dots { display:flex; gap:3px; } .ds-dots i { width:6px; height:12px; border-radius:999px; background:#7fca86; } .ds-dots i:nth-child(1) { background:#6ba7e8; } .ds-dots i:nth-child(3) { background:#dfc35f; } .ds-dots i:nth-child(4) { background:#e38a62; } .ds-map-preview small { color:#8b96a8; font-size:11px; } .ds-map-body { padding:10px 12px; min-width:0; } .ds-map-top { display:flex; justify-content:space-between; gap:8px; font-size:11px; color:#8b96a8; } .ds-status { color:#7fca86; font-weight:600; letter-spacing:.035em; text-transform:uppercase; } .ds-map h3 { margin:5px 0 0; font-size:15px; font-weight:650; letter-spacing:-.01em; } .ds-map p { margin:1px 0 0; color:#aab4c3; font-size:12px; } .ds-map-diffs { display:flex; flex-wrap:wrap; gap:4px; padding-top:8px; } .ds-map-diffs span { padding:2px 5px; border:1px solid #344b66; border-radius:4px; background:#1b2a3a; color:#5b9fe0; font-size:11px; font-weight:600; } .ds-map:hover { background:#262c37; border-color:#3a4352; } .ds-map:focus-visible { outline:2px solid #5b9fe0; outline-offset:2px; }"
+      "description": "Cover-led compact card with blurred cover bleed, title/artist/mapper hierarchy, status pill, mode and difficulty dots.",
+      "html": "<article class=\"ds-map\"><div class=\"ds-map-cover\"></div><div class=\"ds-map-body\"><div><h3>Stillwater</h3><p class=\"artist\">by Kite Theory</p><p class=\"mapper\">mapped by hana</p></div><div class=\"ds-map-meta\"><span class=\"status\">Ranked</span><span class=\"mode\">◎</span><span class=\"dots\"><i></i><i></i><i></i><i></i></span></div></div></article>",
+      "css": ".ds-map { display:grid; grid-template-columns:106px minmax(0,1fr); min-height:106px; border-radius:10px; overflow:hidden; background:linear-gradient(90deg,#293e49,#242f36); color:#f8fafc; font-family:'Quicksand',ui-rounded,system-ui,sans-serif; } .ds-map-cover { background:linear-gradient(135deg,#6b9f8a,#7b6ea8 55%,#c9b27c); } .ds-map-body { display:flex; flex-direction:column; justify-content:space-between; padding:10px 12px; } .ds-map h3 { margin:0; font-size:16px; font-weight:700; } .ds-map p { margin:2px 0 0; } .artist { color:#e5ecf0; font-size:13px; font-weight:600; } .mapper { color:#b2c6d2; font-size:12px; font-weight:500; } .ds-map-meta { display:flex; align-items:center; gap:8px; } .status { padding:2px 8px; border-radius:999px; background:#9ee65a; color:#17200c; font-size:10.5px; font-weight:700; letter-spacing:.035em; text-transform:uppercase; } .mode { color:#e5ecf0; font-size:15px; } .dots { display:flex; gap:3px; } .dots i { width:6px; height:12px; border-radius:999px; background:#5a9ff0; } .dots i:nth-child(2) { background:#7fd873; } .dots i:nth-child(3) { background:#e7cf62; } .dots i:nth-child(4) { background:#f09a67; } .ds-map:hover { transform:translateY(-1px); box-shadow:0 8px 18px rgba(8,15,18,.28); }"
     },
     {
       "name": "Ranking Row",
       "kind": "custom",
-      "refersTo": "tabular-row",
-      "description": "Dense standings row with rank, player, secondary stats and emphasised sorted performance.",
-      "html": "<table class=\"ds-rank\"><thead><tr><th>Rank</th><th>Player</th><th class=\"r\">Accuracy</th><th class=\"r\">Play count</th><th class=\"r sorted\">Performance ↓</th></tr></thead><tbody><tr><td>1</td><td><span class=\"ds-flag\"></span>sora <small>JP</small></td><td class=\"r\">99.08%</td><td class=\"r\">24,180</td><td class=\"r sorted\">11,284<span>pp</span></td></tr><tr><td>2</td><td><span class=\"ds-flag g\"></span>kuro <small>KR</small></td><td class=\"r\">98.84%</td><td class=\"r\">20,310</td><td class=\"r sorted\">10,712<span>pp</span></td></tr></tbody></table>",
-      "css": ".ds-rank { width:100%; border-collapse:collapse; color:#e6eaf0; font:500 12.5px ui-sans-serif,system-ui,sans-serif; } .ds-rank th { padding:9px 12px; border-bottom:1px solid #29303b; color:#8b96a8; font-size:11px; font-weight:600; letter-spacing:.045em; text-align:left; text-transform:uppercase; } .ds-rank th.r, .ds-rank td.r { text-align:right; } .ds-rank th.sorted { color:#e6eaf0; box-shadow:inset 0 -2px 0 #5b9fe0; } .ds-rank td { padding:8px 12px; border-bottom:1px solid #29303b; color:#aab4c3; font-variant-numeric:tabular-nums; } .ds-rank td.sorted { color:#e6eaf0; font-weight:600; } .ds-rank td.sorted span { margin-left:2px; color:#8b96a8; font-size:11px; font-weight:400; } .ds-rank td:nth-child(2) { color:#e6eaf0; font-size:13px; font-weight:600; } .ds-rank small { color:#8b96a8; font-size:11px; font-weight:400; margin-left:4px; } .ds-flag { display:inline-block; width:20px; height:20px; border-radius:6px; background:#2a3a52; border:1px solid #3a5a82; vertical-align:-5px; margin-right:6px; } .ds-flag.g { background:#243b31; border-color:#356150; } .ds-rank tr:hover td { background:#1e232c; }"
+      "refersTo": "ranking-row",
+      "description": "Individually rounded row with flag, avatar, player name, muted secondary numbers and emphasised performance pp.",
+      "html": "<div class=\"ds-rank\"><span>#1</span><span class=\"player\"><i class=\"flag\"></i><i class=\"avatar\"></i><b>sora</b></span><span class=\"muted\">99.08%</span><span class=\"muted\">24,180</span><span class=\"muted\">19,420,880</span><span class=\"pp\">11,284 <small>pp</small></span></div>",
+      "css": ".ds-rank { display:grid; grid-template-columns:40px minmax(150px,1fr) 90px 90px 110px 90px; align-items:center; gap:8px; padding:9px 14px; border-radius:8px; background:#2d3439; color:#f8fafc; font:600 12.5px 'Quicksand',ui-rounded,system-ui,sans-serif; } .ds-rank:hover { background:#394247; } .ds-rank>span:not(.player):not(.pp) { color:#b2c6d2; text-align:right; } .ds-rank>span:first-child { text-align:left; } .player { display:inline-flex; align-items:center; gap:8px; } .flag { width:21px; height:16px; border-radius:2.5px; background:#fff; box-shadow:inset 0 0 0 4px #bc002d; } .avatar { width:26px; height:26px; border-radius:50%; background:#2f6f9f; } .player b { font-size:13px; font-weight:700; } .pp { color:#f8fafc; font-size:13.5px; font-weight:700; text-align:right; } .pp small { color:#c9dae3; font-size:11px; font-weight:600; }"
     },
     {
       "name": "Score Row",
       "kind": "custom",
-      "refersTo": "tabular-row",
-      "description": "Grade tile, beatmap identity, mods and accuracy/pp metrics.",
-      "html": "<article class=\"ds-score\"><span class=\"ds-grade\">S</span><div class=\"ds-score-main\"><div class=\"ds-score-title\">Signal Bloom <span>[Expert]</span></div><div class=\"ds-score-sub\">6.93★ <b class=\"m\">HD</b><b class=\"m\">HR</b> · 2 days ago</div></div><div class=\"ds-score-metrics\"><div><strong>98.71%</strong><small>Accuracy</small></div><div><strong>312pp</strong><small>Performance</small></div></div></article>",
-      "css": ".ds-score { display:grid; grid-template-columns:34px minmax(0,1fr) auto; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid #29303b; color:#e6eaf0; font-family:ui-sans-serif,system-ui,sans-serif; } .ds-grade { width:32px; height:32px; display:inline-flex; align-items:center; justify-content:center; border-radius:6px; border:1px solid #3d737b; background:#1e3138; color:#5ec8d8; font-size:14px; font-weight:700; } .ds-score-title { font-size:13.5px; font-weight:600; } .ds-score-title span { color:#e38a62; font-weight:500; } .ds-score-sub { display:flex; align-items:center; gap:6px; margin-top:3px; color:#8b96a8; font-size:11.5px; } .ds-score-sub b.m { padding:2px 4px; border:1px solid #6a4030; border-radius:4px; background:#3a2924; color:#e38a62; font-size:11px; } .ds-score-metrics { display:flex; gap:18px; } .ds-score-metrics div { display:flex; flex-direction:column; align-items:flex-end; } .ds-score-metrics strong { font-size:12.5px; font-weight:600; font-variant-numeric:tabular-nums; } .ds-score-metrics div:last-child strong { font-size:14px; font-weight:650; } .ds-score-metrics small { margin-top:1px; color:#8b96a8; font-size:11px; } .ds-score:hover { background:#1e232c; }"
+      "refersTo": "score-row",
+      "description": "Segmented horizontal score band with original grade medal, difficulty, artist, mods, accuracy and pp.",
+      "html": "<article class=\"ds-score\"><span class=\"grade\">S</span><div class=\"main\"><strong>Stillwater <span>[Expert]</span></strong><small>Kite Theory · 2 days ago</small></div><div class=\"mods\"><b>HD</b><b>HR</b></div><div class=\"stats\"><span>98.71%</span><strong>312<small>pp</small></strong></div></article>",
+      "css": ".ds-score { display:grid; grid-template-columns:64px minmax(0,1fr) auto auto; align-items:center; min-height:62px; border-radius:10px; overflow:hidden; background:#394247; color:#f8fafc; font-family:'Quicksand',ui-rounded,system-ui,sans-serif; } .grade { align-self:stretch; display:flex; align-items:center; justify-content:center; } .grade { font-size:0; } .grade::before { content:'S'; display:inline-flex; align-items:center; justify-content:center; width:42px; height:42px; border-radius:50%; background:#53cfdf; color:#102125; font-size:21px; font-weight:700; box-shadow:0 2px 4px rgba(8,15,18,.32); } .main { padding:8px 12px 8px 2px; } .main strong { display:block; font-size:14px; font-weight:700; } .main strong span { color:#a8d8f5; font-weight:600; } .main small { display:block; margin-top:2px; color:#b2c6d2; font-size:12px; font-weight:500; } .mods { align-self:stretch; display:flex; align-items:center; gap:4px; padding:0 12px; background:#434f56; } .mods b { display:inline-flex; align-items:center; justify-content:center; min-width:28px; height:24px; border-radius:7px; background:#f29a6a; color:#161a1c; font-size:11px; font-weight:700; } .mods b:last-child { background:#f29a6a; } .stats { align-self:stretch; display:flex; align-items:center; gap:16px; padding:0 16px; background:#434f56; } .stats span { color:#c9dae3; font-size:13px; font-weight:600; } .stats strong { color:#bee3f9; font-size:17px; font-weight:700; } .stats small { margin-left:1px; color:#c9dae3; font-size:11px; font-weight:600; } .ds-score:hover { background:#434f56; } .ds-score:hover .mods, .ds-score:hover .stats { background:#394247; }"
     },
     {
       "name": "Pagination",
       "kind": "custom",
-      "refersTo": "pagination-button",
-      "description": "Numbered pagination with Previous/Next quick buttons and section-tinted active page.",
-      "html": "<nav class=\"ds-pagination\"><button>‹ Previous</button><div><button>1</button><button>2</button><button class=\"is-active\" aria-current=\"page\">3</button><button>4</button><span>…</span><button>12</button></div><button>Next ›</button></nav>",
-      "css": ".ds-pagination { display:flex; align-items:center; justify-content:center; gap:5px; flex-wrap:wrap; font-family:ui-sans-serif,system-ui,sans-serif; } .ds-pagination div { display:flex; align-items:center; gap:4px; } .ds-pagination button { min-width:30px; height:30px; padding:0 8px; border:1px solid transparent; border-radius:4px; background:transparent; color:#aab4c3; font:500 12.5px ui-sans-serif,system-ui,sans-serif; cursor:pointer; } .ds-pagination button:hover { background:#1e232c; color:#e6eaf0; } .ds-pagination > button { border-color:#29303b; background:#1e232c; } .ds-pagination button.is-active { border-color:#3b5f86; background:#1d3044; color:#e6eaf0; font-weight:650; } .ds-pagination span { display:inline-flex; align-items:center; justify-content:center; width:22px; height:30px; color:#8b96a8; font-size:12px; }"
+      "refersTo": "pagination-active",
+      "description": "Soft pill controls with accent active page and distinct disabled quick buttons.",
+      "html": "<nav class=\"ds-pagination\"><button class=\"quick\">‹ prev</button><button>1</button><button>2</button><button class=\"is-active\" aria-current=\"page\">3</button><button>4</button><span>…</span><button>12</button><button class=\"quick\">next ›</button></nav>",
+      "css": ".ds-pagination { display:flex; align-items:center; justify-content:center; gap:4px; padding:16px; border-radius:10px; background:#2d3439; font-family:'Quicksand',ui-rounded,system-ui,sans-serif; } .ds-pagination button { min-width:34px; height:34px; padding:0 10px; border:0; border-radius:999px; background:transparent; color:#c9dae3; font:600 13px 'Quicksand',ui-rounded,system-ui,sans-serif; cursor:pointer; } .ds-pagination button:hover { background:rgba(200,225,235,.12); color:#f8fafc; } .ds-pagination .quick { padding:0 12px; background:#434f56; } .ds-pagination .quick:hover { background:#55646d; } .ds-pagination .is-active { background:#7ec7f1; color:#191d1f; font-weight:700; box-shadow:0 2px 8px rgba(80,170,230,.24); } .ds-pagination span { width:24px; text-align:center; color:#b2c6d2; font-size:13px; }"
     }
   ],
   "narrative": {
-    "northStar": "The Player's Control Surface",
-    "overview": "The library is a dark, low-saturation interface for competitive rhythm-game data. It borrows osu!web's operating logic — section hue set at the page level, layered neutral surfaces, compact type, rules instead of floating cards, and rows that prioritise comparison — without copying its branding or visual assets. Nagoya's own system keeps everything compact and content-first: a small system sans, one cascading section accent, and gameplay colours that only appear where they carry meaning. The component gallery is a review instrument, not a product page. It shows the seven components on a neutral dark ground, with one factual heading and no campaign concept. Beatmap cards use mode and difficulty-spectrum metadata instead of invented cover art. Player avatars are small procedural marks, not illustrations or initials.",
+    "northStar": "The Same Club, Different Room",
+    "overview": "Nagoya's UI follows osu!web's operating model closely because community members already know it: a global task bar over a full-width atmospheric wash, a compact theme-tinted page header with integrated section tabs, tinted content blocks, cover-led beatmap cards, dense rounded ranking rows, compact played-score bands and soft pagination. Nagoya's own identity comes from its rounded-square N badge and nagoya wordmark, Quicksand typography, original grade medals, original line icons and small illustrated player avatars. The key system decision is full theme inheritance. Each section supplies a single hue; every surface, text tint, header block, hover state, active indicator and control is derived from that hue using the same HSL roles. The page is never a neutral near-black shell with one coloured accent. Switching from beatmaps (202) to rankings (140) or community (328) changes the whole room while gameplay colours stay fixed and meaningful.",
     "keyCharacteristics": [
-      "Low-saturation slate surfaces from #0f1218 to #2f3643.",
-      "One cascading --section accent, recoloured by section theme.",
-      "Compact UI sans typography; tabular numerals for all changing figures.",
-      "Gameplay colours reserved for difficulty, grade, mods, status and ruleset.",
-      "Restrained 1px borders, 4–8px radii and flat surfaces at rest.",
-      "Rows and cards built for scanning, not for decoration."
+      "One --hue per section drives the complete surface and text family.",
+      "Layered tinted HSL surfaces b6–b1 and stronger header tints d4/d3.",
+      "Friendly rounded Quicksand typography, 11.5–24px, no uppercase table headers, no monospace decoration.",
+      "Large, crisp authorized cover art with blurred cover bleed behind card text.",
+      "Gameplay colours reserved for status, difficulty, grade and mods.",
+      "Soft 6–10px radii, pill controls, shadow only on floating layers and menus."
     ],
     "rules": [
-      { "name": "The Section-Only Accent Rule", "body": "--section may colour section identity, active states and pagination. It never colours gameplay data.", "section": "colors" },
-      { "name": "The Gameplay Colour Rule", "body": "Difficulty, grade, mod and status colours are assigned by value or category only. They are never used as decoration.", "section": "colors" },
-      { "name": "The Numerals Rule", "body": "Every changing number uses tabular figures. Rank, accuracy, pp, score, BPM and time align without jitter.", "section": "typography" }
+      { "name": "The Full-Inheritance Rule", "body": "A theme changes surfaces, text tints, interactive backgrounds and accents together. Never leave components on one shared neutral grey while only swapping the accent.", "section": "colors" },
+      { "name": "The Gameplay-Only Rule", "body": "Status, difficulty, grade and mod colours never stand in for section decoration.", "section": "colors" },
+      { "name": "The No-Costume Rule", "body": "No monospace, no uppercase table headers, no letterspaced micro-labels except mandatory compact status pills.", "section": "typography" }
     ],
     "dos": [
-      "Do keep surfaces low-saturation and layered from #0f1218 to #2f3643.",
-      "Do set section identity through the single --section token.",
-      "Do reserve gameplay colours for difficulty, grade, mods, status and mode.",
-      "Do use tabular numerals for every changing figure and keep text ≥11px.",
-      "Do keep rows compact, aligned and easy to scan.",
-      "Do label synthetic fixtures and keep non-navigating review links clear."
+      "Do derive every surface, text tint and interactive background from the section hue.",
+      "Do use Quicksand consistently at 500–700 weights and 11.5px or larger.",
+      "Do lead beatmap cards with authorized cover artwork and keep metadata hierarchy title → artist → mapper.",
+      "Do use flags, avatars, status pills, difficulty dots and grade medals as meaningful gameplay indicators.",
+      "Do keep rows soft, individually spaced and free of visible grid borders.",
+      "Do credit every external asset and keep synthetic fixtures labelled."
     ],
     "donts": [
-      "Don't use cream/beige backgrounds, neon editorial styling, brutalism or oversized headlines.",
-      "Don't add marketing heroes, promotional copy, slogans or brand campaigns.",
-      "Don't add decorative waveforms, decorative numbering, artificial album artwork, monospace decoration or invented gimmicks.",
-      "Don't overuse badges, nested cards, gradients, glows or heavy shadows.",
-      "Don't imitate osu!web's exact interface or copy its assets, colours or fonts.",
-      "Don't show favourites, audio previews, chat, medals, rank history or other features Nagoya's API does not expose."
+      "Don't leave components on a shared near-black neutral grey across section themes.",
+      "Don't add decorative waveforms, numbering, artificial album artwork, invented mascots or unrelated visual philosophies.",
+      "Don't use uppercase table headers, monospace decoration, enterprise outlined controls or excessive labels.",
+      "Don't duplicate difficulty information in beatmap cards or show raw stat labels inside every score row.",
+      "Don't imitate osu!web's logo, pink brand, fonts, rank SVGs, cover images or exact interface.",
+      "Don't proceed to homepage or full-site implementation before approval."
     ]
   }
 }

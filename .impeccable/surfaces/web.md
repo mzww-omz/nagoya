@@ -5,49 +5,43 @@ primary_target: "web"
 related_targets: []
 ---
 
-# Surface brief — Nagoya component library review build
+# Surface brief — Nagoya UI component gallery (reference-driven revision)
 
-- **Scope:** one static page in `web/prototype/` displaying seven shared
-  components together: global navigation, page header, section tabs, beatmap
-  card, ranking row, score row, pagination.
-- **Mode:** Operate. This is a working UI library for players scanning
-  standings, scores and beatmap metadata; component clarity outranks
-  expression.
-- **Out of scope:** homepage, marketing copy, brand campaigns, additional
-  pages, backend integration, production SvelteKit migration.
-- **Audience and job:** Nagoya players and community members using the site
-  on desktop or phone. They compare dense numbers, switch sections and
-  rulesets, scan beatmap metadata and move through result pages.
-- **Pinned direction:** the owner rejected the previous Beat Sheet prototype
-  and specified a return to osu!web source-level research: dark,
-  low-saturation surfaces, section-specific color themes, compact typography,
-  familiar community navigation, reusable components, content-oriented
-  layouts, restrained borders and meaningful gameplay colors.
-- **Constraints:** synthetic fixtures only; original code, icons and avatar
-  marks; no copied upstream assets; no artificial cover artwork; no
-  decorative waveforms, numbering, monospace decoration, oversized headlines,
-  cream backgrounds, neon editorial styling or SaaS dashboards.
-- **Memorable moment:** switching the section theme retints the page header,
-  navigation underline, tabs, sorted column and pagination together while
-  gameplay colors (difficulty, grade, mods, status) stay fixed.
-- **Unresolved decisions:** owner visual review of the seven-component
-  gallery; remaining pages and backend wiring wait for approval.
+- **Scope:** one static page in `web/prototype/` showing seven components:
+  global navigation, page header, section tabs, beatmap card, ranking row,
+  score row, pagination.
+- **Mode:** Operate. Community members scan beatmaps, rankings and scores;
+  familiarity and clarity outrank novelty.
+- **Pinned direction:** osu!web is the primary design reference. Follow its
+  established principles closely: friendly rounded type, hue-derived
+  contextual theming, layered tinted surfaces, compact density, soft shapes,
+  expressive gameplay indicators, minimal visible borders, natural states.
+  Keep original Nagoya branding, assets and styling; no upstream assets.
+- **Constraints:** synthetic fixtures only; no homepage, promotional copy,
+  brand campaign, backend connectivity or production migration; review and
+  approval before further work.
+- **Memorable moment:** one theme switch retints every surface, text tint,
+  hover, header, card, row and control across five section themes while
+  gameplay colours (status, difficulty, grade, mods) remain fixed.
+- **Unresolved decisions:** owner visual approval of the seven-component
+  gallery; remaining pages and backend work wait.
 
 ## Direction contract
 
-THESIS: A practical dark rhythm-game UI library: low-saturation layered
-slate surfaces, compact system sans type, content-first rows and cards, and
-section accent colors driven from one cascading theme variable. OWN-WORLD:
-`#0f1218` page, `#171b22`/`#1e232c`/`#262c37` layered surfaces, `#29303b`
-rules, `#e6eaf0`/`#aab4c3`/`#8691a3` text, muted section accents (violet
-home, azure beatmaps, jade rankings, amber community, rose help), gameplay
-semantics for difficulty, grade, mods and status, no shadows except menus.
-STORY: the visitor can identify navigation, the current section, the active
-tab, a beatmap's difficulty range, where a player ranks, how a score
-performed and where they are in a list without reading instructions. FIRST
-VIEWPORT: compact gallery bar, short factual library heading, then the global
-navigation specimen in its stage, followed by the page header with a section
-theme switch. FORM: user-pinned direction; no concept roll. FINISH:
-unreviewed and undocumented is unfinished; this build ends with the finish
-review, the verdict, DESIGN.md, and every shipping raster carrying its
-provenance.
+THESIS: A familiar rhythm-game community UI, not a novel dashboard: osu!web's
+hue-driven theming, compact density, soft rounded components and gameplay
+indicators translated into Nagoya's own mark, Quicksand type, original grade
+medals, avatars and credited CC0 cover art. OWN-WORLD: one `--hue` per theme
+generates page `b6` through raised `b1` surfaces, `d4`/`d3` header blocks,
+`c1`/`l1`/`l2` hue-tinted text and `h1`/`h1-soft` accents; Quicksand 500–700;
+10px cards and rows, pill controls; cover-led beatmap cards with blurred
+cover bleed; bright semantic status/mod/grade/difficulty colours. STORY: a
+player recognises the site immediately, reads beatmaps, ranks and scores at a
+glance, and feels each section's identity across the whole page. FIRST
+VIEWPORT: full-width blurred cover wash behind transparent navigation with
+the rounded-square N badge and lowercase `nagoya` wordmark; below it a
+compact `d4`/`d3` header block titled `component gallery` with five theme
+pills and integrated component tabs, overlapping the wash. FORM: user-pinned
+reference-driven direction; no concept roll. FINISH: unreviewed and
+undocumented is unfinished; this build ends with the finish review, the
+verdict, DESIGN.md, and every shipping raster carrying its provenance.

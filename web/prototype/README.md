@@ -1,6 +1,8 @@
-# Nagoya UI Library — component review build
+# Nagoya UI — reference-driven component gallery
 
-Standalone component gallery for the seven shared components in scope:
+A single static gallery for the seven in-scope components, revised to follow
+osu!web's established design principles closely while keeping Nagoya's own
+brand and assets:
 
 1. Global navigation
 2. Page header
@@ -10,13 +12,9 @@ Standalone component gallery for the seven shared components in scope:
 6. Score row
 7. Pagination
 
-This replaces the rejected "Beat Sheet" direction entirely. It is a
-**visual review build**, not a homepage, campaign or site redesign. No
-backend calls, no production SvelteKit changes, and all names, beatmaps,
-scores and counts are **synthetic fixtures**.
-
-The existing `web/src/` API client, auth logic, models and routes are
-untouched.
+This is a visual review build only. No homepage, promotional copy, backend
+connection or production route migration. All names, scores, beatmaps and
+counts are synthetic fixtures.
 
 ## Run locally
 
@@ -27,78 +25,86 @@ cd web/prototype
 
 Open <http://127.0.0.1:4173/>.
 
-No install step, new dependency, API proxy or backend is required. The page
-uses only system UI fonts and inline original SVG icons/avatar marks; there
-are no external assets or font requests.
+No install step or new dependency is required. Quicksand is self-hosted; all
+other assets are local.
 
-## What the gallery demonstrates
+## Page structure
 
-- **Global navigation** — 50px desktop bar with task links, search button,
-  notification icon, account menu and a separate mobile panel.
-- **Page header** — compact section-tinted row driven by `--section`. The
-  section theme switch (Home, Beatmaps, Rankings, Community, Help) retints
-  the page header, active navigation item, tab underline, sorted column and
-  active pagination page together.
-- **Section tabs** — underline tabs with optional counts and compact ruleset
-  tabs (osu!, taiko, catch, mania). Click and arrow keys operate both.
-- **Beatmap card** — metadata-led card with mode, difficulty-spectrum dots,
-  status, BPM/length, title, artist/mapper and difficulty badges. No cover
-  artwork is invented.
-- **Ranking row** — dense standings row in a table with rank, procedural
-  avatar, player, country code, accuracy, play count, ranked score and
-  emphasised performance pp. Secondary columns hide on phones.
-- **Score row** — grade tile, beatmap/difficulty, mode, stars, mod chips,
-  date, accuracy and pp; failed play shows a `Failed` result label.
-- **Pagination** — full Previous/page-numbers/Next control and a compact
-  `Page N of M` variant. Both stay in sync when clicked.
+- The **global navigation** sits transparent on a full-width cover-art wash
+  at the top of the page, with the original rounded-square N badge and
+  lowercase `nagoya` wordmark.
+- The **page header** is a compact `d4`/`d3` theme block directly below,
+  with a lowercase `component gallery` title, five-theme switcher and the
+  integrated **section tabs** for the seven components.
+- The **content panel** (`b5`) contains the remaining demonstrations:
+  underline tabs with counts + ruleset tabs, four cover-led beatmap cards,
+  the ranking table, four score rows and pagination.
+- The theme switcher retints the **entire page**: nav wash, page header, tab
+  bar, content panel, cards, ranking rows, score rows and pagination. Five
+  themes: home (262), beatmaps (202), rankings (140), community (328) and
+  help (38).
+- Clicking a link in the global navigation also switches the active section
+  and preview theme (links are specimen controls in this build).
+- Header tabs scroll to sections; page-header tabs use mouse, ArrowLeft/
+  ArrowRight/Home/End; pagination updates both full and compact variants;
+  the account menu and mobile navigation open and close with Escape.
 
-Review links in the navigation and account menu are intentionally
-non-navigating in this build.
+## Assets and credits
 
-## Design and research
+See [`assets/CREDITS.md`](assets/CREDITS.md).
 
-- Source-level osu!web study and mapping to these components:
-  [`docs/research/web-design-direction.md`](../../docs/research/web-design-direction.md)
-- Proposed token system: [`DESIGN.md`](../../DESIGN.md)
-- Surface brief: `.impeccable/surfaces/web.md`
-- Design sidecar: `.impeccable/design.json`
+- Cover art: four **public-domain / CC0** works from the Art Institute of
+  Chicago (Monet, Hokusai, Degas), downloaded at 600px and mapped to
+  synthetic beatmapsets.
+- Flags: `lipis/flag-icons` (MIT).
+- Typography: **Quicksand** variable (SIL OFL 1.1), self-hosted Latin WOFF2.
+- Original: Nagoya N badge, interface icons, grade medals and six player
+  avatar illustrations.
 
-The reference clone is outside the repository; no upstream source, CSS,
-image, icon, logo, font or asset is copied.
+No upstream osu!web code, font, icon, logo, image or stylesheet is copied.
 
 ## Files
 
-- `index.html` — component gallery page
-- `assets/css/app.css` — tokens and component styles
-- `assets/js/fixtures.js` — synthetic data
-- `assets/js/components.js` — component render functions and inline icons
-- `assets/js/app.js` — rendering and interactions
-- `assets/img/favicon.svg` — simple Nagoya N mark
-- `screenshots/` — real-browser captures (desktop, mobile, states)
+- `index.html` — gallery shell, cover wash, page header, sections
+- `assets/css/app.css` — hue-derived theme tokens and component styles
+- `assets/js/fixtures.js` — synthetic beatmaps, players, scores, themes
+- `assets/js/components.js` — render functions, inline icons, grade medals
+- `assets/js/app.js` — theme switching, nav, tabs, pagination, scroll spy
+- `assets/img/covers/` — CC0 cover artwork + credits
+- `assets/img/flags/` — MIT flag SVGs + license
+- `assets/img/avatars/` — original avatar SVGs
+- `assets/fonts/` — Quicksand WOFF2 + OFL license
+- `screenshots/` — real-browser captures
 
-## Verification
+## Screenshots and verification
 
-Chromium (Playwright) captures in `screenshots/`:
+Captured with Chromium/Playwright at 1440×900 and 390×844:
 
-- `gallery-desktop.png` (1440×900 full page)
-- `gallery-mobile.png` (390×844 full page)
-- `states/rankings-theme.png` (Rankings section theme active)
-- `states/user-menu.png`
-- `states/mobile-nav.png`
-- `states/pagination-page5.png`
+- `gallery-desktop.png`, `gallery-mobile.png`
+- `themes/home-desktop.png`, `beatmaps-desktop.png`,
+  `rankings-desktop.png`, `community-desktop.png`, `help-desktop.png`
+- `themes/beatmaps-mobile.png`, `rankings-mobile.png`
+- `states/user-menu.png`, `mobile-nav.png`, `pagination-page5.png`,
+  `beatmap-card-hover.png`, `ranking-row-hover.png`, `score-row-hover.png`
 
-Checks performed:
+Checks run:
 
-- No console or page errors; no failed resources; no broken images.
-- No page-level horizontal overflow at 1440, 1280, 1024, 768 or 390px.
-- 25 interaction/layout assertions passing (theme switch across nav/header/
-  token, tab click + arrow keys, ruleset tabs, user menu/Escape, pagination
-  page/next/compact sync, mobile nav, mobile ranking table fit).
-- Impeccable detector: only the intentional `cramped-padding` warning on
-  edge-to-edge table/list stages remains.
+- 27 interaction/layout assertions passing: five themes change hue and all
+  sampled surface families; gallery tab click + scroll; section tabs click +
+  arrow keys; ruleset tabs; account menu/Escape; pagination page/next/compact
+  sync; mobile nav theme switching; no overflow at 1440, 1280, 1024, 768 or
+  390px; mobile rankings, beatmap cards and score rows fit.
+- No console, page or request errors; all images loaded; Quicksand loaded.
+- Contrast checked across all five hue families.
+- Impeccable detector on `web/prototype`: 0 findings.
+- Existing SvelteKit check remains untouched and clean (`npm run check`).
 
-## Scope gate
+## References
 
-Only these seven components are implemented. Do not add a homepage,
-promotional copy, additional pages, backend integration or production
-migrations until the owner reviews and approves this component direction.
+- Source-level study and decisions:
+  [`docs/research/web-design-direction.md`](../../docs/research/web-design-direction.md)
+- Design system: [`DESIGN.md`](../../DESIGN.md)
+- Surface brief: `.impeccable/surfaces/web.md`
+
+The previous "Beat Sheet" and neutral-dashboard directions are discarded and
+not present in this build.

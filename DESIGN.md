@@ -1,337 +1,333 @@
 ---
-name: Nagoya UI Library
-description: Dark, low-saturation rhythm-game community components with section themes and gameplay colors.
+name: Nagoya UI — osu!web-informed component system
+description: A friendly, theme-inheriting rhythm-game community UI built around one section hue and rounded Quicksand typography.
 colors:
-  page-ground: "#0f1218"
-  shell: "#12161d"
-  surface-1: "#171b22"
-  surface-2: "#1e232c"
-  surface-3: "#262c37"
-  surface-4: "#2f3643"
-  border: "#29303b"
-  border-strong: "#3a4352"
-  text-primary: "#e6eaf0"
-  text-secondary: "#aab4c3"
-  text-tertiary: "#8b96a8"
-  theme-home: "#9488e0"
-  theme-beatmaps: "#5b9fe0"
-  theme-rankings: "#5cba8a"
-  theme-community: "#d9a05b"
-  theme-help: "#d98492"
-  diff-easy: "#6ba7e8"
-  diff-normal: "#62c1c9"
-  diff-hard: "#7fca86"
-  diff-insane: "#dfc35f"
-  diff-expert: "#e38a62"
-  diff-expert-plus: "#de7784"
-  diff-extreme: "#ad86dd"
-  grade-ss: "#e9c46a"
-  grade-s: "#5ec8d8"
-  grade-a: "#7ac77a"
-  grade-f: "#9aa4b5"
-  status-ranked: "#7fca86"
-  status-loved: "#d98492"
-  mod-increase: "#e38a62"
-  mod-reduce: "#7fca86"
-  mod-auto: "#6ba7e8"
+  page-ground: "#191d1f"
+  surface-panel: "#22272a"
+  surface-row: "#2d3439"
+  surface-control: "#394247"
+  surface-card: "#434f56"
+  theme-header: "#293942"
+  theme-tabbar: "#314754"
+  accent: "#7ec7f1"
+  accent-soft: "#bee3f9"
+  text-primary: "#f8fafc"
+  text-secondary: "#e5ecf0"
+  text-light: "#c9dae3"
+  text-muted: "#b2c6d2"
+  text-faint: "#9bb2bf"
+  status-ranked: "#9ee65a"
+  status-loved: "#ff8fc4"
+  status-qualified: "#66d3ff"
+  status-pending: "#ffb45e"
+  grade-ss: "#f2c94c"
+  grade-s: "#53cfdf"
+  grade-a: "#8bd36f"
+  grade-b: "#e8c455"
+  grade-c: "#ee9862"
+  grade-d: "#e7737c"
+  grade-f: "#8b96a8"
 typography:
   page-title:
-    fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
-    fontSize: "24px"
-    fontWeight: 650
-    lineHeight: 1.2
-    letterSpacing: "-0.015em"
-  page-header-title:
-    fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
-    fontSize: "20px"
-    fontWeight: 650
-    lineHeight: 1.2
-    letterSpacing: "-0.015em"
-  section-title:
-    fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
-    fontSize: "15px"
-    fontWeight: 650
-    lineHeight: 1.3
-  body:
-    fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
-    fontSize: "13px"
-    fontWeight: 400
-    lineHeight: 1.45
-  ui-control:
-    fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
-    fontSize: "12.5px"
-    fontWeight: 500
-    lineHeight: 1.2
-  data:
-    fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
-    fontSize: "12.5px"
+    fontFamily: "Quicksand, ui-rounded, SF Pro Rounded, Segoe UI, system-ui, sans-serif"
+    fontSize: "21px"
     fontWeight: 600
     lineHeight: 1.2
-    fontFeature: "tnum"
-  meta:
-    fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
-    fontSize: "11px"
+    letterSpacing: "-0.01em"
+  brand-wordmark:
+    fontFamily: "Quicksand, ui-rounded, SF Pro Rounded, Segoe UI, system-ui, sans-serif"
+    fontSize: "24px"
+    fontWeight: 700
+    lineHeight: 1
+    letterSpacing: "-0.02em"
+  section-title:
+    fontFamily: "Quicksand, ui-rounded, SF Pro Rounded, Segoe UI, system-ui, sans-serif"
+    fontSize: "16px"
+    fontWeight: 700
+    lineHeight: 1.3
+  body:
+    fontFamily: "Quicksand, ui-rounded, SF Pro Rounded, Segoe UI, system-ui, sans-serif"
+    fontSize: "14px"
     fontWeight: 500
+    lineHeight: 1.5
+  navigation:
+    fontFamily: "Quicksand, ui-rounded, SF Pro Rounded, Segoe UI, system-ui, sans-serif"
+    fontSize: "14.5px"
+    fontWeight: 600
+    lineHeight: 1.2
+  meta:
+    fontFamily: "Quicksand, ui-rounded, SF Pro Rounded, Segoe UI, system-ui, sans-serif"
+    fontSize: "11.5px"
+    fontWeight: 600
     lineHeight: 1.3
 rounded:
-  sm: "4px"
-  md: "6px"
-  lg: "8px"
+  sm: "6px"
+  md: "8px"
+  lg: "10px"
+  pill: "999px"
 spacing:
   xs: "4px"
   sm: "8px"
   md: "12px"
-  lg: "18px"
-  xl: "24px"
-  xxl: "38px"
+  lg: "16px"
+  xl: "22px"
+  xxl: "30px"
 components:
   global-navigation:
-    backgroundColor: "{colors.shell}"
-    textColor: "{colors.text-primary}"
-    height: "50px"
-    padding: "0 18px"
-  page-header:
-    backgroundColor: "color-mix(in srgb, {colors.theme-beatmaps} 10%, {colors.surface-1})"
-    textColor: "{colors.text-primary}"
-    padding: "14px 18px"
-    size: "34px"
-  tabs-active:
     backgroundColor: "transparent"
     textColor: "{colors.text-primary}"
-    padding: "6px 0 9px"
+    height: "64px"
+  page-header:
+    backgroundColor: "{colors.theme-header}"
+    textColor: "{colors.text-primary}"
+    rounded: "{rounded.lg}"
+  header-tab-active:
+    backgroundColor: "transparent"
+    textColor: "{colors.text-primary}"
+    padding: "11px 0 12px"
   beatmap-card:
-    backgroundColor: "{colors.surface-2}"
+    backgroundColor: "{colors.surface-card}"
+    textColor: "{colors.text-primary}"
+    rounded: "{rounded.lg}"
+    height: "106px"
+  ranking-row:
+    backgroundColor: "{colors.surface-row}"
     textColor: "{colors.text-primary}"
     rounded: "{rounded.md}"
-    padding: "10px 12px"
-  tabular-row:
-    backgroundColor: "transparent"
+    padding: "9px 12px"
+  score-row:
+    backgroundColor: "{colors.surface-control}"
     textColor: "{colors.text-primary}"
-    padding: "8px 12px"
-  pagination-button:
-    backgroundColor: "{colors.surface-2}"
-    textColor: "{colors.text-secondary}"
-    rounded: "{rounded.sm}"
-    size: "30px"
+    rounded: "{rounded.lg}"
+    height: "62px"
+  pagination-active:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.page-ground}"
+    rounded: "{rounded.pill}"
+    size: "34px"
 ---
 
-# Design System: Nagoya UI Library
+# Design System: Nagoya UI
 
-> **Status:** review build, awaiting owner approval. Scope is limited to seven
-> components in `web/prototype/`. No homepage, backend integration or
-> production page migration.
+> **Status:** seven-component review build, awaiting visual approval. No
+> homepage, backend integration or production page migration.
 
 ## Overview
 
-**Creative North Star: "The Player's Control Surface"**
+**Creative North Star: "The Same Club, Different Room"**
 
-The library is a dark, low-saturation interface for competitive rhythm-game
-data. It borrows osu!web's operating logic — section hue set at the page
-level, layered neutral surfaces, compact type, rules instead of floating cards,
-and rows that prioritise comparison — without copying its branding or visual
-assets. Nagoya's own system keeps everything compact and content-first: a
-small system sans, one cascading section accent, and gameplay colours that
-only appear where they carry meaning.
+Nagoya's UI follows osu!web's operating model closely because community
+members already know it: a global task bar over a full-width atmospheric wash,
+a compact theme-tinted page header with integrated section tabs, tinted
+content blocks, cover-led beatmap cards, dense rounded ranking rows, compact
+played-score bands and soft pagination. Nagoya's own identity comes from its
+rounded-square N badge and `nagoya` wordmark, Quicksand typography, original
+grade medals, original line icons and small illustrated player avatars.
 
-The component gallery is a review instrument, not a product page. It shows the
-seven components on a neutral dark ground, with one factual heading and no
-campaign concept. Beatmap cards use mode and difficulty-spectrum metadata
-instead of invented cover art. Player avatars are small procedural marks, not
-illustrations or initials.
+The key system decision is **full theme inheritance**. Each section supplies a
+single hue; every surface, text tint, header block, hover state, active
+indicator and control is derived from that hue using the same HSL roles. The
+page is never a neutral near-black shell with one coloured accent. Switching
+from beatmaps (202) to rankings (140) or community (328) changes the whole
+room while gameplay colours stay fixed and meaningful.
 
 **Key Characteristics:**
-- Low-saturation slate surfaces from `#0f1218` to `#2f3643`.
-- One cascading `--section` accent, recoloured by section theme.
-- Compact UI sans typography; tabular numerals for all changing figures.
-- Gameplay colours reserved for difficulty, grade, mods, status and ruleset.
-- Restrained 1px borders, 4–8px radii and flat surfaces at rest.
-- Rows and cards built for scanning, not for decoration.
+- One `--hue` per section drives the complete surface and text family.
+- Layered tinted HSL surfaces `b6`–`b1` and stronger header tints `d4`/`d3`.
+- Friendly rounded Quicksand typography, 11.5–24px, with no uppercase table
+  headers and no monospace decoration.
+- Large, crisp authorized cover art with blurred cover bleed behind card text.
+- Gameplay colours reserved for status, difficulty, grade and mods.
+- Soft 6–10px radii, pill controls, shadow only on floating layers and menus.
 
 ## Colors
 
-The surface ladder is neutral and cool. Section accents are muted enough to
-sit beside gameplay colours without competing; each has at least 5.6:1
-contrast on `surface-1`.
+All neutrals are generated from `--hue`. The default Beatmaps theme (202)
+values are shown in the token frontmatter; Home is 262, Rankings 140,
+Community 328 and Help 38.
 
 ### Primary
-- **Azure Beatmaps** (`#5b9fe0`): default section theme for the review build.
-- **Aubergine Slate** (`#171b22`): primary component surface; `#1e232c` and
-  `#262c37` step up for cards, rows on hover and controls.
+- **Section Accent (`h1`)** (`hsl(var(--hue) 80% 72%)`, default `#7ec7f1`):
+  active underlines, active page pill, grade-free gameplay accents and focus
+  outlines.
+- **Soft Accent (`h1-soft`)** (`hsl(var(--hue) 82% 86%)`, default `#bee3f9`):
+  pp values and active ruleset icons on dark surfaces, where the stronger
+  accent would lose contrast.
 
-### Secondary
-- **Home Violet** (`#9488e0`): Home section theme.
-- **Rankings Jade** (`#5cba8a`): Rankings section theme and Ranked status.
-- **Community Amber** (`#d9a05b`): Community section theme and Pending status.
-- **Help Rose** (`#d98492`): Help section theme and Loved status.
+### Secondary — section hue family
+Each theme derives the same family from its own hue:
+`b6 12% 11%` page, `b5 11% 15%` content panel, `b4 11% 20%` rows,
+`b3 11% 25%` hover/score band, `b2 12% 30%` card/score right segment,
+`b1 12% 38%` quick hover; `d4 24% 21%` page header, `d3 26% 26%` tab bar.
+Text also inherits the hue: `c1 35% 98%`, `c2 28% 92%`, `l1 32% 84%`,
+`l2 26% 76%`, `l3 22% 68%`, `f1 14% 72%`.
 
 ### Gameplay
-- **Difficulty spectrum:** easy blue `#6ba7e8`, normal cyan `#62c1c9`, hard
-  green `#7fca86`, insane yellow `#dfc35f`, expert orange `#e38a62`,
-  expert+ red `#de7784`, extreme purple `#ad86dd`.
-- **Grades:** SS gold `#e9c46a`, S cyan `#5ec8d8`, A green `#7ac77a`, B yellow
-  `#e6c15a`, C orange `#e08b5a`, D red `#d96b6b`, F gray `#9aa4b5`.
-- **Mods:** difficulty increase `#e38a62`, reduction `#7fca86`, automation
-  `#6ba7e8`, other `#ad86dd`.
+- **Beatmap status:** Ranked `#9ee65a`, Loved `#ff8fc4`, Qualified `#66d3ff`,
+  Pending `#ffb45e`, WIP `#b79cf2`, Graveyard `#9aa4b5`; dark text sits on a
+  bright pill, as in osu!web status/rank tokens.
+- **Difficulty spectrum:** `#5a9ff0`, `#56c8e6`, `#7fd873`, `#e7cf62`,
+  `#f09a67`, `#e87588`, `#b77dd6`. Used for beatmap dots and score difficulty
+  text; text is mixed 50% toward white for contrast on dark surfaces.
+- **Grades:** SS gold `#f2c94c`, S cyan `#53cfdf`, A green `#8bd36f`,
+  B yellow `#e8c455`, C orange `#ee9862`, D coral `#e7737c`, F gray
+  `#8b96a8`.
+- **Mods:** increase `#f29a6a`, reduce `#8bd36f`, automation `#66c8ee`,
+  other `#b79cf2`; chips use the colour as fill with dark text.
 
-### Neutral
-- **Page ground** (`#0f1218`), **shell** (`#12161d`), **surface 1–4**
-  (`#171b22`, `#1e232c`, `#262c37`, `#2f3643`).
-- **Borders** (`#29303b`, strong `#3a4352`); **text** (`#e6eaf0`, `#aab4c3`,
-  `#8b96a8`).
+**The Full-Inheritance Rule.** A theme changes surfaces, text tints,
+interactive backgrounds and accents together. Never leave components on one
+shared neutral grey while only swapping the accent.
 
-**The Section-Only Accent Rule.** `--section` may colour section identity,
-active states and pagination. It never colours gameplay data.
-
-**The Gameplay Colour Rule.** Difficulty, grade, mod and status colours are
-assigned by value or category only. They are never used as decoration.
+**The Gameplay-Only Rule.** Status, difficulty, grade and mod colours never
+stand in for section decoration.
 
 ## Typography
 
-**Display Font:** none; headings use the same system sans at 20–24px.
-**Body Font:** `ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
-Roboto, "Helvetica Neue", Arial, sans-serif`.
-**Label/Mono Font:** no monospace family; tabular data uses the UI sans with
-`font-variant-numeric: tabular-nums`.
+**Display / Body / Label Font:** **Quicksand** (variable 400–700), self-hosted
+from the Latin WOFF2 subset, licensed under SIL OFL 1.1
+(`assets/fonts/OFL-Quicksand.txt`). Fallbacks: `ui-rounded`,
+`SF Pro Rounded`, `Segoe UI`, system-ui, sans-serif. No second family and no
+monospace.
 
-**Character:** compact, neutral and familiar, like a game utility or community
-site rather than an editorial layout. Hierarchy comes from weight (500/600/650)
-and small size steps, not from display faces.
+**Character:** rounded geometric terminals and open counters give the
+interface the friendly game-community voice of osu!web's Torus stack while
+staying independently licensed. Quicksand also appears in osu!web's locale
+font stack as its Vietnamese fallback.
 
 ### Hierarchy
-- **Page title** (650, 24px, 1.2, -0.015em): gallery heading only.
-- **Page header title** (650, 20px, 1.2, -0.015em): section title in the page
-  header component.
-- **Section title** (650, 15px, 1.3): component section headings and card
-  titles (13–15px).
-- **Body** (400–500, 13px, 1.45): descriptions, metadata and links.
-- **Control** (500–600, 12.5px): navigation, tabs and buttons.
-- **Meta** (500, 11px): counts, table headings, timestamps and labels. Never
-  smaller than 11px.
+- **Brand wordmark** (700, 24px, -0.02em): lowercase `nagoya`.
+- **Page title** (600, 21px, 1.2): lowercase `component gallery`.
+- **Section / card title** (700, 15–16px): lowercase section names, beatmap
+  titles.
+- **Navigation / tabs** (600–700, 14–14.5px): lowercase task labels.
+- **Body** (500–600, 13–14px): artist, mapper, notes and supporting copy.
+- **Meta** (600, 11.5px): table headings, counts, dates and tags. Table
+  headings use title case (`Accuracy`, `Play count`, `Ranked score`,
+  `Performance`), never uppercase.
 
-**The Numerals Rule.** Every changing number uses tabular figures. Rank,
-accuracy, pp, score, BPM and time align without jitter.
+**The No-Costume Rule.** No monospace, no uppercase table headers, no
+letterspaced micro-labels except mandatory compact status pills.
 
 ## Layout
 
-The review page is a single column in a 1180px shell with 20px gutters (14px
-on phones). A compact 44px library bar holds anchor links to the seven
-sections; each section has a short heading row and a dark stage. Stages are
-flush for full-width components (navigation, page header, ranking table,
-score list) and padded for grouped specimens.
+The page is one centred 1160px frame with 20px gutters (14px on phones).
 
-- **Global navigation:** 50px bar; brand left, task links next, search,
-  notification, user menu and mobile toggle right.
-- **Page header:** 64px min-height row with 34px section icon, title/subtitle
-  and right meta. One `--section` token retints the header, active nav,
-  tabs, sorted column and pagination together.
-- **Section tabs:** underline row with counts; ruleset tabs are a compact
-  segmented alternative.
-- **Beatmap card:** two-column grid of cards; each card is 114px preview plus
-  flexible body.
-- **Ranking row:** table with rank, player, accuracy, play count, ranked
-  score, performance. Secondary and ranked-score columns hide on phones.
-- **Score row:** 34px grade tile, flexible identity block, metrics group.
-- **Pagination:** centred page buttons with Previous/Next; compact variant
-  shows `Page N of M`.
+- **Top hero:** full-width band with four cover artworks blurred, theme-tinted
+  and faded into `b6`; 64px navigation sits transparent over it; the page
+  header overlaps the band bottom by 22px.
+- **Page header:** two rows — 58px title row (icon, title, theme switch) and
+  46px integrated tab bar — sharing a 10px-rounded `d4`/`d3` block.
+- **Content panel:** separate 10px-rounded `b5` block 6px below the header;
+  five sections separated by 24px of space and a faint hue-tinted hairline.
+- **Beatmap cards:** two-column grid on desktop, single column below 960px;
+  `106px` cover + flexible text, `10px` radius, `10px` gap.
+- **Ranking table:** full-width, separate rows with `4px` vertical spacing,
+  no grid borders; three secondary columns drop below 760px.
+- **Score list:** `6px` gap; each row is a 62px three-part band (grade/main +
+  mods + stats), restacking below 760px.
+- **Tabs and pagination:** sit in `b4` rounded specimen panels.
 
 ## Elevation & Depth
 
-Flat at rest. Depth comes from the four-step surface ladder and 1px borders.
-No shadows on cards, rows, navigation or buttons. The only shadow is on the
-account dropdown menu, where layering needs separation from content beneath.
+Flat surfaces at rest; depth comes from the hue-tinted surface ladder,
+cover-image bleed behind beatmap text, and soft elliptical shadows only on
+true floating layers. Cards lift by 1px on hover; menu uses a soft shadow.
 
 ### Shadow Vocabulary
-- **User menu** (`0 10px 24px rgba(0, 0, 0, 0.35)`): floating account menu.
+- **Page header** (`0 10px 26px hsl(var(--hue) 30% 4% / 0.24)`): separation
+  from the hero wash.
+- **Menu** (`0 12px 28px hsl(var(--hue) 30% 4% / 0.38)`): account dropdown.
+- **Beatmap card hover** (`0 8px 18px hsl(var(--hue) 30% 4% / 0.28)`): 1px
+  lift with cover zoom.
 
 ## Shapes
 
-Small radii only: 4px for badges, chips and pagination buttons; 6px for
-cards, grade tiles, avatar tiles and menus; 8px for stages. Borders are 1px
-`#29303b`, strengthening to `#3a4352` on hover or active controls. No pill
-overuse: difficulty and mod chips use 4px corners, not rounded capsules.
-Difficulty dots are 6×12px capsules, borrowed from osu!web's compact
-beatmap-dot convention.
+Soft and rounded: 6px for small tokens, 8px for ranking rows and row ends,
+10px for cards, score rows, page header/panel and the overlay specimen, and
+999px for pills (status, mods, pagination, ruleset tabs). Avatars are full
+circles; flags are 2.5px-rounded rectangles. No visible card borders; shape
+and tonal contrast do the separation.
 
 ## Components
 
 ### Global navigation
-- **Shape:** 50px full-width shell bar, 1px bottom rule.
-- **Brand:** 24px rounded-square mark with a simple N stroke, plus `NAGOYA`
-  wordmark.
-- **Links:** Home, Beatmaps, Rankings, Community, Help at 13px; active item
-  gets a 2px bottom bar in the current section colour; hover fills surface 2.
-- **Search:** compact 30px field-like button with icon and `/` hint.
-- **Account:** 24px procedural avatar, username, chevron, dropdown menu;
-  notification icon; mobile menu below 960px.
+Transparent 64px navigation on the cover wash: rounded-square N badge (44px)
+plus lowercase `nagoya` wordmark; lowercase links home, beatmaps, rankings,
+community, help at 14.5px 600; active link white with a 4px `h1` rounded
+underline; icon-only search and bell buttons; 38px circular account avatar
+with a dropdown menu; dedicated mobile panel below 960px. Clicking a nav
+link switches the active section and theme (specimen links).
 
 ### Page header
-- **Shape:** full-width section-tinted row, 1px section-tinted bottom rule.
-- **Content:** 34px icon tile, 20px title, 12.5px subtitle, right-aligned
-  12px meta.
-- **Theming:** section theme is set on `<html data-theme="…">`; the five
-  themes are Home, Beatmaps, Rankings, Community and Help.
+`d4` title row with a 26px outline icon, lowercase 21px title and a theme
+switch of five hue pills (labels hide on small screens, dots remain with
+accessible names). `d3` tab bar integrates the seven component anchors:
+navigation, page header, tabs, beatmap card, ranking row, score row,
+pagination. Active tab is white 700 with a 4px `h1` bar; inactive tabs are
+`l1` (theme-tinted); hover previews the underline.
 
 ### Section tabs
-- **Underline tabs:** 13px text, muted inactive, text-primary active, 2px
-  section-colour underline, optional plain numeric count.
-- **Ruleset tabs:** 12.5px compact buttons with original line icons for osu!,
-  taiko, catch and mania; active state fills surface 2 and tints the icon with
-  the section colour.
-- **Keyboard:** left/right/Home/End roving focus.
+- **Header tabs:** integrated navigation above.
+- **Underline tabs:** 13px labels with plain numeric counts, 4px rounded
+  `h1` underline, b4 panel.
+- **Ruleset tabs:** borderless soft pills; active uses a translucent light
+  wash and `h1-soft` icon, inactive `l2`; hover soft wash. No outlined
+  segmented control.
 
 ### Beatmap card
-- **Structure:** 114px metadata preview (mode icon, vertical difficulty dots,
-  star range) plus body (status, BPM · length, title, artist · mapper,
-  difficulty badges).
-- **Status:** coloured dot + uppercase 11px label, not a pill badge.
-- **Difficulty badges:** 11px text, star value in difficulty colour, name in
-  text-secondary, tinted border/background from the difficulty colour.
-- **States:** surface 2 → surface 3 on hover; 2px section-colour focus ring.
+106px-tall rounded card: crisp 106px cover artwork on the left; blurred,
+darkened copy of the same cover behind the text with a theme-tinted gradient
+overlay. Body: 16px 700 title, 13px 600 `by artist`, 12px 500
+`mapped by mapper`; bottom row has bright status pill, mode icon and 6×12px
+difficulty dots coloured by star rating. No duplicate star labels or extra
+metadata. Hover brightens overlay and scales cover.
 
 ### Ranking row
-- **Columns:** rank (12px tabular), player (24px avatar, 13px name, 11px
-  country code), accuracy, play count, ranked score, performance.
-- **Sorted column:** header text brightens and gets a 2px section-colour
-  underline; performance values are 600 weight while other numbers are 500.
-- **Density:** 8px vertical cell padding; hover surface 2; 1px row rules.
-- **Responsive:** below 720px only rank, player and sorted performance stay
-  visible.
+Separate `b4` rows with 8px radius and 4px gaps; hover `b3`. Player cell:
+21×16 flag, 26px round avatar, 13px 700 username. Columns: `#rank`, player,
+accuracy, play count, ranked score, performance. Headers are 11.5px title
+case in `l2`; the sorted Performance header is white 700. Secondary numbers
+`l2`; performance `c1` 700 with small `pp`. Mobile keeps rank, player and
+performance only.
 
 ### Score row
-- **Structure:** 32px grade tile, title + `[Difficulty]` in difficulty colour,
-  subline with mode icon, star rating, mod chips and date, then accuracy and
-  pp metrics.
-- **Grade tile:** tinted background and border from the grade colour; dashed
-  border for failed F.
-- **Mods:** 18px-tall chips in semantics-based category colours.
-- **Failed plays:** dimmed title and a red `Failed` result label in the
-  performance slot instead of a pp number.
+62px rounded segmented band: 44px original grade medal (SS star/rosette,
+S circle, A shield, B diamond, C hexagon, D triangle, F broken ring), 14px
+title + `[Difficulty]` in lightened difficulty colour, 12px subline with mode
+icon, artist and date; mods as bright semantic chips with dark text; right
+`b2` block with 13px accuracy (`l1`) and 17px `h1-soft` pp. No metric labels.
+Failed row uses dashed F ring, dimmed title and a red `Failed` result.
 
 ### Pagination
-- **Full:** Previous/Next quick buttons (surface 2) plus numbered page buttons;
-  active page uses a section-tinted fill and border.
-- **Compact:** prev/next icon buttons around `Page N of M`.
-- **Algorithm:** mirrors osu!web's window: first page when useful, ±2 around
-  current, ellipses, last page. Disabled arrows drop to 38% opacity.
+Pill page buttons; active page filled with `h1` and dark `d6` text; quick
+prev/next pills on `b2`; disabled at 40% opacity with a faint neutral fill;
+hover adds a soft light wash. Compact variant shows `page N of M` between
+round icon buttons.
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** keep surfaces low-saturation and layered from `#0f1218` to `#2f3643`.
-- **Do** set section identity through the single `--section` token.
-- **Do** reserve gameplay colours for difficulty, grade, mods, status and mode.
-- **Do** use tabular numerals for every changing figure and keep text ≥11px.
-- **Do** keep rows compact, aligned and easy to scan.
-- **Do** label synthetic fixtures and keep non-navigating review links clear.
+- **Do** derive every surface, text tint and interactive background from the
+  section hue.
+- **Do** use Quicksand consistently at 500–700 weights and 11.5px or larger.
+- **Do** lead beatmap cards with authorized cover artwork and keep metadata
+  hierarchy title → artist → mapper.
+- **Do** use flags, avatars, status pills, difficulty dots and grade medals as
+  meaningful gameplay indicators.
+- **Do** keep rows soft, individually spaced and free of visible grid borders.
+- **Do** credit every external asset and keep synthetic fixtures labelled.
 
 ### Don't:
-- **Don't** use cream/beige backgrounds, neon editorial styling, brutalism or
-  oversized headlines.
-- **Don't** add marketing heroes, promotional copy, slogans or brand campaigns.
-- **Don't** add decorative waveforms, decorative numbering, artificial album
-  artwork, monospace decoration or invented gimmicks.
-- **Don't** overuse badges, nested cards, gradients, glows or heavy shadows.
-- **Don't** imitate osu!web's exact interface or copy its assets, colours or
-  fonts.
-- **Don't** show favourites, audio previews, chat, medals, rank history or
-  other features Nagoya's API does not expose.
+- **Don't** leave components on a shared near-black neutral grey across
+  section themes.
+- **Don't** add decorative waveforms, numbering, artificial album artwork,
+  invented mascots or unrelated visual philosophies.
+- **Don't** use uppercase table headers, monospace decoration, enterprise
+  outlined controls or excessive labels.
+- **Don't** duplicate difficulty information in beatmap cards or show raw
+  stat labels inside every score row.
+- **Don't** imitate osu!web's logo, pink brand, fonts, rank SVGs, cover images
+  or exact interface; Nagoya keeps its own mark, Quicksand, grade medals and
+  layout details.
+- **Don't** proceed to homepage or full-site implementation before approval.

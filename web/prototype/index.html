@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nagoya UI Library — Component Review</title>
-  <meta name="description" content="Seven shared components for Nagoya's web interface. Synthetic fixtures; visual review build.">
+  <title>nagoya · component gallery</title>
+  <meta name="description" content="Nagoya seven-component UI gallery. Synthetic fixtures; visual review build.">
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/css/app.css">
   <script type="module" src="assets/js/app.js"></script>
@@ -12,137 +12,116 @@
 <body>
   <a class="skip-link" href="#gallery">Skip to components</a>
 
-  <div class="library-bar">
-    <div class="library-bar__inner">
-      <span class="library-title">
-        <span class="library-title__mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none"><path d="M6 18V6l12 12V6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </span>
-        Nagoya UI Library
-      </span>
-      <nav class="library-nav" aria-label="Component sections">
-        <a href="#navigation">Navigation</a>
-        <a href="#page-header">Page header</a>
-        <a href="#section-tabs">Tabs</a>
-        <a href="#beatmap-card">Beatmap card</a>
-        <a href="#ranking-row">Ranking row</a>
-        <a href="#score-row">Score row</a>
-        <a href="#pagination">Pagination</a>
-      </nav>
+  <div class="nav-hero" id="navigation">
+    <div class="nav-hero__bg" aria-hidden="true">
+      <div class="nav-hero__art">
+        <img src="assets/img/covers/water-lilies.jpg" alt="">
+        <img src="assets/img/covers/normandy-train.jpg" alt="">
+        <img src="assets/img/covers/great-wave.jpg" alt="">
+        <img src="assets/img/covers/ballet.jpg" alt="">
+      </div>
+      <div class="nav-hero__tint"></div>
     </div>
+    <div class="nav-hero__inner" id="nav-specimen"></div>
   </div>
 
-  <main class="gallery" id="gallery">
-    <header class="gallery-intro">
-      <h1>Component library</h1>
-      <p>Seven shared components for Nagoya's web interface. All names, scores, beatmaps and counts on this page are synthetic fixtures for visual review; no backend or production routes are connected.</p>
-      <div class="gallery-meta">
-        <span>7 components</span>
-        <span>Dark surfaces</span>
-        <span>Section themes</span>
-        <span>Gameplay colors</span>
+  <div class="page-frame">
+    <header class="page-header" id="page-header">
+      <div class="page-header__title-row">
+        <span class="page-header__icon" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 9h8M8 12.5h8M8 16h4"/></svg>
+        </span>
+        <h1 class="page-header__title">component gallery</h1>
+        <div class="theme-switch" id="theme-switch" role="group" aria-label="Section theme"></div>
+      </div>
+      <div class="page-header__tabs-row">
+        <div class="header-tabs" id="gallery-tabs" role="tablist" aria-label="Library components"></div>
       </div>
     </header>
 
-    <section class="component-section" id="navigation" aria-labelledby="navigation-heading">
-      <div class="component-head">
-        <h2 id="navigation-heading">Global navigation</h2>
-        <span class="component-note">Desktop and mobile navigation; the active section follows the selected page theme. Links are non-navigating in this review build.</span>
-      </div>
-      <div class="stage stage--flush" id="nav-specimen"></div>
-    </section>
-
-    <section class="component-section" id="page-header" aria-labelledby="page-header-heading">
-      <div class="component-head">
-        <h2 id="page-header-heading">Page header</h2>
-        <span class="component-note">Section-tinted title row with icon, subtitle and meta. Switch the theme to review contextual theming.</span>
-      </div>
-      <div class="stage stage--flush">
-        <div class="stage-toolbar">
-          <span class="stage-toolbar__label">Section theme</span>
-          <div class="theme-switch" id="theme-switch" role="group" aria-label="Section theme"></div>
+    <main class="page-content" id="gallery">
+      <section class="gallery-section" id="section-tabs" aria-labelledby="section-tabs-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="section-tabs-heading">section tabs</h2>
+            <p>Underline tabs for page sections, plus compact ruleset tabs. Arrow keys move between tabs.</p>
+          </div>
         </div>
-        <div id="page-header-specimen"></div>
-      </div>
-    </section>
-
-    <section class="component-section" id="section-tabs" aria-labelledby="section-tabs-heading">
-      <div class="component-head">
-        <h2 id="section-tabs-heading">Section tabs</h2>
-        <span class="component-note">Underline tabs for page sections and compact ruleset tabs. Arrow keys move between tabs.</span>
-      </div>
-      <div class="stage stage--padded tabs-stage">
-        <div>
-          <span class="tabs-label">Underline tabs</span>
-          <div class="tabs" id="section-tabs-list" role="tablist" aria-label="Profile sections"></div>
+        <div class="specimen specimen--tabs">
+          <div>
+            <span class="specimen-label">underline tabs</span>
+            <div class="tabs" id="section-tabs-list" role="tablist" aria-label="Profile sections"></div>
+          </div>
+          <div>
+            <span class="specimen-label">ruleset tabs</span>
+            <div class="mode-tabs" id="mode-tabs" role="tablist" aria-label="Ruleset"></div>
+          </div>
         </div>
-        <div>
-          <span class="tabs-label">Ruleset tabs</span>
-          <div class="mode-tabs" id="mode-tabs" role="tablist" aria-label="Ruleset"></div>
-        </div>
-      </div>
-    </section>
+      </section>
 
-    <section class="component-section" id="beatmap-card" aria-labelledby="beatmap-card-heading">
-      <div class="component-head">
-        <h2 id="beatmap-card-heading">Beatmap card</h2>
-        <span class="component-note">Metadata-led card with mode, difficulty spectrum, status, tempo and difficulty ratings. No cover artwork required.</span>
-      </div>
-      <div class="stage stage--padded">
+      <section class="gallery-section" id="beatmap-card" aria-labelledby="beatmap-card-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="beatmap-card-heading">beatmap card</h2>
+            <p>Cover-led card with title, artist, mapper, status, mode and difficulty dots.</p>
+          </div>
+        </div>
         <div class="beatmap-grid" id="beatmap-cards"></div>
-      </div>
-    </section>
+      </section>
 
-    <section class="component-section" id="ranking-row" aria-labelledby="ranking-row-heading">
-      <div class="component-head">
-        <h2 id="ranking-row-heading">Ranking row</h2>
-        <span class="component-note">Dense standings row; the sorted performance column stays strongest and secondary columns hide on narrow screens.</span>
-      </div>
-      <div class="stage stage--flush">
-        <div class="table-wrap">
+      <section class="gallery-section" id="ranking-row" aria-labelledby="ranking-row-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="ranking-row-heading">ranking row</h2>
+            <p>Soft individual rows with flags, avatars and the sorted performance column in front.</p>
+          </div>
+        </div>
+        <div class="ranking-wrap">
           <table class="ranking-table">
             <caption class="sr-only">Synthetic player rankings for component review</caption>
             <thead>
               <tr>
-                <th scope="col">Rank</th>
-                <th scope="col">Player</th>
+                <th scope="col" class="col-rank"><span class="sr-only">Rank</span></th>
+                <th scope="col"><span class="sr-only">Player</span></th>
                 <th scope="col" class="is-num col-secondary">Accuracy</th>
                 <th scope="col" class="is-num col-secondary">Play count</th>
-                <th scope="col" class="is-num col-score">Ranked score</th>
-                <th scope="col" class="is-num is-sorted">Performance <svg class="sort-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></th>
+                <th scope="col" class="is-num col-secondary">Ranked score</th>
+                <th scope="col" class="is-num is-sorted">Performance</th>
               </tr>
             </thead>
             <tbody id="ranking-rows"></tbody>
           </table>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <section class="component-section" id="score-row" aria-labelledby="score-row-heading">
-      <div class="component-head">
-        <h2 id="score-row-heading">Score row</h2>
-        <span class="component-note">Grade, beatmap identity, mods, accuracy and pp. Failed plays show a result label instead of performance.</span>
-      </div>
-      <div class="stage stage--flush">
+      <section class="gallery-section" id="score-row" aria-labelledby="score-row-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="score-row-heading">score row</h2>
+            <p>Grade medal, beatmap identity, difficulty, mods, accuracy and pp in one horizontal band.</p>
+          </div>
+        </div>
         <div class="score-list" id="score-rows"></div>
-      </div>
-    </section>
+      </section>
 
-    <section class="component-section" id="pagination" aria-labelledby="pagination-heading">
-      <div class="component-head">
-        <h2 id="pagination-heading">Pagination</h2>
-        <span class="component-note">Full and compact variants. The active page uses the current section color.</span>
-      </div>
-      <div class="stage stage--padded pagination-stage">
-        <div id="pagination-full"></div>
-        <div id="pagination-compact"></div>
-      </div>
-    </section>
+      <section class="gallery-section" id="pagination" aria-labelledby="pagination-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="pagination-heading">pagination</h2>
+            <p>Soft controls with the selected page on the section accent; compact variant below.</p>
+          </div>
+        </div>
+        <div class="specimen specimen--pagination">
+          <div id="pagination-full"></div>
+          <div id="pagination-compact"></div>
+        </div>
+      </section>
 
-    <footer class="gallery-footer">
-      <span>Nagoya UI Library · synthetic fixtures · visual review build</span>
-      <span>No backend or production routes connected</span>
-    </footer>
-  </main>
+      <footer class="gallery-footer">
+        <span>synthetic fixtures · visual review build</span>
+        <span>cover art: public-domain works from the Art Institute of Chicago · type: Quicksand (OFL) · credits in assets/CREDITS.md</span>
+      </footer>
+    </main>
+  </div>
 </body>
 </html>

@@ -1,51 +1,22 @@
-// Synthetic fixtures for the Nagoya component library review build.
-// No data here is fetched from or sent to a backend.
+// Synthetic fixtures for the Nagoya UI review build.
+// Cover artwork is public-domain / CC0 museum art (see assets/CREDITS.md);
+// names, scores, players and beatmap metadata are invented.
 
 export const themes = {
-  home: {
-    label: 'Home',
-    title: 'Home',
-    subtitle: 'News and activity from the Nagoya community.',
-    meta: 'Server online',
-    icon: 'home'
-  },
-  beatmaps: {
-    label: 'Beatmaps',
-    title: 'Beatmaps',
-    subtitle: 'Browse ranked, loved and pending beatmapsets.',
-    meta: '1,284 ranked sets',
-    icon: 'beatmaps'
-  },
-  rankings: {
-    label: 'Rankings',
-    title: 'Rankings',
-    subtitle: 'Global performance standings for osu!standard.',
-    meta: 'Updated just now',
-    icon: 'rankings'
-  },
-  community: {
-    label: 'Community',
-    title: 'Community',
-    subtitle: 'Players, scores and activity across the server.',
-    meta: '184 players online',
-    icon: 'community'
-  },
-  help: {
-    label: 'Help',
-    title: 'Help',
-    subtitle: 'Rules, account guidance and server information.',
-    meta: 'Support',
-    icon: 'help'
-  }
+  home: { label: 'home', hue: 262 },
+  beatmaps: { label: 'beatmaps', hue: 202 },
+  rankings: { label: 'rankings', hue: 140 },
+  community: { label: 'community', hue: 328 },
+  help: { label: 'help', hue: 38 }
 };
 
 export const players = [
-  { username: 'sora', country: 'JP', rank: 1, pp: 11284, accuracy: 99.08, playCount: 24180, rankedScore: 19420880, avatar: 'dot', color: '#5b9fe0' },
-  { username: 'kuro', country: 'KR', rank: 2, pp: 10712, accuracy: 98.84, playCount: 20310, rankedScore: 18120440, avatar: 'half', color: '#5cba8a' },
-  { username: 'hana', country: 'DE', rank: 3, pp: 10155, accuracy: 98.91, playCount: 17520, rankedScore: 16880120, avatar: 'arc', color: '#d9a05b' },
-  { username: 'tidal', country: 'US', rank: 4, pp: 9580, accuracy: 98.31, playCount: 16840, rankedScore: 15640220, avatar: 'ring', color: '#9488e0' },
-  { username: 'nori', country: 'BR', rank: 5, pp: 9312, accuracy: 98.22, playCount: 15440, rankedScore: 14920110, avatar: 'bars', color: '#d98492' },
-  { username: 'mizu', country: 'JP', rank: 6, pp: 8890, accuracy: 98.1, playCount: 19920, rankedScore: 13980420, avatar: 'diamond', color: '#5bc4c9' }
+  { username: 'sora', country: 'JP', rank: 1, pp: 11284, accuracy: 99.08, playCount: 24180, rankedScore: 19420880, avatar: 'sora' },
+  { username: 'kuro', country: 'KR', rank: 2, pp: 10712, accuracy: 98.84, playCount: 20310, rankedScore: 18120440, avatar: 'kuro' },
+  { username: 'hana', country: 'DE', rank: 3, pp: 10155, accuracy: 98.91, playCount: 17520, rankedScore: 16880120, avatar: 'hana' },
+  { username: 'tidal', country: 'US', rank: 4, pp: 9580, accuracy: 98.31, playCount: 16840, rankedScore: 15640220, avatar: 'tidal' },
+  { username: 'nori', country: 'BR', rank: 5, pp: 9312, accuracy: 98.22, playCount: 15440, rankedScore: 14920110, avatar: 'nori' },
+  { username: 'mizu', country: 'JP', rank: 6, pp: 8890, accuracy: 98.1, playCount: 19920, rankedScore: 13980420, avatar: 'mizu' }
 ];
 
 export const currentUser = players.find((player) => player.username === 'mizu');
@@ -53,11 +24,13 @@ export const currentUser = players.find((player) => player.username === 'mizu');
 export const beatmaps = [
   {
     id: 4812,
-    title: 'Signal Bloom',
+    title: 'Stillwater',
     artist: 'Kite Theory',
     creator: 'hana',
     status: 'Ranked',
     mode: 'osu',
+    cover: 'water-lilies.jpg',
+    coverAlt: 'Water Lilies by Claude Monet',
     bpm: 174,
     length: '3:42',
     difficulties: [
@@ -69,11 +42,13 @@ export const beatmaps = [
   },
   {
     id: 4790,
-    title: 'Midnight Line',
+    title: 'Night Line',
     artist: 'Rin Aoki',
     creator: 'kuro',
     status: 'Loved',
     mode: 'osu',
+    cover: 'normandy-train.jpg',
+    coverAlt: 'Arrival of the Normandy Train, Gare Saint-Lazare by Claude Monet',
     bpm: 162,
     length: '4:08',
     difficulties: [
@@ -81,6 +56,42 @@ export const beatmaps = [
       { name: 'Hard', stars: 4.21 },
       { name: 'Insane', stars: 5.42 },
       { name: 'Extra', stars: 6.38 }
+    ]
+  },
+  {
+    id: 4761,
+    title: 'Blue Current',
+    artist: 'Mochi Circuit',
+    creator: 'mochi',
+    status: 'Qualified',
+    mode: 'osu',
+    cover: 'great-wave.jpg',
+    coverAlt: 'Under the Wave off Kanagawa by Katsushika Hokusai',
+    bpm: 186,
+    length: '2:58',
+    difficulties: [
+      { name: 'Easy', stars: 1.72 },
+      { name: 'Normal', stars: 2.94 },
+      { name: 'Hard', stars: 4.03 },
+      { name: 'Insane', stars: 5.12 }
+    ]
+  },
+  {
+    id: 4718,
+    title: 'Stage Light',
+    artist: 'Yuzu Static',
+    creator: 'sora',
+    status: 'Pending',
+    mode: 'osu',
+    cover: 'ballet.jpg',
+    coverAlt: 'Ballet at the Paris Opéra by Edgar Degas',
+    bpm: 148,
+    length: '3:36',
+    difficulties: [
+      { name: 'Easy', stars: 2.02 },
+      { name: 'Normal', stars: 3.15 },
+      { name: 'Hard', stars: 4.52 },
+      { name: 'Insane', stars: 5.71 }
     ]
   }
 ];
@@ -114,9 +125,9 @@ export const scores = [
   },
   {
     id: 3,
-    beatmapId: 4812,
+    beatmapId: 4790,
     difficulty: 'Insane',
-    stars: 5.61,
+    stars: 5.42,
     mode: 'osu',
     grade: 'A',
     accuracy: 96.84,
@@ -127,9 +138,9 @@ export const scores = [
   },
   {
     id: 4,
-    beatmapId: 4790,
+    beatmapId: 4761,
     difficulty: 'Hard',
-    stars: 4.21,
+    stars: 4.03,
     mode: 'osu',
     grade: 'F',
     accuracy: 82.14,
@@ -152,6 +163,16 @@ export const rulesets = [
   { id: 'taiko', label: 'taiko' },
   { id: 'catch', label: 'catch' },
   { id: 'mania', label: 'mania' }
+];
+
+export const galleryTabs = [
+  { id: 'navigation', label: 'navigation' },
+  { id: 'page-header', label: 'page header' },
+  { id: 'section-tabs', label: 'tabs' },
+  { id: 'beatmap-card', label: 'beatmap card' },
+  { id: 'ranking-row', label: 'ranking row' },
+  { id: 'score-row', label: 'score row' },
+  { id: 'pagination', label: 'pagination' }
 ];
 
 export const pagination = { currentPage: 3, lastPage: 12 };

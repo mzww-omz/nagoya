@@ -1,366 +1,320 @@
-# Nagoya component system — osu!web source study and decisions
+# Nagoya component system — osu!web reference study and decisions
 
-- **Status:** seven-component review build, awaiting owner approval.
-- **Previous direction:** the "Beat Sheet" prototype was rejected in visual
-  review and removed from this branch.
-- **Prototype:** `web/prototype/` — one static component gallery page with
-  synthetic fixtures and no backend connection.
-- **Reference:** `https://github.com/ppy/osu-web`, local clone at
-  `110e9d0f66cfa0ae685b3674d9d152dd7174e754`. Earlier information-architecture
-  notes are in `docs/research/web-ui.md`.
-- **Licence:** osu-web is AGPL-3.0-or-later; Nagoya is AGPL-3.0-only. This
-  document records observations only. No upstream source, stylesheet, image,
-  icon, logo, font or other asset is copied into Nagoya.
+- **Status:** seven-component review build, awaiting visual approval.
+- **Prototype:** `web/prototype/` — one static gallery page with synthetic
+  fixtures, no backend calls.
+- **Reference source:** `https://github.com/ppy/osu-web`, local clone at
+  `110e9d0f66cfa0ae685b3674d9d152dd7174e754`.
+- **Rendered reference:** public pages `https://osu.ppy.sh/`,
+  `/rankings/osu/performance` and `/beatmapsets` were inspected locally on
+  2026-12-25 for visual comparison. Reference captures were kept outside the
+  repository and are not redistributed.
+- **Licence:** osu-web is AGPL-3.0-or-later; Nagoya is AGPL-3.0-only. No
+  upstream source, stylesheet, image, icon, logo, font or asset is copied.
+  Nagoya keeps original branding, Quicksand typography, original grade
+  medals and its own component styling.
 
-## 1. Source-level findings
+## 1. What the source and rendered reference actually do
 
-### 1.1 One hue drives the whole page theme
+### 1.1 One hue produces a complete tinted surface and text family
 
-Relevant source:
+Source:
 
-- `resources/views/master.blade.php` computes `$defaultHue =
-  section_to_hue_map($currentSection)` and writes
-  `--base-hue-default` and `--base-hue-override` onto `<body>`.
-- `resources/css/layout.less` resolves `--base-hue` from the override/default
-  pair and builds an HSL token namespace.
-- `resources/css/colors.less` derives an entire surface and text ladder from
-  that single hue: `h1`/`h2` highlights, `c1`/`c2` light content, `l1`–`l4`
-  secondary accents, `d1`–`d6` dark surfaces and `f1` muted text, plus
-  `b1`–`b6` neutral surfaces. Saturation and lightness are fixed; hue is the
-  only variable.
-- `section_to_hue_map()` in `app/helpers.php` assigns section hues: home 255,
-  beatmaps 200, rankings 115, community/user/multiplayer 333, help 45, store
-  20, admin 0. `resources/css/sections.less` repeats the mapping for menu
-  accents.
-- Components then consume semantic tokens instead of raw colours:
-  `header-v4.less` uses `d5` for the title row and `d4` for the section bar;
-  `osu-page.less` uses `b5` for generic page bodies and `d3` for ranking-info
-  panels; `ranking-page-table.less` uses `b4` rows with `b3` hover;
-  `beatmapset-panel.less` uses `b2` as the panel base and `b4`/`b3` on hover;
-  `play-detail.less` layers `b3` and `b2` inside one score row.
+- `resources/views/master.blade.php` writes `--base-hue-default` and
+  `--base-hue-override` on `<body>` using `section_to_hue_map()` from
+  `app/helpers.php` (home 255, beatmaps 200, rankings 115, community 333,
+  help 45, etc.).
+- `resources/css/layout.less` resolves `--base-hue` from those two values.
+- `resources/css/colors.less` derives every role from that hue:
+  highlights `h1`/`h2`; light content `c1`/`c2`; light accents `l1`–`l4`;
+  muted `f1`; dark theme surfaces `d1`–`d6`; neutral surfaces `b1`–`b6`.
+  Saturation and lightness are fixed; only hue changes.
+- `resources/css/sections.less` reuses section colours for menu accents.
+- Components consume the roles: `header-v4.less` (`d5` title row, `d4` link
+  bar), `osu-page.less` (`b5` generic body, `d3` ranking-info block),
+  `ranking-page-table.less` (`b4` rows, `b3` hover), `beatmapset-panel.less`
+  (`b2` panel, `b4`/`b3` hover), `play-detail.less` (`b3` row, `b2` segments).
 
-Why it works: the current section is legible before a label is read, while
-every surface and text token stays consistent across pages. Theme changes
-remain safe because components reference named roles (`b4`, `c1`, `h1`)
-rather than ad-hoc colours.
+Rendered reference: the rankings page is a complete dark green room (page
+`b5`, header block `d3`/`d4`, rows `b4`); the beatmaps page is blue-grey; the
+header wash carries rich artwork tinted into the section's palette. The page
+is not a neutral dark shell with a coloured accent.
 
-**Nagoya decision:** keep the single cascading token idea, but use our own
-dark palette and five section accents (Home violet, Beatmaps azure, Rankings
-jade, Community amber, Help rose). `--section` is set on the document root and
-drives active nav underline, page-header tint/icon/border, tab underline,
-sorted-column underline and active pagination. Gameplay colours are separate
-tokens and do not follow the section accent.
+**Nagoya implementation:** `assets/css/app.css` defines `--hue` per
+`data-theme` (home 262, beatmaps 202, rankings 140, community 328, help 38)
+and derives all tokens with `hsl(var(--hue) …)`: `b6`–`b1` surfaces,
+`d6`–`d1` stronger theme blocks, `h1`/`h1-soft` accents, `c1`/`c2`/`l1`–`l3`/
+`f1` text. Because every component uses these tokens, switching theme retints
+the nav wash, page header, tab bar, content panel, beatmap card cards, table
+rows, score rows and pagination together. Screenshot evidence exists for all
+five themes.
 
-### 1.2 Global navigation is task-grouped, with a compact account area
+### 1.2 Global navigation sits on the page's atmospheric top wash
 
-Relevant source:
+Source:
 
-- `resources/views/layout/_nav2.blade.php` renders the desktop bar: logo,
-  task-group links with popups, a dedicated search circle, right-side utility
-  actions and the user avatar. The current section adds
-  `nav2__menu-link-bar` under the label.
-- `resources/css/bem/nav2.less` defines a 90px bar shrinking to 50px when
-  pinned, hover bars, 40px circular search button, and a user avatar sized
-  70px → 40px via `avatar.less`.
-- `resources/css/bem/nav-button.less` keeps utility icons as 10px-padded
-  circular buttons with a translucent hover fill.
+- `resources/views/layout/_nav2.blade.php` renders logo, task-group links,
+  search circle, utility actions and account avatar.
+- `resources/css/bem/nav2.less`: 90px bar shrinking to 50px, 10px link
+  gutters, 3px yellow hover marker, 40px circular search button, link bar under
+  the active section.
+- `resources/css/bem/nav-button.less`: circular icon buttons with a
+  translucent light hover fill.
 - `resources/views/layout/_header_user.blade.php` and
-  `resources/views/layout/_popup_user.blade.php` attach account actions to
-  the avatar.
-- `resources/views/layout/header_mobile/nav.blade.php`,
-  `resources/views/layout/_header_mobile.blade.php` and
-  `resources/css/bem/navbar-mobile*.less` implement a separate mobile bar
-  and collapsible menu rather than squeezing the desktop row.
+  `resources/views/layout/header_mobile/nav.blade.php` +
+  `navbar-mobile*.less` handle account and mobile navigation separately.
 
-Why it works: labels are grouped by what a player wants to do, the active
-section is a thin bar rather than a large filled pill, search is one click,
-and account actions stay at the right edge. Mobile uses a dedicated pattern.
+Rendered reference: desktop navigation is transparent over a full-width
+artwork wash; the circular brand badge and lowercase task links sit directly
+on it. The active link has a thick coloured underline; search and account are
+on the right; there is no floating toolbar container.
 
-**Nagoya decision:** a 50px shell bar with a simple N mark and `NAGOYA`
-wordmark; links Home, Beatmaps, Rankings, Community, Help at 13px; active
-link has a 2px section-colour underline and no pill fill. Right side holds a
-compact search button (`/` hint), notification icon, procedural avatar user
-menu, and a separate mobile panel below 960px. Unlike osu-web, review-build
-links are explicitly non-navigating.
+**Nagoya implementation:** a full-width `.nav-hero` holds four cover images
+blurred into a theme-tinted wash that fades into `b6`. A transparent 64px
+navigation sits above it: rounded-square N badge + lowercase `nagoya`
+wordmark, lowercase links, 4px `h1` active underline, icon-only search/bell,
+38px circular avatar and account menu, plus a mobile panel below 960px.
+Clicking a nav link switches the active section and preview theme.
 
-### 1.3 Page header is a two-part compact structure
+### 1.3 Page header and section tabs form one compact block
 
-Relevant source:
+Source:
 
 - `resources/views/layout/_page_header_v4.blade.php` and
-  `resources/js/components/header-v4.tsx` render a header with a title row
-  (icon + page title + optional appended content such as ruleset tabs) and a
-  second bar row for section links.
-- `resources/css/bem/header-v4.less` gives the title row the `d5` tinted
-  surface, `d4` to the bar row, a 55px desktop title height, and a generic
-  40px icon slot keyed by section (`home.svg`, `beatmapsets.svg`,
-  `rankings.svg`, `profile.svg`, etc.).
-- `resources/css/bem/header-nav-v4.less` makes section links 14px on desktop
-  with a 5px rounded active/hover bar positioned at the bottom edge.
-- `resources/css/bem/header-nav-mobile.less` collapses the same links into a
-  select-style toggle with a dropdown menu.
+  `resources/js/components/header-v4.tsx` render a title row (icon + page
+  title + optional content) and a second row of section links.
+- `header-v4.less`: `d5` title row, `d4` link bar, 55px desktop title height,
+  generic icon slot keyed by section.
+- `header-nav-v4.less`: 14px section links with a 5px rounded active/hover
+  bar at the bottom; `header-nav-mobile.less` collapses them into a select
+  toggle on small screens.
+- `resources/views/objects/_ruleset_selector.blade.php`,
+  `playmode-tabs.tsx`, `game-mode.less` / `game-mode-link.less`: icon-led
+  ruleset switches at the top-right of the title row, active white/bold.
+- `page-tabs.less` / `page-mode-link.less`: underline page tabs, 5px active
+  stripe, transparent inactive state.
 
-Why it works: page identity, icon, optional controls and section navigation
-are one compact block. The title is 24–32px, not a marketing hero, and the
-section hue provides context without needing large artwork.
+Rendered reference: the rankings page header is a single tinted block with a
+lowercase title row and a tab row, no subtitle or description. Inactive tabs
+are softly tinted by the section hue; the active tab is white with a bright
+thick underline. Ruleset icons sit at the right of the title row.
 
-**Nagoya decision:** one 64px-minimum row on a section-tinted surface: 34px
-icon tile, 20px title, 12.5px subtitle and right-aligned meta. No large
-background image or art header. Theme switching in the gallery proves the
-same token retints header, nav, tabs and pagination together.
+**Nagoya implementation:** `.page-header` is a 10px-rounded `d4`/`d3` block:
+title row with outline icon, lowercase `component gallery`, and a five-pill
+theme switch; below it, the integrated component tab bar (navigation, page
+header, tabs, beatmap card, ranking row, score row, pagination). Active tabs
+are `c1` 700 with a 4px `h1` bar; inactive tabs are `l1` (theme-tinted); hover
+previews the bar. The content panel is a separate `b5` rounded block 6px
+below. Duplicate section underline and ruleset tab variants are demonstrated
+in the tabs section using soft, borderless states.
 
-### 1.4 Section tabs come in two clear densities
+### 1.4 Beatmap card is cover-led and compact
 
-Relevant source:
+Source:
 
-- `resources/views/objects/_ruleset_selector.blade.php` renders four ruleset
-  links with mode icons; `resources/js/components/playmode-tabs.tsx` is the
-  React variant with counts and a default-mode marker.
-- `resources/css/bem/game-mode.less` places these inline at the right of a
-  header on desktop; `game-mode-link.less` uses 20px icon links where the
-  active one is bold white and the rest are section highlight colour.
-- `resources/css/bem/page-tabs.less` is a centred underline tab row with a
-  5px active border and a 1px divider; `page-mode.less` / `page-mode-link.less`
-  use a 5px stripe that scales in on hover/active.
-- `resources/css/bem/sort.less` uses small text buttons with a background
-  change for active sort/filter state.
+- `resources/js/beatmapset-panel/index.tsx` composes the panel: cover column,
+  status badge, title, artist, mapper, mode icon, difficulty dots, extra
+  stats and hover actions.
+- `beatmapset-panel.less`: 100px desktop panel, `b2` base, `b4` hover info
+  background, cover column, right menu, play button.
+- `beatmapset-cover.less`: fixed cover sizes (`45×30`, `50×50`, `70×60`,
+  `--full`).
+- `resources/js/utils/beatmap-helper.ts` maps star rating through a
+  `difficultyColourSpectrum` (blue → cyan → green → yellow → orange → red →
+  purple).
+- `beatmapset-status.less`: status colours come from real status roles.
 
-Why it works: ruleset change is global and icon-led; section change is a
-text underline; sort/filter is a quieter filled button. Each has a distinct
-job and a distinct visual weight.
+Rendered reference: two-column grid of ~100px cards. Cover art is a crisp
+square on the left; the info area shows a darkened, blurred continuation of
+the same cover behind title, artist and mapper. Status is a bright pill,
+followed by the mode icon and a row of coloured difficulty dots. No BPM,
+length or star duplicates clutter the base card.
 
-**Nagoya decision:** one "Section tabs" component family with two variants:
-an underline tab row (13px, optional plain count, 2px section-colour
-underline, left/right/Home/End keyboard support) and compact ruleset tabs
-(12.5px, original line icons, surface-filled active state with section-tinted
-icon). No pill tabs and no badge counters.
+**Nagoya implementation:** four public-domain cover artworks are first-class
+left-hand 106px images; a blurred copy fills the card behind a theme-tinted
+gradient. Text hierarchy is 16px 700 title → 13px 600 `by artist` → 12px 500
+`mapped by mapper`. The bottom row is bright status pill + mode icon +
+6×12px difficulty dots only. Hover lifts the card 1px, brightens the overlay
+and scales the cover. No duplicate difficulty labels or metadata table.
 
-### 1.5 Beatmap card prioritises cover, title and difficulty at 100px height
+### 1.5 Ranking rows are soft, separate rows with real identity
 
-Relevant source:
+Source:
 
-- `resources/js/beatmapset-panel/index.tsx` composes the panel: cover
-  column, status badge, title, artist, mapper link, mode icon, difficulty
-  dots, stats (hype, nominations, play count, favourites, date), and hover
-  play button. Difficulty dots are coloured with `getDiffColour()`.
-- `resources/js/utils/beatmap-helper.ts` defines `difficultyColourSpectrum`
-  as a d3 linear scale over star ratings from 0.1 to 9, clamped, moving
-  blue → cyan → green → yellow → orange → red → purple → dark.
-- `resources/css/bem/beatmapset-panel.less` uses a 100px desktop panel
-  (`beatmapset-panel-height` 120px for mobile/extra), a `b2` base, a `b4`
-  info background that lightens on hover, a 90px play-width, and 10px cover
-  radius. A 140px extra size exposes a stats grid.
-- `resources/css/bem/beatmapsets.less` lays out two columns from the desktop
-  breakpoint with 10px gutters and `b5` page background.
-- `resources/css/bem/beatmapset-status.less` tints panel status by real
-  status colours (ranked/lime, loved/pink, qualified/blue, pending/orange).
+- `resources/views/rankings/index.blade.php` puts ruleset, filters, sort,
+  table and pagination in the page structure.
+- `rankings/global.blade.php`: rank, player, accuracy, play count, ranked
+  score, performance and grade-count columns; non-sorted columns receive
+  `--dimmed`, active sort column `--focused`.
+- `rankings/_main_column.blade.php`: country flag, avatar and username are
+  one compact player cluster.
+- `ranking-page-table.less`: separate `b4` rows with 3px spacing, `b3`
+  hover, dimmed `f1` columns, no visible grid borders.
+- `sort.less`: compact filled sort buttons, e.g. active Performance.
 
-Why it works: the card is a compact machine for recognition — image, name,
-mapper — with difficulty dots giving an immediate spread. Status and extra
-stats stay secondary until hover/extra size.
+Rendered reference: table headers are 11–12px title case, not uppercase.
+Rows are independent rounded `b4` bands with flag + avatar + username; the
+sorted Performance column is bright/bold while other numbers recede.
 
-**Nagoya decision:** Nagoya has no authorised cover-art contract, so we do
-not invent album artwork. The card replaces the cover column with a 114px
-metadata preview: mode icon, vertical difficulty dots using the value-based
-difficulty spectrum, and star range. The body holds status dot + label,
-BPM · length, title, artist/mapper and difficulty badges. It is still a
-compact 112px-class card with the same recognition order and hover surface.
-Status uses a coloured dot + text rather than a pill badge.
+**Nagoya implementation:** `border-spacing: 0 4px` table; rounded `b4` rows
+and `b3` hover; 21×16px flags, 26px original illustrated avatars, 13px 700
+username; columns `#rank`, player, accuracy, play count, ranked score and
+performance; title-case 11.5px headers with Performance white/bold; secondary
+numbers `l2`, performance `c1` 700 with small `pp`. On phones only rank,
+player and performance remain. No grade-count columns or rank-change arrows
+because Nagoya's API does not provide them.
 
-### 1.6 Ranking rows are a single aligned table with a focused sort column
+### 1.6 Score rows are compact segmented bands with expressive grades
 
-Relevant source:
+Source:
 
-- `resources/views/rankings/index.blade.php` puts ruleset/type tabs in the
-  header, country/sort controls above the table, and table/pagination inside
-  an `osu-page--generic` block.
-- `resources/views/rankings/global.blade.php` defines the actual columns:
-  rank, optional rank change, player, accuracy, play count, ranked score,
-  performance, and SS/S/A counts. It adds `--dimmed` to columns that are not
-  the current sort and `--focused` to the active ranking metric.
-- `resources/views/rankings/_main_column.blade.php` builds the player cell
-  from country flag, optional team flag, avatar and username in one grid.
-- `resources/css/bem/ranking-page-table.less` uses separate rows with a 3px
-  spacing, `b4` row fill, `b3` hover, 6px cell padding, dimmed `f1` columns
-  and centered numeric cells. `ranking-page-table-main.less` keeps the player
-  cluster compact with a 300px max width.
+- `resources/js/profile-page/play-detail.tsx`: grade at the leading edge,
+  beatmap title/artist, difficulty name, time, accuracy, weighted pp, mods,
+  pp and optional menu.
+- `play-detail.less`: `b3` row, `b2` main segments, 10px radius, 5px vertical
+  padding, mods block, pp arrow clip-path, accuracy yellow, difficulty
+  yellow-dark, time `f1`.
+- `score-rank.less`: official rank SVGs mapped by grade string.
+- `mod.less`: mod category colours (Automation blue, Conversion purple,
+  DifficultyIncrease red, DifficultyReduction lime, Fun pink, System
+  yellow), icon masks; `colors.less`: `@colour-rank-d`…`@colour-rank-ss`.
 
-Why it works: one table, right-aligned numbers, the sorted column at full
-contrast and other columns receding. No per-row cards or vertical rules are
-needed; hover and subtle row bands carry scan position.
+Rendered reference (from profile listings): a slim horizontal band where
+main score detail and right stats are separate tonal segments; grade badge
+leads; mod icons sit before pp; pp is the loudest value.
 
-**Nagoya decision:** a full-width table on a flat surface with 1px row rules,
-a 2px section-colour underline on the sorted header, and non-sorted numbers
-in secondary text. Rank is a quiet 12px tabular number; top three ranks only
-brighten slightly (no podium badges). Player cell = 24px procedural avatar +
-username + country code. Sorted performance column uses 600 weight while
-other metrics use 500. Below 720px, accuracy, play count and ranked score
-hide, leaving rank, player and performance.
+**Nagoya implementation:** 62px row with three tonal sections: `b3` main,
+`b2` mods and `b2` stats. Grade is an original SVG medal with a distinct
+shape per grade (SS eight-point rosette, S circle, A shield, B diamond,
+C hexagon, D triangle, F broken ring). Title 14px 700 + `[Difficulty]` in a
+lightened difficulty colour; 12px subline with mode icon, artist and date;
+mod chips are bright semantic fills with dark text; accuracy is 13px `l1`,
+pp is 17px `h1-soft`. No metric labels. Failed play shows the broken F medal
+and a red `Failed` value.
 
-### 1.7 Score rows layer grade, identity, mods and pp in one compact line
+### 1.7 Pagination is soft pills with a confident active page
 
-Relevant source:
+Source:
 
-- `resources/js/profile-page/play-detail.tsx` renders the grade at the left,
-  beatmap title with artist inline, difficulty name, time, accuracy and
-  weighted pp, mods, pp, and an optional menu. `play-detail-list.tsx` wraps
-  lists for best/firsts/pinned/recent sections with counts and "show more".
-- `resources/css/bem/play-detail.less` uses `--bg: b3` and `--bg-main: b2`,
-  a 10px radius desktop row, 5px vertical padding, grade column 40px, mods
-  block with `order: -1` and `bg-main`, accuracy in `yellow`, beatmap
-  difficulty in `yellow-dark`, time in `f1`, and pp in `h1` with a
-  clip-path arrow joining it to the row.
-- `score-rank.less` maps grade strings to official rank SVGs.
-- `mod.less` classifies mods into semantic colour groups (Automation blue,
-  Conversion purple, DifficultyIncrease red, DifficultyReduction lime,
-  Fun pink, System yellow) using `--type-bg-colour`,
-  `--type-fg-colour` and `--type-extender-colour`.
-- `colors.less` defines rank colours D→SS (`@colour-rank-d` … `@colour-rank-ss`)
-  and `functions.less` defines hit-stat colours by judgement.
+- `resources/views/objects/_pagination_v2.blade.php`: Previous/Next quick
+  controls plus page window (first page when useful, ±2 around current,
+  ellipses, last page); disabled spans at edges; active page is a span.
+- `pagination-v2.less`: 12px text, pill links, `h1` active background with
+  `b5` text, `b4` quick buttons, disabled opacity 0.5.
 
-Why it works: a score row reads left to right as outcome → what was played →
-how well → how much pp. Grade colour, mod categories and pp emphasis carry
-meaning; the row itself is still a slim band.
+Rendered reference: rounded Previous/Next controls and page numbers; the
+current page is a solid accent pill; inactive numbers are quiet; disabled
+controls are visibly dimmed.
 
-**Nagoya decision:** a 32px typographic grade tile (not copied badge art),
-beatmap title + `[Difficulty]` in the difficulty colour, a subline with mode
-icon, star rating, 18px semantic mod chips and date, then accuracy and pp
-metrics. Failed plays use a dashed F tile, dimmed title and a red `Failed`
-label in the performance slot instead of a fake pp. Row surface is flat with
-a 1px rule; hover uses surface 2.
+**Nagoya implementation:** pill page buttons; active page `h1` fill with
+`d6` text and a soft shadow; quick prev/next pills on `b2`; disabled buttons
+drop to 40% opacity with a faint neutral fill; hover adds a translucent wash.
+Compact variant shows `page N of M` between round icon buttons. All controls
+are real buttons; page changes keep full and compact variants in sync.
 
-### 1.8 Pagination is a compact page window with quick buttons
+### 1.8 Typography is rounded and compact
 
-Relevant source:
+Source:
 
-- `resources/views/objects/_pagination_v2.blade.php` hides pagination for a
-  single page. It renders Previous/Next quick controls plus a page window:
-  first page when `current > 3`, opening ellipsis when `current > 4`, five
-  pages around current (`current - 2` … `current + 2`), closing ellipsis and
-  last page. Quick buttons are disabled spans at the edges; the active page
-  is a non-link span.
-- `resources/css/bem/pagination-v2.less` uses 12px text, 4px × 10px links,
-  pill page buttons, active background `h1` with `b5` text, quick buttons on
-  `b4`, and 0.5 opacity disabled state.
+- `resources/css/variables.less`: default stack `Torus, Inter, "Helvetica
+  Neue", Tahoma, Arial, CJK fallbacks, sans-serif`; Vietnamese fallback stack
+  starts with `Quicksand`.
+- Compact type scale: 12px `normal`, 14px `title-small`, 16px
+  `title-small-3`, 18px `title-small-4`, 20px `large`, 24px `title`; large
+  35px+ sizes are reserved for landing/marketing surfaces.
+- `base.less`, `layout.less`: body font, resets and gutters.
 
-Why it works: the page-window logic is predictable, edge cases are explicit,
-and the quick buttons are visually distinct from numbered pages.
+Rendered reference: rounded geometric letters, lowercase section/title
+labels, title-case small table headers, strong weight contrast (600–700)
+instead of large sizes.
 
-**Nagoya decision:** keep the same window algorithm, but use 4px-radius page
-buttons, surface-2 quick buttons with chevrons and Previous/Next labels
-(hidden under 520px), and a section-tinted active page border/fill. Compact
-variant uses prev/next icon buttons around `Page N of M`. All controls are
-real buttons with disabled states and `aria-current="page"`.
+**Nagoya implementation:** self-hosted **Quicksand** variable (400–700,
+Latin subset, SIL OFL 1.1) with rounded fallbacks. Body 14px/500; page title
+21px/600; section and card titles 16px/700; navigation 14.5px/600; meta and
+table headers 11.5–12px/600 in title case. No separate display face, no
+monospace, no uppercase table headings, nothing below 11px at screen scale.
 
-### 1.9 Typography, spacing and surfaces
+## 2. Why the reference feels coherent
 
-Relevant source:
+1. **One input, complete room:** `--base-hue` feeds all roles, so header,
+   body, rows and states always agree and theme switches never break
+   contrast.
+2. **Surface roles are numeric and reused:** page `b5`, rows `b4`, hover
+   `b3`, card `b2`, header `d4`/`d3`. Components compose from the same
+   ladder.
+3. **Repeated component grammar:** flags + avatars + names in rankings;
+   cover + status + difficulty dots in beatmap cards; grade + identity +
+   right-aligned stats in scores; pills for pagination and status.
+4. **Density with hierarchy:** 12–16px type, tight padding, bright primary
+   metrics and muted secondary ones; borders are mostly absent.
 
-- `resources/css/variables.less` sets the default font stack (Torus, Inter,
-  Helvetica/Japanese fallbacks, sans-serif) and a compact type scale:
-  `normal` 12px, `title-small` 14px, `title-small-2` 15px, `title-small-3`
-  16px, `title-small-4` 18px, `large` 20px, `title` 24px; only marketing-like
-  surfaces use 35px+.
-- `resources/css/base.less` resets heading weights and link behaviour;
-  `layout.less` sets the body font and page gutters (10px mobile, 50px
-  desktop via `gutter-v2`).
-- `osu-page.less` uses a fixed page width and `b5` generic body surface;
-  `beatmapsets.less` uses `b5` page, `beatmapset-panel.less` `b2` cards,
-  `ranking-page-table.less` `b4` rows, `play-detail.less` `b3`/`b2` rows.
-  Surface hierarchy is therefore explicit and reusable.
+## 3. What Nagoya does not copy
 
-Why it works: the information density comes from a small type scale and
-consistent surface ladder, not from shrinking text below legibility or
-removing hierarchy. 12–14px UI text is normal; headings stay under 32px on
-working screens.
+- No osu! logo, pink brand, Torus/Inter font files, FontAwesome icons,
+  official rank SVGs, mode icons, cover images, backgrounds, BEM classes or
+  pixel-identical layouts.
+- No grade-count columns, rank-change arrows, beatmap play buttons or
+  profile covers that Nagoya's API does not support.
+- Original Nagoya brand mark, line icons, grade medals, player avatar
+  illustrations and all component CSS/JS were authored for this review build.
 
-**Nagoya decision:** compact system UI sans stack (no decorative display or
-monospace faces), 13px body, 12.5px controls, 11px minimum meta, 20px page
-header title, 24px gallery heading. Tabular numerals for data. Four surface
-steps with 1px borders and flat depth. All text is 11px or larger.
+## 4. Assets and licensing
 
-## 2. What makes the reference coherent
+- **Cover art:** four public-domain / CC0 works from the Art Institute of
+  Chicago (Monet *Water Lilies*, Monet *Arrival of the Normandy Train*,
+  Hokusai *Under the Wave off Kanagawa*, Degas *Ballet at the Paris Opéra*),
+  downloaded at 600px via the AIC IIIF endpoint and mapped to synthetic
+  beatmapsets. Object IDs, image IDs and credits are in
+  `web/prototype/assets/CREDITS.md`. These are authorized evaluation covers,
+  not Nagoya user uploads.
+- **Flags:** `lipis/flag-icons` (MIT), credits and license in
+  `assets/img/flags/`.
+- **Type:** Quicksand (SIL OFL 1.1), source and license in
+  `assets/fonts/OFL-Quicksand.txt` and `assets/CREDITS.md`.
+- **Original:** N mark, interface icons, grade medals, six avatars,
+  component CSS/JS/fixtures: AGPL-3.0-only.
 
-Four mechanisms recur across the files above:
+## 5. Nagoya theme family
 
-1. **A single theme input with named roles.** `--base-hue` changes one
-   value; components use `b*`, `c*`, `f*`, `d*`, `h*` roles. Section identity
-   and surface hierarchy never fight because they are resolved in the same
-   token layer.
-2. **A numeric surface ladder.** Imported components pick a surface by role
-   (`b5` page, `b4` row/toolbar, `b3` hover/secondary, `b2` card/panel,
-   `b1` inset) instead of inventing one-off greys. This is why pages with
-   different hues still read as one site.
-3. **One row/card grammar repeated everywhere.** Player cluster (avatar +
-   name + country) is shared by rankings, score rows and cards; grade sits
-   at the leading edge of score rows; active state is a small bar or filled
-   surface, not a new layout.
-4. **Density with clear emphasis.** Small type (12–16px), tight padding
-   (4–10px), right-aligned tabular numbers, dimmed secondary columns and one
-   emphasised metric/sorted column. The user can scan many rows without
-   losing hierarchy.
+| Theme | Hue | Page `b6` | Panel `b5` | Row `b4` | Header `d4` | Tab bar `d3` | Accent `h1` |
+|---|---:|---|---|---|---|---|---|
+| home | 262 | `#1b191f` | `#25222a` | `#322d39` | `#322942` | `#3e3154` | `#a87ef1` |
+| beatmaps | 202 | `#191d1f` | `#22272a` | `#2d3439` | `#293942` | `#314754` | `#7ec7f1` |
+| rankings | 140 | `#191f1b` | `#222a25` | `#2d3931` | `#294231` | `#31543d` | `#7ef1a5` |
+| community | 328 | `#1f191c` | `#2a2227` | `#392d33` | `#422936` | `#543143` | `#f17ebb` |
+| help | 38 | `#1f1d19` | `#2a2722` | `#39342d` | `#423929` | `#544731` | `#f1c77e` |
 
-## 3. What Nagoya deliberately does not copy
+Text tokens inherit the same hue (`c1 35% 98%`, `c2 28% 92%`, `l1 32% 84%`,
+`l2 26% 76%`, `l3 22% 68%`, `f1 14% 72%`). Gameplay colours do not inherit;
+they stay fixed across themes.
 
-- No osu! logo, pink brand hue, Torus/Inter font files, mode/grade SVGs,
-  beatmap cover images, backgrounds, icon fonts or BEM class names.
-- No rank-change arrows, SS/S/A count columns, beatmap play buttons, profile
-  covers, medals, followers or chat; Nagoya's current API does not provide
-  them.
-- No artificial album artwork. The beatmap preview replaces cover art with
-  mode, difficulty dots and star range derived from real fields.
-- No large art header. The page header is a compact tinted row.
-- No unicode glyph icons in the new build; all interface icons are original
-  inline line SVGs.
+## 6. Implementation map
 
-## 4. Nagoya component system (review build)
-
-Tokens live in `web/prototype/assets/css/app.css`; component renderers in
-`assets/js/components.js`; fixtures in `assets/js/fixtures.js`.
-
-### Surfaces and type
-
-- Page `#0f1218`; shell `#12161d`; surface 1–4 `#171b22`, `#1e232c`,
-  `#262c37`, `#2f3643`; border `#29303b` / `#3a4352`; text `#e6eaf0` /
-  `#aab4c3` / `#8b96a8`.
-- Section accents: Home `#9488e0`, Beatmaps `#5b9fe0`, Rankings `#5cba8a`,
-  Community `#d9a05b`, Help `#d98492`.
-- Gameplay: difficulty spectrum `#6ba7e8`, `#62c1c9`, `#7fca86`, `#dfc35f`,
-  `#e38a62`, `#de7784`, `#ad86dd`; grades SS gold `#e9c46a`, S cyan
-  `#5ec8d8`, A green `#7ac77a`, B yellow `#e6c15a`, C orange `#e08b5a`, D red
-  `#d96b6b`, F gray `#9aa4b5`; mods increase `#e38a62`, reduce `#7fca86`,
-  auto `#6ba7e8`, other `#ad86dd`; status Ranked green `#7fca86`, Loved rose
-  `#d98492`, Qualified blue `#6ba7e8`, Pending amber `#d9a05b`, WIP violet
-  `#ad86dd`.
-- Radii: 4px tags/chips/pagination, 6px cards/menus/grade tiles, 8px stages.
-  Only the account dropdown has a shadow. No gradients, waveforms, decorative
-  numbering, monospace fonts, oversized headlines or marketing copy.
-
-### Seven components implemented
-
-| Component | Source-informed decision | Implementation |
+| Component | Files | Review build behaviour |
 |---|---|---|
-| Global navigation | Task links + active bar + search + account + separate mobile menu (`_nav2.blade.php`, `nav2.less`, `navbar-mobile.less`) | `navHtml()` in `components.js`; desktop 50px bar, mobile panel below 960px; user menu |
-| Page header | Two-row header reduced to one compact row with section icon/title/subtitle/meta (`_page_header_v4.blade.php`, `header-v4.less`) | `pageHeaderHtml()` + theme switch; five section themes update the whole page token |
-| Section tabs | Underline page tabs + compact icon-led ruleset links (`page-tabs.less`, `_ruleset_selector.blade.php`, `playmode-tabs.tsx`) | `sectionTabsHtml()` / `modeTabsHtml()`; click + arrow-key roving focus |
-| Beatmap card | Cover-led 100px panel and colored difficulty dots (`beatmapset-panel/index.tsx`, `beatmapset-panel.less`, `beatmap-helper.ts`) | `beatmapCard()`; metadata preview + difficulty dots/badges, status dot, BPM/length, two synthetic cards |
-| Ranking row | Dense table with dimmed non-sorted columns and player cluster (`rankings/global.blade.php`, `ranking-page-table.less`, `_main_column.blade.php`) | `rankingRows()`; six rows, sorted performance column, responsive column hiding |
-| Score row | Grade → beatmap/difficulty/mods → accuracy/pp (`play-detail.tsx`, `play-detail.less`, `mod.less`) | `scoreRow()`; four rows including failed play; semantic grade/mod/difficulty colors |
-| Pagination | Previous/next quick controls + ±2 page window + ellipses (`_pagination_v2.blade.php`, `pagination-v2.less`) | `paginationHtml()`; full and compact variants, interactive, disabled edges |
+| Global navigation | `components.js` `navHtml()`, `app.js` `renderNav()`, `.nav-hero` | Cover-wash top band, N badge + wordmark, theme-switching links, account menu, mobile panel |
+| Page header | `index.html` `.page-header`, `app.js` `renderThemeSwitch()`, CSS tokens | `d4`/`d3` compact block, lowercase title, five-theme switcher, integrated component tabs |
+| Section tabs | `components.js` `galleryTabsHtml()`, `sectionTabsHtml()`, `modeTabsHtml()` | Integrated header tabs + underline tabs with counts + borderless ruleset pills; arrow-key roving focus |
+| Beatmap card | `components.js` `beatmapCard()`, `.beatmap-card` | Four CC0 covers, blurred cover backdrop, title/artist/mapper hierarchy, status pill, mode, difficulty dots |
+| Ranking row | `components.js` `rankingRows()`, `.ranking-table` | Flag + avatar + name, rounded `b4` rows, sorted Performance emphasis, responsive column hiding |
+| Score row | `components.js` `scoreRow()`, `gradeMedal()`, `.score-row` | Original grade medals, segmented band, mod chips, accuracy + pp, failed state |
+| Pagination | `components.js` `paginationHtml()`, `app.js` `renderPagination()` | Pill controls, accent active page, disabled states, full + compact sync |
+| Shared tokens | `assets/css/app.css` `:root` / `[data-theme]` | Hue-derived surface, text and accent family; Quicksand `@font-face` |
 
-## 5. Verification
+## 7. Verification
 
-- Chromium/Playwright at 1440×900, 1280, 1024, 768 and 390×844: no console or
-  page errors, no page-level horizontal overflow.
-- 25 interaction/layout assertions pass: theme switch updates root token,
-  page header and active nav item; tab click/arrow keys; ruleset tabs; account
-  menu open/Escape; pagination page/next/compact sync; mobile nav; mobile
-  ranking table fits without horizontal scrolling.
-- Contrast checked for text, section accents, difficulty, grade, mod and
-  status colors on the actual dark surfaces (all functional text ≥4.5:1).
-- Impeccable detector on `web/prototype`: only the intentional
-  `cramped-padding` warning on flush table/list stages remains (edge-to-edge
-  rows inside a bordered panel are deliberate); no typography, color or
-  anti-pattern findings remain.
-- Screenshots: `web/prototype/screenshots/` (desktop, mobile, and interaction
-  states).
+- Chromium/Playwright at 1440×900: no console, page or request errors; all
+  images loaded; Quicksand loaded.
+- 27 assertions passing: all five themes change hue and every sampled
+  surface (body, content panel, header, ranking row, score stats); gallery
+  tabs click/scroll; tabs click + arrow keys; ruleset tabs; account menu;
+  pagination page/next/compact sync; mobile nav theme switching; no overflow
+  at 1440, 1280, 1024, 768 or 390px; mobile ranking, cards and score rows fit.
+- Contrast checked across all five hue families for text, muted text, active
+  tabs, score pp/accuracy, mod chips, status pills, grade text and difficulty
+  dots.
+- Impeccable detector on `web/prototype`: 0 findings.
+- Screenshots: `web/prototype/screenshots/` — desktop and mobile captures
+  for every section theme, plus hover, menu and pagination states
+  (`themes/*-desktop.png`, `themes/beatmaps-mobile.png`,
+  `themes/rankings-mobile.png`, `states/*.png`).

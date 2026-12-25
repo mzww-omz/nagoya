@@ -84,8 +84,10 @@ proprietary game assets or imitations of official interfaces.
 The `prototype/` directory contains a standalone, backend-free component
 gallery for the seven components currently in scope: global navigation,
 page header, section tabs, beatmap card, ranking row, score row and
-pagination. It uses synthetic fixtures, dark low-saturation surfaces,
-section-specific themes and original inline icons; it does not import
+pagination. It follows osu!web's design principles closely — one hue per
+section drives tinted surfaces, text, header blocks, hover and active
+states — with Nagoya's own mark, Quicksand typography, original grade
+medals and avatars, and credited CC0 cover artwork. It does not import
 `src/`, call the API or build a homepage. Run it with the installed Vite:
 
 ```sh
@@ -93,9 +95,10 @@ cd web/prototype
 ../node_modules/.bin/vite --port 4173 --host 127.0.0.1
 ```
 
-See `prototype/README.md`, `docs/research/web-design-direction.md` and
-the repository-root `DESIGN.md`. Production migration is blocked on
-explicit owner approval after visual review of these components.
+See `prototype/README.md`, `prototype/assets/CREDITS.md`,
+`docs/research/web-design-direction.md` and the repository-root
+`DESIGN.md`. Production migration is blocked on explicit owner approval
+after visual review of these components across all five section themes.
 
 ## Known foundation limits (v0.8.0)
 

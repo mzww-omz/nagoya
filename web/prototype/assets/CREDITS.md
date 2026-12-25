@@ -1,0 +1,43 @@
+# Asset credits and licenses
+
+## Beatmap cover artwork (public domain / CC0)
+
+The prototype has no Nagoya-uploaded beatmap covers. To evaluate cover-led
+beatmap cards with real, authorized artwork, four public-domain works from
+the Art Institute of Chicago were downloaded as 600px-wide IIIF JPEGs. The
+Art Institute of Chicago releases these public-domain images under CC0 1.0.
+Each is mapped to an invented synthetic beatmapset for this review build;
+the mapping is fictional and is not an official beatmap cover.
+
+| Local file | Artwork | Artist | Date | Art Institute object | Image ID |
+|---|---|---|---|---|---|
+| `img/covers/water-lilies.jpg` | *Water Lilies* | Claude Monet | 1906 | [16568](https://www.artic.edu/artworks/16568) | `3c27b499-af56-f0d5-93b5-a7f2f1ad5813` |
+| `img/covers/normandy-train.jpg` | *Arrival of the Normandy Train, Gare Saint-Lazare* | Claude Monet | 1877 | [16571](https://www.artic.edu/artworks/16571) | `0f1cc0e0-e42e-be16-3f71-2022da38cb93` |
+| `img/covers/great-wave.jpg` | *Under the Wave off Kanagawa* | Katsushika Hokusai | 1830/33 | [24645](https://www.artic.edu/artworks/24645) | `b3974542-b9b4-7568-fc4b-966738f61d78` |
+| `img/covers/ballet.jpg` | *Ballet at the Paris Opéra* | Hilaire Germain Edgar Degas | 1877 | [61603](https://www.artic.edu/artworks/61603) | `cb34b0a8-bc51-d063-aab1-47c7debf3a7b` |
+
+Source API: `https://api.artic.edu/api/v1/artworks/{id}` and image endpoint
+`https://www.artic.edu/iiif/2/{image_id}/full/600,/0/default.jpg`.
+Downloaded 2026-12-25. Replace these fixtures with Nagoya's own authorized
+covers before production use.
+
+## Country flags
+
+`img/flags/{jp,kr,de,us,br}.svg` are from
+[`lipis/flag-icons`](https://github.com/lipis/flag-icons) (MIT License).
+The license text is in `img/flags/LICENSE-flag-icons.txt`.
+
+## Typography
+
+`fonts/quicksand-latin.woff2` is the Latin variable subset of **Quicksand**
+(weights 400–700), fetched from Google Fonts on 2026-12-25. Quicksand is
+licensed under the SIL Open Font License 1.1; the full license is in
+`fonts/OFL-Quicksand.txt`. Quicksand also appears in osu!web's locale font
+stack (as the Vietnamese fallback), which makes it a reference-aligned yet
+independently licensed choice.
+
+## Original Nagoya assets
+
+The Nagoya identity mark, interface line icons, original grade emblems and
+six small player-avatar illustrations (`img/avatars/*.svg`) were authored
+for this review build and are AGPL-3.0-only with the rest of Nagoya.
